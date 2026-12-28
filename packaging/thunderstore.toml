@@ -1,0 +1,30 @@
+[config]
+schemaVersion = "0.0.1"
+
+[package]
+namespace = "nharder"
+name = "ValheimPropHunt"
+versionNumber = "1.0.0"
+description = "Crash-safe multiplayer Prop Hunt minigame for Valheim 1.0 with Y=5600m sky arenas, 45 curated props, stealth protection, and 3D spatial taunts."
+websiteUrl = "https://github.com/NickHarder/valheim-prop-hunt"
+containsNsfwContent = false
+
+[package.dependencies]
+denikson-BepInExPack_Valheim = "5.4.2360"
+ValheimModding-Jotunn = "2.30.3"
+
+[build]
+icon = "./icon.png"
+readme = "../README.md"
+outdir = "../dist"
+
+[[build.copy]]
+source = "../src/ValheimPropHunt/bin/Release/net48/ValheimPropHunt.dll"
+target = "plugins/ValheimPropHunt/ValheimPropHunt.dll"
+
+[publish]
+repository = "https://thunderstore.io"
+communities = [ "valheim" ]
+
+[publish.categories]
+valheim = [ "mods", "server-side", "client-side" ]

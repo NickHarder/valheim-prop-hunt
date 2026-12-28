@@ -1,0 +1,10 @@
+{
+  "name": "ValheimPropHunt",
+  "version_number": "1.0.0",
+  "website_url": "https://github.com/NickHarder/valheim-prop-hunt",
+  "description": "Crash-safe multiplayer Prop Hunt minigame for Valheim 1.0 with Y=5600m sky arenas, 45 curated props, stealth protection, and 3D spatial taunts.",
+  "dependencies": [
+    "denikson-BepInExPack_Valheim-5.4.2360",
+    "ValheimModding-Jotunn-2.30.3"
+  ]
+}

@@ -37,6 +37,7 @@ valheim-prop-hunt/
 │       ├── ValheimPropHunt.csproj
 │       ├── Plugin.cs
 │       ├── Config/
+│       │   ├── PropCatalog.cs
 │       │   ├── PropHuntConfig.cs
 │       │   └── PropWhitelist.cs
 │       ├── Core/
@@ -60,6 +61,7 @@ valheim-prop-hunt/
 │       │   ├── SwingWrongHitDebouncer.cs
 │       │   └── SpectatorDeathPatches.cs
 │       ├── Match/
+│       │   ├── MatchSessionEngine.cs
 │       │   ├── MatchStateMachine.cs
 │       │   ├── CharacterSnapshotService.cs
 │       │   └── StatNormalizationPatches.cs
@@ -68,7 +70,11 @@ valheim-prop-hunt/
 │       │   ├── SkyArenaManager.cs
 │       │   ├── ZdoArenaCleaner.cs
 │       │   └── DefaultArenas/
-│       │       └── TavernCourtyard.blueprint
+│       │       ├── TavernCourtyard.blueprint
+│       │       ├── BlackForestOutpost.blueprint
+│       │       ├── VikingMeadhall.blueprint
+│       │       ├── MountainKeep.blueprint
+│       │       └── DvergrDockyard.blueprint
 │       ├── UI/
 │       │   └── PropHuntHud.cs
 │       └── Audio/
@@ -77,8 +83,12 @@ valheim-prop-hunt/
     └── ValheimPropHunt.Tests/
         ├── ValheimPropHunt.Tests.csproj
         ├── HookCheckTests.cs
+        ├── ConfigAndInvariantTests.cs
+        ├── ArenaBlueprintValidationTests.cs
         ├── BlueprintParserTests.cs
-        └── SwingDebounceTests.cs
+        ├── MatchSessionEngineTests.cs
+        ├── SwingDebounceTests.cs
+        └── SmokeSimulationTests.cs
 ```
 
 ---
@@ -318,13 +328,13 @@ public static GameObject CreateVisualPropClone(int prefabHash, Transform parent)
 - **Scan-Time Safe Hover Caching**: Before committing the disguise, queries `hitRoot.GetComponentInParent<Hoverable>()` (if present) and caches a sanitized `GetHoverName()` (stripping `[<color>...]` key prompts like `"[E] Open"` so Seekers see natural object names without bogus interact prompts) into `ph_hoverText`.
 - Applies disguise HP scaling (`Small = 50 HP`, `Medium = 85 HP`, `Large = 120 HP`) preserving current HP ratio during `ActiveHunt` (preventing free healing by re-disguising) and healing to full tier HP during `PreHide`.
 
-#### Curated 45-Prop Valheim Whitelist (`PropWhitelist.cs`)
+#### Curated 45-Prop Valheim 1.0 Whitelist (`PropCatalog.cs` / `PropWhitelist.cs`)
 
-| Tier | Max HP | Prefab Names (15 per tier = 45 total) |
+| Tier | Max HP | Verified Valheim 1.0 Prefab Names (15 per tier = 45 total) |
 | --- | --- | --- |
-| **Small** | `50` | `piece_stool`, `piece_chair`, `piece_chair02`, `piece_chest_wood`, `piece_chest_private`, `Barrel`, `piece_choppingblock`, `forge_ext1`, `forge_ext3`, `piece_adze`, `piece_groundtorch_wood`, `piece_brazierfloor01`, `guard_stone`, `Beehive`, `Rock_3` |
-| **Medium** | `85` | `piece_chest`, `piece_table`, `piece_table_round`, `piece_bench01`, `piece_bench_log`, `piece_workbench`, `piece_stonecutter`, `piece_tanningrack`, `forge_ext2`, `forge_ext4`, `fermenter`, `wood_stack`, `stone_pile`, `RaspberryBush`, `Beech_Sapling` |
-| **Large** | `120` | `piece_table_oak`, `bed`, `piece_bed02`, `piece_spinningwheel`, `piece_artisanstation`, `forge`, `piece_oven`, `piece_hottub`, `hearth`, `bonfire`, `Cart`, `smelter`, `charcoal_kiln`, `Rock_4`, `piece_cartographytable` |
+| **Small** | `50` | `piece_chair`, `piece_chair02`, `piece_chair03`, `piece_chest_wood`, `piece_chest_private`, `piece_chest_barrel`, `piece_workbench_ext1`, `forge_ext1`, `forge_ext3`, `piece_workbench_ext3`, `piece_groundtorch_wood`, `piece_brazierfloor01`, `guard_stone`, `piece_beehive`, `Rock_3` |
+| **Medium** | `85` | `piece_chest`, `piece_table`, `piece_table_round`, `piece_bench01`, `piece_logbench01`, `piece_workbench`, `piece_stonecutter`, `piece_workbench_ext2`, `forge_ext2`, `forge_ext4`, `fermenter`, `wood_stack`, `stone_pile`, `RaspberryBush`, `Beech_Sapling` |
+| **Large** | `120` | `piece_table_oak`, `bed`, `piece_bed02`, `piece_spinningwheel`, `piece_artisanstation`, `forge`, `piece_oven`, `piece_bathtub`, `hearth`, `bonfire`, `Cart`, `smelter`, `charcoal_kiln`, `Rock_4`, `piece_cartographytable` |
 
 Each entry stores `(string PrefabName, PropSizeTier Tier, float DefaultMaxHp, float ColliderRadiusHint, float ColliderHeightHint)`. At runtime, `PropWhitelist.Initialize()` hashes every name via `GetStableHashCode()`, verifies existence in `ZNetScene.instance`, and merges any server-configured additions/exclusions.
 

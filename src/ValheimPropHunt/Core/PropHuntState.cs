@@ -1,0 +1,366 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace ValheimPropHunt.Core
+{
+    public static class PropHuntState
+    {
+        public const int PropFlagFireplaceBurning = 1;
+        public const float SkyArenaMinAltitudeY = 5450f;
+
+        public static readonly int HashRole = "ph_role".GetStableHashCode();
+        public static readonly int HashDisguiseHash = "ph_disguiseHash".GetStableHashCode();
+        public static readonly int HashLockedYaw = "ph_lockedYaw".GetStableHashCode();
+        public static readonly int HashPosLocked = "ph_posLocked".GetStableHashCode();
+        public static readonly int HashAlive = "ph_alive".GetStableHashCode();
+        public static readonly int HashHoverText = "ph_hoverText".GetStableHashCode();
+        public static readonly int HashScaleHint = "ph_scaleHint".GetStableHashCode();
+        public static readonly int HashArenaTag = "ph_arenaTag".GetStableHashCode();
+        public static readonly int HashPropFlags = "ph_propFlags".GetStableHashCode();
+        public static readonly int HashDecoyTag = "ph_decoy".GetStableHashCode();
+
+        private static readonly Dictionary<long, PlayerRole> SyncedRolesByPlayerId = new Dictionary<long, PlayerRole>();
+
+        public static PropHuntPhase CurrentPhase { get; set; } = PropHuntPhase.Lobby;
+        public static MatchMode CurrentMode { get; set; } = MatchMode.Standard;
+        public static float PhaseRemainingSec { get; set; }
+        public static int RoundNumber { get; set; }
+        public static int HidersAlive { get; set; }
+        public static int SeekersCount { get; set; }
+        public static int ActiveArenaIndex { get; set; }
+        public static string ActiveArenaName { get; set; } = string.Empty;
+        public static Vector3 ArenaOrigin { get; set; } = Vector3.zero;
+        public static Vector3 SeekerSpawnPos { get; set; } = Vector3.zero;
+        public static Vector3 HiderSpawnPos { get; set; } = Vector3.zero;
+        public static int DecoysRemaining { get; set; }
+        public static int DecoysTotal { get; set; }
+        public static float TauntSpeedBurstUntil { get; set; }
+        public static WinningTeam LastWinningTeam { get; set; } = WinningTeam.Draw;
+        public static string LastRoundSummary { get; set; } = string.Empty;
+
+        public static bool IsInMatch => CurrentPhase != PropHuntPhase.Lobby;
+        public static bool IsRoundActive => CurrentPhase == PropHuntPhase.PreHide || CurrentPhase == PropHuntPhase.ActiveHunt;
+        public static bool IsActiveHunt => CurrentPhase == PropHuntPhase.ActiveHunt;
+
+        public static bool IsLocalParticipant => IsInMatch && Player.m_localPlayer != null && GetRole(Player.m_localPlayer) != PlayerRole.None;
+        public static bool IsLocalDisguised => Player.m_localPlayer != null && IsDisguised(Player.m_localPlayer);
+        public static bool IsLocalHider => Player.m_localPlayer != null && GetRole(Player.m_localPlayer) == PlayerRole.Hider;
+        public static bool IsLocalSeeker => Player.m_localPlayer != null && GetRole(Player.m_localPlayer) == PlayerRole.Seeker;
+        public static bool IsLocalSpectator => Player.m_localPlayer != null && GetRole(Player.m_localPlayer) == PlayerRole.Spectator;
+
+        public static bool IsParticipant(Player player) => IsInMatch && player != null && GetRole(player) != PlayerRole.None;
+
+        public static bool IsParticipant(Character character) => character is Player p && IsParticipant(p);
+
+        public static string RoleToString(PlayerRole role)
+        {
+            switch (role)
+            {
+                case PlayerRole.Hider:
+                    return "Hider";
+                case PlayerRole.Seeker:
+                    return "Seeker";
+                case PlayerRole.Spectator:
+                    return "Spectator";
+                default:
+                    return "Observer";
+            }
+        }
+
+        public static PlayerRole GetRole(Player player)
+        {
+            if (player == null || !IsInMatch)
+            {
+                return PlayerRole.None;
+            }
+
+            ZDO zdo = GetValidZdo(player);
+            long playerId = player.GetPlayerID();
+            if (playerId != 0L &&
+                SyncedRolesByPlayerId.TryGetValue(playerId, out PlayerRole syncedRole) &&
+                syncedRole != PlayerRole.None)
+            {
+                if (zdo != null && zdo.GetInt(HashRole, -1) == (int)PlayerRole.Spectator)
+                {
+                    return PlayerRole.Spectator;
+                }
+
+                return syncedRole;
+            }
+
+            if (zdo != null)
+            {
+                int raw = zdo.GetInt(HashRole, -1);
+                if (raw >= (int)PlayerRole.Hider && raw <= (int)PlayerRole.Spectator)
+                {
+                    return (PlayerRole)raw;
+                }
+            }
+
+            return PlayerRole.None;
+        }
+
+        public static PlayerRole GetRole(Character character)
+        {
+            return character is Player player ? GetRole(player) : PlayerRole.None;
+        }
+
+        public static void SetRole(Player player, PlayerRole role)
+        {
+            if (player == null)
+            {
+                return;
+            }
+
+            long playerId = player.GetPlayerID();
+            if (playerId != 0L)
+            {
+                SyncedRolesByPlayerId[playerId] = role;
+            }
+
+            ZDO zdo = GetOwnedZdo(player);
+            if (zdo != null && zdo.GetInt(HashRole, -1) != (int)role)
+            {
+                zdo.Set(HashRole, (int)role);
+            }
+        }
+
+        public static void SetSyncedRole(long playerId, PlayerRole role)
+        {
+            if (playerId == 0L)
+            {
+                return;
+            }
+
+            SyncedRolesByPlayerId[playerId] = role;
+
+            Player local = Player.m_localPlayer;
+            if (local != null &&
+                local.GetPlayerID() == playerId &&
+                !ValheimPropHunt.Combat.SpectatorDeathPatches.IsInfectedConverting(local))
+            {
+                ZDO zdo = GetOwnedZdo(local);
+                if (zdo != null && zdo.GetInt(HashRole, -1) != (int)role)
+                {
+                    zdo.Set(HashRole, (int)role);
+                }
+            }
+        }
+
+        public static int GetDisguiseHash(Player player)
+        {
+            ZDO zdo = GetValidZdo(player);
+            return zdo != null ? zdo.GetInt(HashDisguiseHash, 0) : 0;
+        }
+
+        public static void SetDisguiseHash(Player player, int prefabHash)
+        {
+            ZDO zdo = GetOwnedZdo(player);
+            if (zdo != null)
+            {
+                zdo.Set(HashDisguiseHash, prefabHash);
+            }
+        }
+
+        public static bool IsDisguised(Player player)
+        {
+            if (player == null || !IsRoundActive)
+            {
+                return false;
+            }
+
+            return GetRole(player) == PlayerRole.Hider && GetDisguiseHash(player) != 0;
+        }
+
+        public static bool IsDisguised(Character character)
+        {
+            return character is Player player && IsDisguised(player);
+        }
+
+        public static float GetLockedYaw(Player player)
+        {
+            ZDO zdo = GetValidZdo(player);
+            if (zdo != null)
+            {
+                return zdo.GetFloat(HashLockedYaw, player != null ? player.transform.eulerAngles.y : 0f);
+            }
+
+            return player != null ? player.transform.eulerAngles.y : 0f;
+        }
+
+        public static void SetLockedYaw(Player player, float yaw)
+        {
+            ZDO zdo = GetOwnedZdo(player);
+            if (zdo != null)
+            {
+                float norm = Mathf.Repeat(yaw, 360f);
+                float existing = zdo.GetFloat(HashLockedYaw, -999f);
+                if (existing < 0f || Mathf.Abs(Mathf.DeltaAngle(existing, norm)) >= 0.05f)
+                {
+                    zdo.Set(HashLockedYaw, norm);
+                }
+            }
+        }
+
+        public static bool IsPositionLocked(Player player)
+        {
+            if (player == null || !IsRoundActive)
+            {
+                return false;
+            }
+
+            ZDO zdo = GetValidZdo(player);
+            return zdo != null && zdo.GetBool(HashPosLocked, false);
+        }
+
+        public static void SetPositionLocked(Player player, bool locked)
+        {
+            ZDO zdo = GetOwnedZdo(player);
+            if (zdo != null)
+            {
+                zdo.Set(HashPosLocked, locked);
+            }
+        }
+
+        public static bool IsAlive(Player player)
+        {
+            if (player == null)
+            {
+                return false;
+            }
+
+            ZDO zdo = GetValidZdo(player);
+            if (zdo != null)
+            {
+                return zdo.GetBool(HashAlive, !player.IsDead());
+            }
+
+            return !player.IsDead();
+        }
+
+        public static void SetAlive(Player player, bool alive)
+        {
+            ZDO zdo = GetOwnedZdo(player);
+            if (zdo != null)
+            {
+                zdo.Set(HashAlive, alive);
+            }
+        }
+
+        public static string GetHoverText(Player player)
+        {
+            ZDO zdo = GetValidZdo(player);
+            return zdo != null ? zdo.GetString(HashHoverText, string.Empty) : string.Empty;
+        }
+
+        public static void SetHoverText(Player player, string hoverText)
+        {
+            ZDO zdo = GetOwnedZdo(player);
+            if (zdo != null)
+            {
+                zdo.Set(HashHoverText, hoverText ?? string.Empty);
+            }
+        }
+
+        public static float GetScaleHint(Player player)
+        {
+            ZDO zdo = GetValidZdo(player);
+            return zdo != null ? zdo.GetFloat(HashScaleHint, 1f) : 1f;
+        }
+
+        public static void SetScaleHint(Player player, float scaleHint)
+        {
+            ZDO zdo = GetOwnedZdo(player);
+            if (zdo != null)
+            {
+                zdo.Set(HashScaleHint, Mathf.Clamp(scaleHint, 0.25f, 3f));
+            }
+        }
+
+        public static int GetPropFlags(Player player)
+        {
+            ZDO zdo = GetValidZdo(player);
+            return zdo != null ? zdo.GetInt(HashPropFlags, PropFlagFireplaceBurning) : PropFlagFireplaceBurning;
+        }
+
+        public static void SetPropFlags(Player player, int flags)
+        {
+            ZDO zdo = GetOwnedZdo(player);
+            if (zdo != null)
+            {
+                zdo.Set(HashPropFlags, flags);
+            }
+        }
+
+        public static void ResetWorldSession()
+        {
+            RoundNumber = 0;
+            ActiveArenaIndex = 0;
+            ArenaOrigin = Vector3.zero;
+            HiderSpawnPos = Vector3.zero;
+            SeekerSpawnPos = Vector3.zero;
+            ResetAllState();
+        }
+
+        public static void ResetAllState()
+        {
+            CurrentPhase = PropHuntPhase.Lobby;
+            CurrentMode = MatchMode.Standard;
+            PhaseRemainingSec = 0f;
+            HidersAlive = 0;
+            SeekersCount = 0;
+            ActiveArenaName = string.Empty;
+            SeekerSpawnPos = Vector3.zero;
+            HiderSpawnPos = Vector3.zero;
+            DecoysRemaining = 0;
+            DecoysTotal = 0;
+            TauntSpeedBurstUntil = 0f;
+            LastWinningTeam = WinningTeam.Draw;
+            LastRoundSummary = string.Empty;
+            SyncedRolesByPlayerId.Clear();
+
+            Player local = Player.m_localPlayer;
+            if (local != null)
+            {
+                ZDO zdo = GetOwnedZdo(local);
+                if (zdo != null)
+                {
+                    zdo.Set(HashRole, (int)PlayerRole.None);
+                    zdo.Set(HashDisguiseHash, 0);
+                    zdo.Set(HashPosLocked, false);
+                    zdo.Set(HashAlive, true);
+                    zdo.Set(HashHoverText, string.Empty);
+                    zdo.Set(HashScaleHint, 1f);
+                    zdo.Set(HashPropFlags, 0);
+                }
+            }
+        }
+
+        private static ZDO GetValidZdo(Player player)
+        {
+            if (player == null || player.m_nview == null || !player.m_nview.IsValid())
+            {
+                return null;
+            }
+
+            return player.m_nview.GetZDO();
+        }
+
+        private static ZDO GetOwnedZdo(Player player)
+        {
+            ZDO zdo = GetValidZdo(player);
+            if (zdo == null)
+            {
+                return null;
+            }
+
+            if (!zdo.IsOwner())
+            {
+                return null;
+            }
+
+            return zdo;
+        }
+    }
+}

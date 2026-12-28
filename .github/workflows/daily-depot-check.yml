@@ -1,0 +1,67 @@
+name: Daily Valheim 1.0 Depot Hook Check
+
+permissions:
+  contents: read
+
+on:
+  schedule:
+    - cron: '0 9 * * *'
+  workflow_dispatch:
+
+jobs:
+  daily-depot-check:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8.0 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Download DepotDownloader
+        shell: bash
+        run: |
+          mkdir -p .tools/depotdownloader
+          FALLBACK_URL="https://github.com/SteamRE/DepotDownloader/releases/download/DepotDownloader_2.7.4/DepotDownloader-linux-x64.zip"
+          URL=$(curl -sSfL \
+            -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+            -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/SteamRE/DepotDownloader/releases/latest \
+            | python3 -c "import json,sys; data=json.load(sys.stdin); print(next(a['browser_download_url'] for a in data.get('assets', []) if 'linux-x64' in a['name'] and a['name'].endswith('.zip')))" \
+            || echo "$FALLBACK_URL")
+          if [ -z "$URL" ]; then URL="$FALLBACK_URL"; fi
+          curl -sSfL "$URL" -o .tools/depotdownloader.zip || curl -sSfL "$FALLBACK_URL" -o .tools/depotdownloader.zip
+          unzip -q -o .tools/depotdownloader.zip -d .tools/depotdownloader
+          chmod +x .tools/depotdownloader/DepotDownloader
+
+      - name: Fetch Fresh Valheim 1.0 Managed Assemblies (App 896660 / Depot 896662)
+        shell: bash
+        run: |
+          rm -rf .valheim-server
+          printf '%s\n' 'regex:valheim_server_Data[/\\]Managed[/\\].*\.dll$' > .tools/depot-managed-filelist.txt
+          ./.tools/depotdownloader/DepotDownloader \
+            -app 896660 \
+            -depot 896662 \
+            -filelist .tools/depot-managed-filelist.txt \
+            -dir .valheim-server
+          test -f ".valheim-server/valheim_server_Data/Managed/assembly_valheim.dll"
+
+      - name: Build Release Against Latest Depot
+        shell: bash
+        run: |
+          dotnet build ValheimPropHunt.sln -c Release -p:ManagedDir="$GITHUB_WORKSPACE/.valheim-server/valheim_server_Data/Managed"
+
+      - name: Run Mono.Cecil Hook & CIL Member Audit
+        shell: bash
+        env:
+          MANAGED_DIR: ${{ github.workspace }}/.valheim-server/valheim_server_Data/Managed
+        run: |
+          dotnet test tests/ValheimPropHunt.Tests/ValheimPropHunt.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~HookCheckTests" --verbosity normal

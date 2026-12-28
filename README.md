@@ -36,13 +36,12 @@ MANAGED_DIR="$MANAGED_DIR" dotnet test -c Release
    - `ValheimModding-Jotunn` (`2.30.3+`)
 3. Import `dist/ValheimPropHunt-1.0.0.zip` (**Settings -> Import local mod**) and share the profile code with friends so everyone has the exact same minor version (`EveryoneMustHaveMod`).
 4. Launch Valheim on PC Steam with **Crossplay disabled** (both listen-server and dedicated-server supported).
-5. In-game (host):
-   - `/ph start` — Snapshots all players, spawns the `Y = 5600m` sky arena, blindfolds Seekers for `35s`, and starts the round.
-   - `/ph stop` — Safely aborts the round, restores snapshots, and cleans up all non-persistent arena ZDOs.
-   - `/ph arenas` — Lists available built-in and custom `.blueprint` arenas.
-6. Controls (Hiders):
-   - **`G`** — Copy targeted prop (within `8m`)
-   - **`Q` / `E`** — Rotate disguised prop `±15°`
-   - **`F`** — Lock / unlock prop position
-   - **`T`** — Play 3D spatial taunt
-   - **`Tab`** — Toggle match scoreboard
+5. In-game (host or dedicated-server admin):
+   - `/ph start [arena|random]` — Snapshots all players, spawns a `Y = 5600m` sky arena (cycles across 5 built-in multi-biome maps: `TavernCourtyard`, `BlackForestOutpost`, `VikingMeadhall`, `MountainKeep`, `DvergrDockyard`), blindfolds Seekers for `35s`, and starts the round. Solo players automatically enter Hider Practice mode.
+   - `/ph practice [hider|seeker] [arena]` — Solo sandbox to test Hider prop-copying/controls or Seeker Decoy Hunt (`6` randomized taunting decoy props).
+   - `/ph stop` — Safely aborts the round, restores snapshots (position, HP/stamina/eitr, item durabilities), and cleans up all non-persistent arena ZDOs.
+   - `/ph arenas` — Lists built-in and custom `.blueprint` arenas.
+   - `/ph audit` — Runs a live `ZNetScene` prefab verification across all 45 whitelist props and 5 built-in arenas.
+6. Controls:
+   - **Hiders**: **`G`** copy prop (`8m`, auto-aligns yaw), **`Q` / `E`** rotate `±15°` (`Shift` for smooth), **`F`** grounded position lock, **`T`** 3D taunt (`+8 HP` & `+15%` burst speed), **`F3`** match scoreboard.
+   - **Spectators**: **`LMB` / `RMB`** cycle third-person player follow-cam, **`WASD` + `Space`/`Ctrl`/`Shift`** detach into free-fly.

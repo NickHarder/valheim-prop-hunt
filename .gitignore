@@ -1,8 +1,13 @@
-# Build artifacts
+# Build & test artifacts
 bin/
 obj/
 dist/
 staging/
+TestResults/
+
+# Local NuGet cache & CI tools
+.nuget/
+.tools/
 
 # Valheim server managed assemblies (downloaded locally / in CI)
 .valheim-server/

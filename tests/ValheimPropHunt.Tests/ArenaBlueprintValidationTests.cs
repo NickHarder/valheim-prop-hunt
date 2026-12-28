@@ -1,0 +1,883 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Mono.Cecil;
+using ValheimPropHunt.Arena;
+using ValheimPropHunt.Config;
+using ValheimPropHunt.Core;
+using Xunit;
+
+namespace ValheimPropHunt.Tests
+{
+    public class ArenaBlueprintValidationTests
+    {
+        private static readonly string[] BuiltInArenaFiles =
+        {
+            "TavernCourtyard.blueprint",
+            "BlackForestOutpost.blueprint",
+            "VikingMeadhall.blueprint",
+            "MountainKeep.blueprint",
+            "DvergrDockyard.blueprint"
+        };
+
+        /// <summary>
+        /// Canonical verified Valheim 1.0 prefab IDs (props, structural pieces, and spatial taunt SFX).
+        /// Intentionally excludes invalid/pre-1.0/hallucinated IDs such as Barrel, piece_stool, Beehive,
+        /// blackmarble_wall_4x2, blackmarble_wall_2x2, and sfx_greydwarf_alert.
+        /// </summary>
+        private static readonly HashSet<string> Valheim10VerifiedPrefabs = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            // Verified 45 Whitelist Props — Small (15)
+            "piece_chair",
+            "piece_chair02",
+            "piece_chair03",
+            "piece_chest_wood",
+            "piece_chest_private",
+            "piece_chest_barrel",
+            "piece_workbench_ext1",
+            "forge_ext1",
+            "forge_ext3",
+            "piece_workbench_ext3",
+            "piece_groundtorch_wood",
+            "piece_brazierfloor01",
+            "guard_stone",
+            "piece_beehive",
+            "Rock_3",
+
+            // Verified 45 Whitelist Props — Medium (15)
+            "piece_chest",
+            "piece_table",
+            "piece_table_round",
+            "piece_bench01",
+            "piece_logbench01",
+            "piece_workbench",
+            "piece_stonecutter",
+            "piece_workbench_ext2",
+            "forge_ext2",
+            "forge_ext4",
+            "fermenter",
+            "wood_stack",
+            "stone_pile",
+            "RaspberryBush",
+            "Beech_Sapling",
+
+            // Verified 45 Whitelist Props — Large (15)
+            "piece_table_oak",
+            "bed",
+            "piece_bed02",
+            "piece_spinningwheel",
+            "piece_artisanstation",
+            "forge",
+            "piece_oven",
+            "piece_bathtub",
+            "hearth",
+            "bonfire",
+            "Cart",
+            "smelter",
+            "charcoal_kiln",
+            "Rock_4",
+            "piece_cartographytable",
+
+            // Verified Valheim 1.0 Structural Prefabs
+            "stone_floor_2x2",
+            "stone_floor",
+            "stone_wall_4x2",
+            "stone_wall_2x1",
+            "stone_wall_1x1",
+            "stone_pillar",
+            "stone_arch",
+            "stone_stair",
+            "wood_floor",
+            "wood_floor_1x1",
+            "woodwall",
+            "wood_wall_half",
+            "wood_wall_log",
+            "wood_wall_log_4x0.5",
+            "wood_wall_roof",
+            "wood_wall_roof_45",
+            "wood_wall_roof_top",
+            "wood_wall_roof_top_45",
+            "wood_pole",
+            "wood_pole2",
+            "wood_pole_log",
+            "wood_pole_log_4",
+            "wood_beam",
+            "wood_beam_4",
+            "wood_beam_26",
+            "wood_beam_45",
+            "wood_stair",
+            "wood_stepladder",
+            "wood_roof",
+            "wood_roof_45",
+            "wood_roof_top",
+            "wood_roof_top_45",
+            "wood_roof_ocorner",
+            "wood_roof_ocorner_45",
+            "wood_roof_icorner",
+            "wood_roof_icorner_45",
+            "wood_door",
+            "wood_gate",
+            "wood_fence",
+            "wood_ledge",
+            "wood_dragon1",
+            "wood_shutter",
+            "darkwood_roof",
+            "darkwood_roof_45",
+            "darkwood_roof_top",
+            "darkwood_roof_top_45",
+            "darkwood_roof_ocorner",
+            "darkwood_roof_ocorner_45",
+            "darkwood_roof_icorner",
+            "darkwood_roof_icorner_45",
+            "darkwood_arch",
+            "darkwood_pole",
+            "darkwood_pole4",
+            "darkwood_beam",
+            "darkwood_beam4",
+            "darkwood_beam26",
+            "darkwood_beam45",
+            "darkwood_gate",
+            "darkwood_decowall",
+            "darkwood_raven",
+            "darkwood_wolf",
+            "blackmarble_2x2x2",
+            "blackmarble_2x2x1",
+            "blackmarble_2x1x1",
+            "blackmarble_1x1",
+            "blackmarble_floor",
+            "blackmarble_floor_large",
+            "blackmarble_column_1",
+            "blackmarble_column_2",
+            "blackmarble_column_3",
+            "blackmarble_arch",
+            "blackmarble_stair",
+            "blackmarble_tile_wall_2x4",
+            "blackmarble_tile_wall_1x2",
+            "blackmarble_tile_floor_2x2",
+            "blackmarble_plinth",
+            "blackmarble_out_1",
+            "blackmarble_out_2",
+            "blackmarble_slope_1x2",
+            "blackmarble_slope_inverted_1x2",
+            "iron_grate",
+            "iron_wall_2x2",
+            "iron_wall_1x1",
+            "iron_floor_2x2",
+            "iron_floor_1x1",
+            "iron_gate",
+            "woodiron_beam",
+            "woodiron_pole",
+            "woodiron_beam_26",
+            "woodiron_beam_45",
+
+            // Verified Valheim 1.0 Spatial Taunt SFX Prefabs
+            "sfx_greydwarf_idle",
+            "sfx_greydwarf_alerted",
+            "sfx_greydwarf_attack",
+            "sfx_greydwarf_hit",
+            "sfx_greydwarf_death",
+            "sfx_greydwarf_throw",
+            "sfx_greyling_idle",
+            "sfx_greyling_attack",
+            "sfx_greyling_hit",
+            "sfx_greyling_death",
+            "sfx_boar_idle",
+            "sfx_boar_alerted",
+            "sfx_boar_attack",
+            "sfx_boar_hit",
+            "sfx_boar_death",
+            "sfx_boar_love",
+            "sfx_neck_idle",
+            "sfx_neck_alerted",
+            "sfx_neck_attack",
+            "sfx_neck_hit",
+            "sfx_neck_death",
+            "sfx_deer_idle",
+            "sfx_deer_alerted",
+            "sfx_deer_hit",
+            "sfx_deer_death",
+            "sfx_troll_idle",
+            "sfx_troll_alerted",
+            "sfx_troll_hit",
+            "sfx_troll_death",
+            "sfx_skeleton_idle",
+            "sfx_skeleton_alerted",
+            "sfx_skeleton_hit",
+            "sfx_skeleton_death",
+            "sfx_draugr_idle",
+            "sfx_draugr_alerted",
+            "sfx_goblin_idle",
+            "sfx_goblin_alerted",
+            "sfx_goblin_laugh",
+            "sfx_goblin_hit",
+            "sfx_goblin_death",
+            "sfx_wolf_idle",
+            "sfx_wolf_alerted",
+            "sfx_wolf_howl",
+            "sfx_wolf_hit",
+            "sfx_wolf_death",
+            "sfx_lox_idle",
+            "sfx_lox_alerted",
+            "sfx_dverger_vo_idle",
+            "sfx_dverger_vo_alerted",
+            "sfx_dverger_vo_taunt",
+            "sfx_dverger_vo_attack",
+            "sfx_crow_caw",
+            "sfx_seagull_idle",
+            "sfx_hen_idle",
+            "sfx_hen_alerted",
+            "sfx_chicken_idle",
+            "sfx_hare_idle",
+            "sfx_hare_alerted",
+            "sfx_gjall_idle",
+            "sfx_gjall_alerted",
+            "sfx_seeker_idle",
+            "sfx_seeker_alerted",
+            "sfx_ulv_idle",
+            "sfx_ulv_alerted",
+            "sfx_fenring_idle",
+            "sfx_fenring_alerted",
+            "sfx_deathsquito_idle",
+            "sfx_deathsquito_alerted",
+            "sfx_blob_idle",
+            "sfx_blob_alerted",
+            "sfx_surtling_idle",
+            "sfx_surtling_alerted",
+            "sfx_wood_break",
+            "sfx_wood_destroyed",
+            "sfx_wood_hit",
+            "sfx_wood_blocked",
+            "sfx_rock_destroyed",
+            "sfx_rock_hit",
+            "sfx_stone_hit",
+            "sfx_coins_placed",
+            "sfx_coin_placed",
+            "sfx_lootspawn",
+            "sfx_chest_open",
+            "sfx_chest_close",
+            "sfx_door_open",
+            "sfx_door_close",
+            "sfx_fermenter_tap",
+            "sfx_fermenter_add",
+            "sfx_beehive_hit",
+            "sfx_build_hammer_wood",
+            "sfx_build_hammer_stone",
+            "sfx_build_hammer_metal",
+            "sfx_build_hammer_crystal",
+            "sfx_gui_button",
+            "sfx_pot_break",
+            "sfx_barrel_hit",
+            "sfx_barrel_destroyed",
+            "sfx_crate_destroyed",
+            "sfx_cart_break",
+            "sfx_anvil_hit",
+            "sfx_smelter_add",
+            "sfx_kiln_add",
+            "sfx_cooking_station_done",
+            "sfx_haldor_laugh",
+            "sfx_haldor_greet",
+            "sfx_haldor_goodbye",
+            "sfx_hildir_laugh",
+            "sfx_hildir_greet",
+            "sfx_emote_cheer",
+            "sfx_emote_laugh",
+            "sfx_emote_wave",
+            "sfx_dodge",
+            "sfx_jump",
+            "sfx_land",
+            "sfx_hit",
+            "sfx_blocked",
+            "sfx_perfectblock",
+            "sfx_levelup",
+            "sfx_player_death",
+            "sfx_pickable_pick",
+            "sfx_mead_drink",
+            "sfx_eat",
+            "sfx_horn_blow",
+            "sfx_ward_hit",
+            "sfx_portal_teleport",
+            "sfx_tombstone_destroyed"
+        };
+
+        private static readonly HashSet<string> FloorPrefabs = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "stone_floor_2x2",
+            "wood_floor",
+            "blackmarble_floor"
+        };
+
+        private static readonly HashSet<string> StairPrefabs = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "wood_stair",
+            "stone_stair",
+            "blackmarble_stair"
+        };
+
+        private static readonly Dictionary<string, (float WidthX, float HeightY, float ThicknessZ)> WallDimensions =
+            new Dictionary<string, (float, float, float)>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["stone_wall_4x2"] = (4.0f, 2.0f, 1.0f),
+                ["stone_wall_2x1"] = (2.0f, 1.0f, 1.0f),
+                ["woodwall"] = (2.0f, 2.0f, 0.5f),
+                ["wood_wall_log"] = (4.0f, 1.0f, 0.5f),
+                ["blackmarble_2x2x2"] = (2.0f, 2.0f, 2.0f),
+                ["blackmarble_2x2x1"] = (2.0f, 1.0f, 2.0f)
+            };
+
+        private static readonly HashSet<string> CeilingRoofPrefabs = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "darkwood_roof",
+            "darkwood_roof_top",
+            "darkwood_roof_45",
+            "darkwood_roof_top_45"
+        };
+
+        private static readonly HashSet<string> PerimeterEnclosurePrefabs = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "stone_wall_4x2",
+            "stone_wall_2x1",
+            "woodwall",
+            "wood_wall_roof",
+            "wood_wall_log",
+            "blackmarble_2x2x2",
+            "blackmarble_2x2x1",
+            "stone_pillar",
+            "wood_pole_log_4",
+            "blackmarble_column_2"
+        };
+
+        private readonly struct Box3
+        {
+            public readonly float MinX, MaxX, MinY, MaxY, MinZ, MaxZ;
+
+            public Box3(float minX, float maxX, float minY, float maxY, float minZ, float maxZ)
+            {
+                MinX = minX;
+                MaxX = maxX;
+                MinY = minY;
+                MaxY = maxY;
+                MinZ = minZ;
+                MaxZ = maxZ;
+            }
+
+            public bool Contains(float x, float y, float z) =>
+                x >= MinX && x <= MaxX &&
+                y >= MinY && y <= MaxY &&
+                z >= MinZ && z <= MaxZ;
+        }
+
+        [Fact]
+        public void PropCatalog_AllPropsStructuralAndTauntPrefabs_AreVerifiedValheim10Prefabs()
+        {
+            Assert.Equal(45, PropCatalog.DefaultProps.Count);
+            Assert.NotEmpty(PropCatalog.AllowedStructuralPrefabs);
+            Assert.NotEmpty(PropCatalog.VerifiedTauntPrefabs);
+
+            var unverifiedProps = PropCatalog.DefaultProps
+                .Select(p => p.PrefabName)
+                .Where(name => !Valheim10VerifiedPrefabs.Contains(name))
+                .ToList();
+            Assert.True(
+                unverifiedProps.Count == 0,
+                $"Unverified prop prefabs in PropCatalog.DefaultProps: {string.Join(", ", unverifiedProps)}");
+
+            var unverifiedStructural = PropCatalog.AllowedStructuralPrefabs
+                .Where(name => !Valheim10VerifiedPrefabs.Contains(name))
+                .ToList();
+            Assert.True(
+                unverifiedStructural.Count == 0,
+                $"Unverified structural prefabs in PropCatalog.AllowedStructuralPrefabs: {string.Join(", ", unverifiedStructural)}");
+
+            var unverifiedTaunts = PropCatalog.VerifiedTauntPrefabs
+                .Where(name => !Valheim10VerifiedPrefabs.Contains(name))
+                .ToList();
+            Assert.True(
+                unverifiedTaunts.Count == 0,
+                $"Unverified taunt SFX prefabs in PropCatalog.VerifiedTauntPrefabs: {string.Join(", ", unverifiedTaunts)}");
+
+            string[] bannedInvalidPrefabs =
+            {
+                "Barrel",
+                "piece_stool",
+                "Beehive",
+                "blackmarble_wall_4x2",
+                "sfx_greydwarf_alert",
+                "piece_hottub",
+                "wood_wall",
+                "darkwood_roof_26",
+                "darkwood_roof_top_26"
+            };
+
+            foreach (string banned in bannedInvalidPrefabs)
+            {
+                Assert.False(Valheim10VerifiedPrefabs.Contains(banned), $"Banned prefab '{banned}' must not be in Valheim10VerifiedPrefabs.");
+                Assert.False(PropCatalog.ByPrefabName.ContainsKey(banned), $"Banned prefab '{banned}' must not be in PropCatalog.ByPrefabName.");
+                Assert.False(PropCatalog.AllowedStructuralPrefabs.Contains(banned), $"Banned prefab '{banned}' must not be in PropCatalog.AllowedStructuralPrefabs.");
+                Assert.False(PropCatalog.VerifiedTauntPrefabs.Contains(banned, StringComparer.OrdinalIgnoreCase), $"Banned prefab '{banned}' must not be in PropCatalog.VerifiedTauntPrefabs.");
+            }
+        }
+
+        [Theory]
+        [InlineData("TavernCourtyard.blueprint")]
+        [InlineData("BlackForestOutpost.blueprint")]
+        [InlineData("VikingMeadhall.blueprint")]
+        [InlineData("MountainKeep.blueprint")]
+        [InlineData("DvergrDockyard.blueprint")]
+        public void BuiltInArenaBlueprint_PassesAllGeometryPrefabDiversityAndAntiEscapeInvariants(string fileName)
+        {
+            string bpPath = GetArenaBlueprintPath(fileName);
+            Assert.True(File.Exists(bpPath), $"Missing built-in arena blueprint: {bpPath}");
+
+            BlueprintDefinition def = BlueprintParser.ParseFile(bpPath);
+            Assert.False(string.IsNullOrWhiteSpace(def.Name), $"{fileName}: #Name header must not be empty.");
+            Assert.True(def.Pieces.Count >= 180, $"{fileName}: expected substantial arena piece count, got {def.Pieces.Count}.");
+
+            // 1. 100% valid & verified Valheim 1.0 prefabs
+            var invalidPrefabs = def.Pieces
+                .Select(p => p.Prefab)
+                .Where(pf => (!PropCatalog.ByPrefabName.ContainsKey(pf) && !PropCatalog.AllowedStructuralPrefabs.Contains(pf))
+                             || !Valheim10VerifiedPrefabs.Contains(pf))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            Assert.True(
+                invalidPrefabs.Count == 0,
+                $"{fileName}: Found unrecognized or unverified prefabs: {string.Join(", ", invalidPrefabs)}");
+
+            // 2. Spawn points exist, have floor support <= 1.5m XZ, and are >= 12m apart
+            Assert.True(def.TryGetSnapPoint("HiderSpawn", out BlueprintSnapPoint hiderSpawn), $"{fileName}: Missing HiderSpawn snap point.");
+            Assert.True(def.TryGetSnapPoint("SeekerSpawn", out BlueprintSnapPoint seekerSpawn), $"{fileName}: Missing SeekerSpawn snap point.");
+
+            float spawnDist = DistanceXZ(hiderSpawn.Position, seekerSpawn.Position);
+            Assert.True(spawnDist >= 12f, $"{fileName}: HiderSpawn and SeekerSpawn must be >= 12m apart (actual {spawnDist:F2}m).");
+
+            var floorPieces = def.Pieces.Where(p => FloorPrefabs.Contains(p.Prefab)).ToList();
+            Assert.True(
+                floorPieces.Any(f => DistanceXZ(f.Position, hiderSpawn.Position) <= 1.5f && f.Position.Y <= hiderSpawn.Position.Y + 0.5f),
+                $"{fileName}: HiderSpawn at ({hiderSpawn.Position.X},{hiderSpawn.Position.Y},{hiderSpawn.Position.Z}) lacks a supporting floor tile within 1.5m XZ.");
+            Assert.True(
+                floorPieces.Any(f => DistanceXZ(f.Position, seekerSpawn.Position) <= 1.5f && f.Position.Y <= seekerSpawn.Position.Y + 0.5f),
+                $"{fileName}: SeekerSpawn at ({seekerSpawn.Position.X},{seekerSpawn.Position.Y},{seekerSpawn.Position.Z}) lacks a supporting floor tile within 1.5m XZ.");
+
+            // 3. At least 16 distinct ChanceGroup IDs
+            var distinctGroups = def.Pieces
+                .Where(p => !string.IsNullOrWhiteSpace(p.ChanceGroup))
+                .Select(p => p.ChanceGroup)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            Assert.True(
+                distinctGroups.Count >= 16,
+                $"{fileName}: Expected >= 16 distinct ChanceGroup IDs, found {distinctGroups.Count}.");
+
+            // 4. Prop tier diversity (>= 5 Small, >= 5 Medium, >= 4 Large)
+            var smallProps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var mediumProps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var largeProps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (BlueprintPiece piece in def.Pieces)
+            {
+                if (PropCatalog.ByPrefabName.TryGetValue(piece.Prefab, out PropSeedDefinition seed))
+                {
+                    switch (seed.Tier)
+                    {
+                        case PropSizeTier.Small:
+                            smallProps.Add(seed.PrefabName);
+                            break;
+                        case PropSizeTier.Medium:
+                            mediumProps.Add(seed.PrefabName);
+                            break;
+                        case PropSizeTier.Large:
+                            largeProps.Add(seed.PrefabName);
+                            break;
+                    }
+                }
+            }
+
+            Assert.True(smallProps.Count >= 5, $"{fileName}: Expected >= 5 distinct Small props, found {smallProps.Count}.");
+            Assert.True(mediumProps.Count >= 5, $"{fileName}: Expected >= 5 distinct Medium props, found {mediumProps.Count}.");
+            Assert.True(largeProps.Count >= 4, $"{fileName}: Expected >= 4 distinct Large props, found {largeProps.Count}.");
+
+            // 5. Dimension-aware gap-free perimeter wall coverage (Y = 0..7.5m+ across all 4 sides)
+            var groundFloors = floorPieces.Where(f => f.Position.Y < 0.5f).ToList();
+            Assert.NotEmpty(groundFloors);
+
+            float minX = groundFloors.Min(f => f.Position.X) - 1.0f;
+            float maxX = groundFloors.Max(f => f.Position.X) + 1.0f;
+            float minZ = groundFloors.Min(f => f.Position.Z) - 1.0f;
+            float maxZ = groundFloors.Max(f => f.Position.Z) + 1.0f;
+
+            var wallBoxes = BuildWallBoxes(def.Pieces);
+            Assert.NotEmpty(wallBoxes);
+
+            var perimeterGaps = new List<string>();
+            for (int yi = 0; yi < 16; yi++)
+            {
+                float y = 0.25f + yi * 0.5f; // Covers Y in [0.25, 7.75] (full 0..8m wall height)
+                for (float x = minX + 0.25f; x <= maxX - 0.25f; x += 0.5f)
+                {
+                    if (!IsCovered(wallBoxes, x, y, minZ))
+                    {
+                        perimeterGaps.Add($"South({x:F2},{y:F2},{minZ:F2})");
+                    }
+                    if (!IsCovered(wallBoxes, x, y, maxZ))
+                    {
+                        perimeterGaps.Add($"North({x:F2},{y:F2},{maxZ:F2})");
+                    }
+                }
+
+                for (float z = minZ + 0.25f; z <= maxZ - 0.25f; z += 0.5f)
+                {
+                    if (!IsCovered(wallBoxes, minX, y, z))
+                    {
+                        perimeterGaps.Add($"West({minX:F2},{y:F2},{z:F2})");
+                    }
+                    if (!IsCovered(wallBoxes, maxX, y, z))
+                    {
+                        perimeterGaps.Add($"East({maxX:F2},{y:F2},{z:F2})");
+                    }
+                }
+            }
+
+            Assert.True(
+                perimeterGaps.Count == 0,
+                $"{fileName}: Found {perimeterGaps.Count} perimeter wall gaps (first 5: {string.Join(", ", perimeterGaps.Take(5))}).");
+
+            // Anti-escape vertical clearance (>= 2.8m below 8.0m perimeter wall top)
+            float perimeterWallTopY = 8.0f;
+            float maxElevatedPieceWithin3m = 0f;
+            foreach (BlueprintPiece p in def.Pieces)
+            {
+                if (CeilingRoofPrefabs.Contains(p.Prefab))
+                {
+                    continue;
+                }
+
+                bool onPerimeterPlane =
+                    Math.Abs(p.Position.X - minX) <= 1.1f ||
+                    Math.Abs(p.Position.X - maxX) <= 1.1f ||
+                    Math.Abs(p.Position.Z - minZ) <= 1.1f ||
+                    Math.Abs(p.Position.Z - maxZ) <= 1.1f;
+
+                bool isPerimeterCornerColumn =
+                    (string.Equals(p.Prefab, "stone_pillar", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(p.Prefab, "wood_pole_log_4", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(p.Prefab, "blackmarble_column_2", StringComparison.OrdinalIgnoreCase)) &&
+                    (Math.Abs(p.Position.X - minX) <= 1.6f ||
+                     Math.Abs(p.Position.X - maxX) <= 1.6f ||
+                     Math.Abs(p.Position.Z - minZ) <= 1.6f ||
+                     Math.Abs(p.Position.Z - maxZ) <= 1.6f);
+
+                if ((onPerimeterPlane && PerimeterEnclosurePrefabs.Contains(p.Prefab)) || isPerimeterCornerColumn)
+                {
+                    continue;
+                }
+
+                bool within3mOfWall =
+                    (p.Position.X - minX) <= 3.0f ||
+                    (maxX - p.Position.X) <= 3.0f ||
+                    (p.Position.Z - minZ) <= 3.0f ||
+                    (maxZ - p.Position.Z) <= 3.0f;
+
+                if (within3mOfWall && p.Position.Y > maxElevatedPieceWithin3m)
+                {
+                    maxElevatedPieceWithin3m = p.Position.Y;
+                }
+            }
+
+            float verticalClearance = perimeterWallTopY - maxElevatedPieceWithin3m;
+            Assert.True(
+                verticalClearance >= 2.8f,
+                $"{fileName}: Anti-escape clearance violated: perimeterWallTopY ({perimeterWallTopY:F2}m) - maxElevatedPieceWithin3m ({maxElevatedPieceWithin3m:F2}m) = {verticalClearance:F2}m < 2.8m.");
+
+            // 6. Staircase climbability for every elevated floor cluster (Y >= 1.5m)
+            var elevatedFloors = floorPieces.Where(f => f.Position.Y >= 1.5f).ToList();
+            var stairs = def.Pieces.Where(p => StairPrefabs.Contains(p.Prefab)).ToList();
+            var clusters = BuildFloorClusters(elevatedFloors);
+
+            for (int ci = 0; ci < clusters.Count; ci++)
+            {
+                List<BlueprintPiece> cluster = clusters[ci];
+                float targetY = cluster.Min(f => f.Position.Y);
+                bool reachable = CanClimbStairsToCluster(stairs, cluster, targetY);
+                Assert.True(
+                    reachable,
+                    $"{fileName}: Elevated floor cluster #{ci} at Y={targetY:F2}m ({cluster.Count} tiles) has no valid connected staircase chain (step rise <= 1.1m) reaching it from ground level.");
+            }
+
+            // 7. Zero exact co-located (dist < 0.1m) non-floor structural overlaps
+            var nonFloorStructural = def.Pieces
+                .Where(p => PropCatalog.AllowedStructuralPrefabs.Contains(p.Prefab) && !FloorPrefabs.Contains(p.Prefab))
+                .ToList();
+
+            var overlaps = new List<string>();
+            for (int i = 0; i < nonFloorStructural.Count; i++)
+            {
+                for (int j = i + 1; j < nonFloorStructural.Count; j++)
+                {
+                    BlueprintPiece a = nonFloorStructural[i];
+                    BlueprintPiece b = nonFloorStructural[j];
+                    float dist = Distance3D(a.Position, b.Position);
+                    if (dist < 0.1f)
+                    {
+                        overlaps.Add($"{a.Prefab}({a.Position.X},{a.Position.Y},{a.Position.Z}) vs {b.Prefab}({b.Position.X},{b.Position.Y},{b.Position.Z}) [d={dist:F3}m]");
+                    }
+                }
+            }
+
+            Assert.True(
+                overlaps.Count == 0,
+                $"{fileName}: Found co-located non-floor structural overlaps: {string.Join("; ", overlaps.Take(5))}");
+
+            // 8. Clear >= 2.0m head-height Seeker spawn exit along facing direction
+            float qy = seekerSpawn.Rotation.Y;
+            float qw = seekerSpawn.Rotation.W;
+            float fx = 2f * qy * qw;
+            float fz = 1f - 2f * qy * qy;
+            float fLen = (float)Math.Sqrt(fx * fx + fz * fz);
+            if (fLen > 0.001f)
+            {
+                fx /= fLen;
+                fz /= fLen;
+            }
+
+            foreach (float step in new[] { 0.5f, 1.0f, 1.5f, 2.0f, 2.5f })
+            {
+                float px = seekerSpawn.Position.X + fx * step;
+                float pz = seekerSpawn.Position.Z + fz * step;
+                foreach (float sampleY in new[] { 0.5f, 1.0f, 1.5f, 1.95f })
+                {
+                    Assert.False(
+                        IsCovered(wallBoxes, px, sampleY, pz),
+                        $"{fileName}: Seeker exit blocked by solid wall at ({px:F2}, {sampleY:F2}, {pz:F2}).");
+                }
+
+                bool blockedByLowArch = def.Pieces.Any(p =>
+                    (string.Equals(p.Prefab, "stone_arch", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(p.Prefab, "blackmarble_arch", StringComparison.OrdinalIgnoreCase)) &&
+                    p.Position.Y < 2.5f &&
+                    DistanceXZ(p.Position, new BlueprintVector3(px, 0f, pz)) < 1.5f);
+
+                Assert.False(
+                    blockedByLowArch,
+                    $"{fileName}: Seeker exit at ({px:F2}, {pz:F2}) is obstructed by a low stone/blackmarble arch (Y < 2.5m).");
+            }
+        }
+
+        [Fact]
+        public void TavernCourtyard_CoversAll45DefaultWhitelistProps()
+        {
+            BlueprintDefinition def = BlueprintParser.ParseFile(GetArenaBlueprintPath("TavernCourtyard.blueprint"));
+            var present = new HashSet<string>(def.Pieces.Select(p => p.Prefab), StringComparer.OrdinalIgnoreCase);
+
+            var missing = PropCatalog.DefaultProps
+                .Select(p => p.PrefabName)
+                .Where(name => !present.Contains(name))
+                .ToList();
+
+            Assert.True(
+                missing.Count == 0,
+                $"TavernCourtyard.blueprint should cover all 45 PropCatalog.DefaultProps; missing: {string.Join(", ", missing)}");
+        }
+
+        [Fact]
+        public void CompiledModAssembly_EmbedsAllFiveDefaultArenaBlueprints()
+        {
+            string modPath = LocateCompiledModAssembly();
+            using var modAssembly = AssemblyDefinition.ReadAssembly(modPath, new ReaderParameters { ReadSymbols = false });
+
+            var embeddedNames = modAssembly.MainModule.Resources
+                .OfType<EmbeddedResource>()
+                .Select(r => r.Name)
+                .ToList();
+
+            foreach (string fileName in BuiltInArenaFiles)
+            {
+                bool found = embeddedNames.Any(n => n.EndsWith(fileName, StringComparison.OrdinalIgnoreCase));
+                Assert.True(
+                    found,
+                    $"Compiled ValheimPropHunt.dll is missing embedded resource for '{fileName}'. Found resources: [{string.Join(", ", embeddedNames)}]");
+            }
+        }
+
+        private static List<Box3> BuildWallBoxes(IReadOnlyList<BlueprintPiece> pieces)
+        {
+            var boxes = new List<Box3>();
+            foreach (BlueprintPiece p in pieces)
+            {
+                if (!WallDimensions.TryGetValue(p.Prefab, out var dims))
+                {
+                    continue;
+                }
+
+                bool rotated90 = Math.Abs(Math.Abs(p.Rotation.Y) - 0.7071068f) < 0.15f;
+                float hx = (rotated90 ? dims.ThicknessZ : dims.WidthX) * 0.5f + 0.05f;
+                float hz = (rotated90 ? dims.WidthX : dims.ThicknessZ) * 0.5f + 0.05f;
+                float hy = dims.HeightY * 0.5f + 0.05f;
+
+                boxes.Add(new Box3(
+                    p.Position.X - hx, p.Position.X + hx,
+                    p.Position.Y - hy, p.Position.Y + hy,
+                    p.Position.Z - hz, p.Position.Z + hz));
+            }
+
+            return boxes;
+        }
+
+        private static bool IsCovered(List<Box3> boxes, float x, float y, float z)
+        {
+            for (int i = 0; i < boxes.Count; i++)
+            {
+                if (boxes[i].Contains(x, y, z))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static List<List<BlueprintPiece>> BuildFloorClusters(List<BlueprintPiece> elevatedFloors)
+        {
+            var clusters = new List<List<BlueprintPiece>>();
+            var visited = new bool[elevatedFloors.Count];
+
+            for (int i = 0; i < elevatedFloors.Count; i++)
+            {
+                if (visited[i]) continue;
+                var cluster = new List<BlueprintPiece>();
+                var queue = new Queue<int>();
+                visited[i] = true;
+                queue.Enqueue(i);
+
+                while (queue.Count > 0)
+                {
+                    int cur = queue.Dequeue();
+                    cluster.Add(elevatedFloors[cur]);
+                    for (int nxt = 0; nxt < elevatedFloors.Count; nxt++)
+                    {
+                        if (visited[nxt]) continue;
+                        if (Math.Abs(elevatedFloors[cur].Position.Y - elevatedFloors[nxt].Position.Y) <= 0.5f &&
+                            DistanceXZ(elevatedFloors[cur].Position, elevatedFloors[nxt].Position) <= 2.9f)
+                        {
+                            visited[nxt] = true;
+                            queue.Enqueue(nxt);
+                        }
+                    }
+                }
+
+                clusters.Add(cluster);
+            }
+
+            return clusters;
+        }
+
+        private static bool CanClimbStairsToCluster(
+            List<BlueprintPiece> stairs,
+            List<BlueprintPiece> cluster,
+            float targetFloorY)
+        {
+            var queue = new Queue<BlueprintPiece>();
+            var visited = new HashSet<int>();
+
+            for (int i = 0; i < stairs.Count; i++)
+            {
+                if (stairs[i].Position.Y <= 0.2f)
+                {
+                    visited.Add(i);
+                    queue.Enqueue(stairs[i]);
+                }
+            }
+
+            while (queue.Count > 0)
+            {
+                BlueprintPiece cur = queue.Dequeue();
+                float stepTopY = cur.Position.Y + 1.0f;
+
+                if (Math.Abs(stepTopY - targetFloorY) <= 0.25f &&
+                    cluster.Any(tile => DistanceXZ(cur.Position, tile.Position) <= 2.6f))
+                {
+                    return true;
+                }
+
+                for (int i = 0; i < stairs.Count; i++)
+                {
+                    if (visited.Contains(i)) continue;
+                    float dy = stairs[i].Position.Y - cur.Position.Y;
+                    if (dy >= 0.5f && dy <= 1.1f && DistanceXZ(cur.Position, stairs[i].Position) <= 2.6f)
+                    {
+                        visited.Add(i);
+                        queue.Enqueue(stairs[i]);
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        private static float DistanceXZ(BlueprintVector3 a, BlueprintVector3 b)
+        {
+            float dx = a.X - b.X;
+            float dz = a.Z - b.Z;
+            return (float)Math.Sqrt(dx * dx + dz * dz);
+        }
+
+        private static float Distance3D(BlueprintVector3 a, BlueprintVector3 b)
+        {
+            float dx = a.X - b.X;
+            float dy = a.Y - b.Y;
+            float dz = a.Z - b.Z;
+            return (float)Math.Sqrt(dx * dx + dy * dy + dz * dz);
+        }
+
+        private static string FindRepoRoot()
+        {
+            var dir = new DirectoryInfo(AppContext.BaseDirectory);
+            while (dir != null)
+            {
+                if (File.Exists(Path.Combine(dir.FullName, "ValheimPropHunt.sln")))
+                {
+                    return dir.FullName;
+                }
+                dir = dir.Parent;
+            }
+
+            dir = new DirectoryInfo(Directory.GetCurrentDirectory());
+            while (dir != null)
+            {
+                if (File.Exists(Path.Combine(dir.FullName, "ValheimPropHunt.sln")))
+                {
+                    return dir.FullName;
+                }
+                dir = dir.Parent;
+            }
+
+            throw new DirectoryNotFoundException("Could not locate ValheimPropHunt.sln walking up from test directory.");
+        }
+
+        private static string GetArenaBlueprintPath(string fileName)
+        {
+            return Path.Combine(FindRepoRoot(), "src", "ValheimPropHunt", "Arena", "DefaultArenas", fileName);
+        }
+
+        private static string LocateCompiledModAssembly()
+        {
+            string repoRoot = FindRepoRoot();
+            string releaseDll = Path.Combine(repoRoot, "src", "ValheimPropHunt", "bin", "Release", "net48", "ValheimPropHunt.dll");
+            string debugDll = Path.Combine(repoRoot, "src", "ValheimPropHunt", "bin", "Debug", "net48", "ValheimPropHunt.dll");
+
+            bool runningDebug = AppContext.BaseDirectory.Contains(
+                $"{Path.DirectorySeparatorChar}Debug{Path.DirectorySeparatorChar}",
+                StringComparison.OrdinalIgnoreCase);
+
+            string? modPath = runningDebug
+                ? (File.Exists(debugDll) ? debugDll : File.Exists(releaseDll) ? releaseDll : null)
+                : (File.Exists(releaseDll) ? releaseDll : File.Exists(debugDll) ? debugDll : null);
+
+            Assert.True(
+                modPath != null && File.Exists(modPath),
+                $"Built ValheimPropHunt.dll not found at '{releaseDll}' or '{debugDll}'. Run dotnet build first.");
+
+            return modPath!;
+        }
+    }
+}

@@ -1,0 +1,1001 @@
+using System;
+using System.Collections.Generic;
+using HarmonyLib;
+using UnityEngine;
+using ValheimPropHunt.Config;
+using ValheimPropHunt.Core;
+
+namespace ValheimPropHunt.Camera
+{
+    public static class PropOrbitCameraPatches
+    {
+        private const float DefaultOrbitDistance = 3.5f;
+        private const float MinOrbitDistance = 1.5f;
+        private const float MaxOrbitDistance = 7.0f;
+        private const float MinOrbitPitch = -35f;
+        private const float MaxOrbitPitch = 75f;
+        private const float MouseSensitivity = 2.5f;
+        private const float StickYawSpeed = 150f;
+        private const float StickPitchSpeed = 120f;
+        private const float StickDeadzone = 0.10f;
+        private const float RotationStepDegrees = 15f;
+        private const float SmoothRotationSpeed = 90f;
+        private const float YawZdoSyncIntervalSec = 0.075f;
+        private const float LockedMoveToastCooldownSec = 2.0f;
+        private const float CameraGroundClearance = 0.35f;
+        private const int CharacterLayerBit = 1 << 9;
+        private const float SpectatorNormalSpeed = 9f;
+        private const float SpectatorBoostSpeed = 18f;
+        private const float SpectatorArenaRadius = 90f;
+        private const float SpectatorFollowDistance = 3.8f;
+
+        private static bool _orbitInitialized;
+        private static float _orbitYaw;
+        private static float _orbitPitch = 18f;
+        private static float _orbitDistance = DefaultOrbitDistance;
+
+        private static float _localLockedYaw;
+        private static bool _hasLocalLockedYaw;
+        private static bool _hasPendingYawSync;
+        private static float _nextYawZdoSyncTime;
+        private static bool _bodyLockApplied;
+        private static float _nextLockedMoveToastTime;
+
+        private static bool _spectatorInitialized;
+        private static Vector3 _spectatorAnchor;
+        private static Vector3 _spectatorPosition;
+        private static float _spectatorYaw;
+        private static float _spectatorPitch = 15f;
+        private static Player _spectatorFollowTarget;
+        private static Player _cachedSpectateTarget;
+        private static PlayerRole _cachedSpectateRole = PlayerRole.None;
+        private static readonly List<Player> SpectateCandidates = new List<Player>();
+
+        private static int _lastControlFrame = -1;
+
+        public static string CurrentSpectateTargetLabel { get; private set; } = "Free-Fly";
+
+        public static void ApplyBodyLockConstraints(Player player, bool locked)
+        {
+            if (!locked && !_bodyLockApplied)
+            {
+                return;
+            }
+
+            if (player == null || player.m_body == null)
+            {
+                if (!locked)
+                {
+                    _bodyLockApplied = false;
+                }
+                return;
+            }
+
+            RigidbodyConstraints target = locked
+                ? (RigidbodyConstraints.FreezePositionX | RigidbodyConstraints.FreezePositionZ | RigidbodyConstraints.FreezeRotation)
+                : RigidbodyConstraints.FreezeRotation;
+
+            if (player.m_body.constraints != target)
+            {
+                player.m_body.constraints = target;
+            }
+
+            _bodyLockApplied = locked;
+        }
+
+        public static void ReleaseAllBodyLocks()
+        {
+            List<Player> allPlayers = Player.GetAllPlayers();
+            if (allPlayers != null)
+            {
+                for (int i = 0; i < allPlayers.Count; i++)
+                {
+                    Player p = allPlayers[i];
+                    if (p != null && p.m_body != null && p.m_body.constraints != RigidbodyConstraints.FreezeRotation)
+                    {
+                        p.m_body.constraints = RigidbodyConstraints.FreezeRotation;
+                    }
+                }
+            }
+
+            _bodyLockApplied = false;
+        }
+
+        public static void ResetOrbit()
+        {
+            if (!_orbitInitialized && !_spectatorInitialized && !_bodyLockApplied && !_hasLocalLockedYaw)
+            {
+                return;
+            }
+
+            _orbitInitialized = false;
+            _orbitPitch = 18f;
+            _orbitDistance = DefaultOrbitDistance;
+            _spectatorInitialized = false;
+            _spectatorFollowTarget = null;
+            _cachedSpectateTarget = null;
+            _cachedSpectateRole = PlayerRole.None;
+            CurrentSpectateTargetLabel = "Free-Fly";
+            _hasLocalLockedYaw = false;
+            _hasPendingYawSync = false;
+            _nextYawZdoSyncTime = 0f;
+
+            if (Player.m_localPlayer != null)
+            {
+                ApplyBodyLockConstraints(Player.m_localPlayer, false);
+            }
+            else
+            {
+                _bodyLockApplied = false;
+            }
+        }
+
+        public static void UpdateLocalPropControls()
+        {
+            if (Time.frameCount == _lastControlFrame)
+            {
+                return;
+            }
+            _lastControlFrame = Time.frameCount;
+
+            Player local = Player.m_localPlayer;
+            if (local == null || !PropHuntState.IsInMatch)
+            {
+                ResetOrbit();
+                return;
+            }
+
+            if (!PropHuntState.IsLocalDisguised || PropHuntState.GetRole(local) != PlayerRole.Hider)
+            {
+                ApplyBodyLockConstraints(local, false);
+                _hasLocalLockedYaw = false;
+                _hasPendingYawSync = false;
+                return;
+            }
+
+            if (PropHuntState.IsPositionLocked(local) && !local.IsOnGround())
+            {
+                PropHuntState.SetPositionLocked(local, false);
+                ApplyBodyLockConstraints(local, false);
+            }
+
+            if (IsUiBlockingInput())
+            {
+                if (_hasPendingYawSync && _hasLocalLockedYaw)
+                {
+                    PropHuntState.SetLockedYaw(local, _localLockedYaw);
+                    _hasPendingYawSync = false;
+                }
+                return;
+            }
+
+            KeyCode rotLeftKey = PropHuntConfig.RotateLeftKey != null ? PropHuntConfig.RotateLeftKey.Value : KeyCode.Q;
+            KeyCode rotRightKey = PropHuntConfig.RotateRightKey != null ? PropHuntConfig.RotateRightKey.Value : KeyCode.E;
+            KeyCode lockPosKey = PropHuntConfig.LockPositionKey != null ? PropHuntConfig.LockPositionKey.Value : KeyCode.F;
+
+            bool shiftHeld = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+            float yaw = _hasLocalLockedYaw ? _localLockedYaw : PropHuntState.GetLockedYaw(local);
+            bool smoothRotating = false;
+            bool discreteRotated = false;
+
+            if (shiftHeld)
+            {
+                if (Input.GetKey(rotLeftKey))
+                {
+                    yaw -= SmoothRotationSpeed * Time.deltaTime;
+                    smoothRotating = true;
+                }
+                if (Input.GetKey(rotRightKey))
+                {
+                    yaw += SmoothRotationSpeed * Time.deltaTime;
+                    smoothRotating = true;
+                }
+            }
+            else
+            {
+                if (Input.GetKeyDown(rotLeftKey))
+                {
+                    yaw -= RotationStepDegrees;
+                    discreteRotated = true;
+                }
+                if (Input.GetKeyDown(rotRightKey))
+                {
+                    yaw += RotationStepDegrees;
+                    discreteRotated = true;
+                }
+            }
+
+            if (discreteRotated)
+            {
+                _localLockedYaw = Mathf.Repeat(yaw, 360f);
+                _hasLocalLockedYaw = true;
+                _hasPendingYawSync = false;
+                _nextYawZdoSyncTime = Time.unscaledTime + YawZdoSyncIntervalSec;
+                PropHuntState.SetLockedYaw(local, _localLockedYaw);
+                local.transform.rotation = Quaternion.Euler(0f, _localLockedYaw, 0f);
+            }
+            else if (smoothRotating)
+            {
+                _localLockedYaw = Mathf.Repeat(yaw, 360f);
+                _hasLocalLockedYaw = true;
+                local.transform.rotation = Quaternion.Euler(0f, _localLockedYaw, 0f);
+
+                if (Time.unscaledTime >= _nextYawZdoSyncTime)
+                {
+                    PropHuntState.SetLockedYaw(local, _localLockedYaw);
+                    _nextYawZdoSyncTime = Time.unscaledTime + YawZdoSyncIntervalSec;
+                    _hasPendingYawSync = false;
+                }
+                else
+                {
+                    _hasPendingYawSync = true;
+                }
+            }
+            else if (_hasPendingYawSync)
+            {
+                PropHuntState.SetLockedYaw(local, _localLockedYaw);
+                _hasPendingYawSync = false;
+            }
+
+            if (Input.GetKeyDown(lockPosKey))
+            {
+                bool nextLocked = !PropHuntState.IsPositionLocked(local);
+                if (nextLocked && !local.IsOnGround())
+                {
+                    local.Message(
+                        MessageHud.MessageType.TopLeft,
+                        "Must be on the ground to lock position",
+                        0,
+                        null,
+                        false);
+                }
+                else
+                {
+                    PropHuntState.SetPositionLocked(local, nextLocked);
+                    ApplyBodyLockConstraints(local, nextLocked);
+
+                    if (nextLocked && local.m_body != null && !local.m_body.isKinematic)
+                    {
+                        Vector3 vel = local.m_body.linearVelocity;
+                        local.m_body.linearVelocity = new Vector3(0f, vel.y, 0f);
+                    }
+
+                    local.Message(
+                        MessageHud.MessageType.TopLeft,
+                        nextLocked ? "Position Locked" : "Position Unlocked",
+                        0,
+                        null,
+                        false);
+                }
+            }
+            else if (PropHuntState.IsPositionLocked(local) &&
+                     Time.unscaledTime >= _nextLockedMoveToastTime &&
+                     (Input.GetKey(KeyCode.W) ||
+                      Input.GetKey(KeyCode.A) ||
+                      Input.GetKey(KeyCode.S) ||
+                      Input.GetKey(KeyCode.D) ||
+                      Input.GetKey(KeyCode.Space)))
+            {
+                _nextLockedMoveToastTime = Time.unscaledTime + LockedMoveToastCooldownSec;
+                string toast = lockPosKey == KeyCode.F
+                    ? "Position Locked — press [F] to unlock and move!"
+                    : $"Position Locked — press [{lockPosKey}] to unlock and move!";
+                local.Message(
+                    MessageHud.MessageType.TopLeft,
+                    toast,
+                    0,
+                    null,
+                    false);
+            }
+        }
+
+        private static bool IsUiBlockingInput()
+        {
+            return global::Console.IsVisible() ||
+                   TextInput.IsVisible() ||
+                   Menu.IsVisible() ||
+                   InventoryGui.IsVisible() ||
+                   Minimap.IsOpen() ||
+                   (Chat.instance != null && Chat.instance.HasFocus());
+        }
+
+        private static void ReadOrbitLookInput(float dt, ref float yaw, ref float pitch)
+        {
+            if (IsUiBlockingInput())
+            {
+                return;
+            }
+
+            float mouseX = Input.GetAxis("Mouse X");
+            float mouseY = Input.GetAxis("Mouse Y");
+
+            yaw += mouseX * MouseSensitivity;
+            pitch -= mouseY * MouseSensitivity;
+
+            // Valheim 1.0.14+ parameterless right stick axes
+            float stickX = ZInput.GetJoyRightStickX();
+            float stickY = ZInput.GetJoyRightStickY();
+
+            if (Mathf.Abs(stickX) > StickDeadzone)
+            {
+                yaw += stickX * StickYawSpeed * dt;
+            }
+            if (Mathf.Abs(stickY) > StickDeadzone)
+            {
+                pitch -= stickY * StickPitchSpeed * dt;
+            }
+
+            yaw = Mathf.Repeat(yaw, 360f);
+            pitch = Mathf.Clamp(pitch, MinOrbitPitch, MaxOrbitPitch);
+        }
+
+        private static float GetSkyArenaFloorBase(Player player)
+        {
+            if (PropHuntState.ArenaOrigin.y >= PropHuntState.SkyArenaMinAltitudeY)
+            {
+                return PropHuntState.ArenaOrigin.y;
+            }
+
+            if (PropHuntConfig.ArenaAltitudeY != null && PropHuntConfig.ArenaAltitudeY.Value >= PropHuntState.SkyArenaMinAltitudeY)
+            {
+                return PropHuntConfig.ArenaAltitudeY.Value;
+            }
+
+            return player.transform.position.y;
+        }
+
+        private static Vector3 ClampCameraFloor(Vector3 camPos, Vector3 pivot, Player player, int collisionMask)
+        {
+            if (player.transform.position.y >= PropHuntState.SkyArenaMinAltitudeY)
+            {
+                float skyBase = GetSkyArenaFloorBase(player);
+                if (camPos.y < skyBase + CameraGroundClearance)
+                {
+                    camPos.y = skyBase + CameraGroundClearance;
+                }
+
+                Vector3 rayStart = new Vector3(camPos.x, Mathf.Max(camPos.y, pivot.y) + 0.5f, camPos.z);
+                if (Physics.Raycast(rayStart, Vector3.down, out RaycastHit floorHit, 6.0f, collisionMask, QueryTriggerInteraction.Ignore))
+                {
+                    if (floorHit.point.y <= pivot.y + 0.25f && camPos.y < floorHit.point.y + CameraGroundClearance)
+                    {
+                        camPos.y = floorHit.point.y + CameraGroundClearance;
+                    }
+                }
+            }
+            else if (ZoneSystem.instance != null)
+            {
+                float groundY = ZoneSystem.instance.GetGroundHeight(camPos);
+                if (camPos.y < groundY + CameraGroundClearance)
+                {
+                    camPos.y = groundY + CameraGroundClearance;
+                }
+            }
+
+            return camPos;
+        }
+
+        private static void UpdateDisguisedOrbitCamera(GameCamera cam, Player player, float dt)
+        {
+            _spectatorInitialized = false;
+
+            if (!_orbitInitialized)
+            {
+                Vector3 currentAngles = cam.transform.eulerAngles;
+                _orbitYaw = currentAngles.y;
+                _orbitPitch = Mathf.Clamp(currentAngles.x > 180f ? currentAngles.x - 360f : currentAngles.x, MinOrbitPitch, MaxOrbitPitch);
+                _orbitDistance = Mathf.Clamp(cam.m_distance > 0.1f ? cam.m_distance : DefaultOrbitDistance, MinOrbitDistance, MaxOrbitDistance);
+                _orbitInitialized = true;
+            }
+
+            ReadOrbitLookInput(dt, ref _orbitYaw, ref _orbitPitch);
+
+            if (!IsUiBlockingInput())
+            {
+                float scroll = Input.GetAxis("Mouse ScrollWheel");
+                if (Mathf.Abs(scroll) > 0.001f)
+                {
+                    _orbitDistance = Mathf.Clamp(_orbitDistance - scroll * 3.0f, MinOrbitDistance, MaxOrbitDistance);
+                }
+            }
+
+            float propHeight = PropColliderController.GetCurrentPropHeight(player);
+            Vector3 desiredPivot = player.transform.position + Vector3.up * Mathf.Max(0.45f, propHeight * 0.65f);
+
+            int mask = cam.m_blockCameraMask.value != 0
+                ? (cam.m_blockCameraMask.value & ~CharacterLayerBit)
+                : ((1 << 0) | (1 << 10) | (1 << 11) | (1 << 12) | (1 << 15) | (1 << 20));
+
+            Vector3 pivot = desiredPivot;
+            Vector3 upStart = player.transform.position + Vector3.up * 0.25f;
+            Vector3 upDelta = desiredPivot - upStart;
+            float upDist = upDelta.magnitude;
+            if (upDist > 0.01f &&
+                Physics.SphereCast(upStart, 0.15f, upDelta / upDist, out RaycastHit upHit, upDist, mask, QueryTriggerInteraction.Ignore))
+            {
+                pivot.y = Mathf.Max(player.transform.position.y + 0.28f, upHit.point.y - 0.16f);
+            }
+
+            Quaternion orbitRot = Quaternion.Euler(_orbitPitch, _orbitYaw, 0f);
+            player.m_lookYaw = Quaternion.Euler(0f, _orbitYaw, 0f);
+            player.m_lookPitch = _orbitPitch;
+            player.UpdateEyeRotation();
+            player.m_lookDir = orbitRot * Vector3.forward;
+
+            Vector3 desiredOffset = orbitRot * (Vector3.back * _orbitDistance);
+            Vector3 desiredPos = pivot + desiredOffset;
+
+            if (desiredOffset.sqrMagnitude > 1e-4f &&
+                Physics.SphereCast(pivot, 0.20f, desiredOffset.normalized, out RaycastHit hit, _orbitDistance, mask, QueryTriggerInteraction.Ignore))
+            {
+                float clippedDist = Mathf.Clamp(hit.distance - 0.16f, 0.05f, _orbitDistance);
+                desiredPos = pivot + desiredOffset.normalized * clippedDist;
+            }
+
+            desiredPos = ClampCameraFloor(desiredPos, pivot, player, mask);
+
+            cam.transform.position = desiredPos;
+            cam.transform.LookAt(pivot);
+        }
+
+        private static void UpdateSpectateTargetLabel(Player target, PlayerRole role)
+        {
+            if (target == null)
+            {
+                if (_cachedSpectateTarget != null || _cachedSpectateRole != PlayerRole.None)
+                {
+                    _cachedSpectateTarget = null;
+                    _cachedSpectateRole = PlayerRole.None;
+                    CurrentSpectateTargetLabel = "Free-Fly";
+                }
+                return;
+            }
+
+            if (!ReferenceEquals(_cachedSpectateTarget, target) || _cachedSpectateRole != role)
+            {
+                _cachedSpectateTarget = target;
+                _cachedSpectateRole = role;
+                CurrentSpectateTargetLabel = $"{target.GetPlayerName()} ({PropHuntState.RoleToString(role)})";
+            }
+        }
+
+        private static void CycleSpectateTarget(Player localSpectator, int direction)
+        {
+            SpectateCandidates.Clear();
+            List<Player> allPlayers = Player.GetAllPlayers();
+            if (allPlayers != null)
+            {
+                for (int i = 0; i < allPlayers.Count; i++)
+                {
+                    Player candidate = allPlayers[i];
+                    if (candidate == null || candidate == localSpectator || !PropHuntState.IsAlive(candidate))
+                    {
+                        continue;
+                    }
+
+                    PlayerRole role = PropHuntState.GetRole(candidate);
+                    if (role == PlayerRole.Hider || role == PlayerRole.Seeker)
+                    {
+                        SpectateCandidates.Add(candidate);
+                    }
+                }
+            }
+
+            if (SpectateCandidates.Count == 0)
+            {
+                _spectatorFollowTarget = null;
+                UpdateSpectateTargetLabel(null, PlayerRole.None);
+                return;
+            }
+
+            int currentIndex = -1;
+            if (_spectatorFollowTarget != null)
+            {
+                for (int i = 0; i < SpectateCandidates.Count; i++)
+                {
+                    if (SpectateCandidates[i] == _spectatorFollowTarget)
+                    {
+                        currentIndex = i;
+                        break;
+                    }
+                }
+            }
+
+            int nextIndex;
+            if (currentIndex < 0)
+            {
+                nextIndex = direction >= 0 ? 0 : SpectateCandidates.Count - 1;
+            }
+            else
+            {
+                nextIndex = (currentIndex + direction + SpectateCandidates.Count) % SpectateCandidates.Count;
+            }
+
+            _spectatorFollowTarget = SpectateCandidates[nextIndex];
+        }
+
+        private static void UpdateSpectatorCamera(GameCamera cam, Player player, float dt)
+        {
+            _orbitInitialized = false;
+
+            if (!_spectatorInitialized)
+            {
+                _spectatorAnchor = PropHuntState.ArenaOrigin.sqrMagnitude > 1f
+                    ? PropHuntState.ArenaOrigin
+                    : player.transform.position;
+                _spectatorPosition = player.transform.position + Vector3.up * 2.5f;
+                Vector3 angles = cam.transform.eulerAngles;
+                _spectatorYaw = angles.y;
+                _spectatorPitch = Mathf.Clamp(angles.x > 180f ? angles.x - 360f : angles.x, -80f, 80f);
+                _spectatorFollowTarget = null;
+                UpdateSpectateTargetLabel(null, PlayerRole.None);
+                _spectatorInitialized = true;
+            }
+
+            Vector3 arenaCenter = PropHuntState.ArenaOrigin.sqrMagnitude > 1f
+                ? PropHuntState.ArenaOrigin
+                : _spectatorAnchor;
+
+            // Keep the physical spectator body parked safely above the arena, decoupled from free-fly camera.
+            Vector3 parkPos = arenaCenter + Vector3.up * 45f;
+            player.transform.position = parkPos;
+            player.m_maxAirAltitude = parkPos.y;
+            if (player.m_body != null)
+            {
+                player.m_body.useGravity = false;
+                player.m_body.linearVelocity = Vector3.zero;
+            }
+
+            ReadOrbitLookInput(dt, ref _spectatorYaw, ref _spectatorPitch);
+            _spectatorPitch = Mathf.Clamp(_spectatorPitch, -80f, 80f);
+
+            bool uiBlocked = IsUiBlockingInput();
+            if (!uiBlocked)
+            {
+                if (Input.GetMouseButtonDown(0))
+                {
+                    CycleSpectateTarget(player, 1);
+                }
+                else if (Input.GetMouseButtonDown(1))
+                {
+                    CycleSpectateTarget(player, -1);
+                }
+
+                if (Input.GetKey(KeyCode.W) ||
+                    Input.GetKey(KeyCode.A) ||
+                    Input.GetKey(KeyCode.S) ||
+                    Input.GetKey(KeyCode.D) ||
+                    Input.GetKey(KeyCode.Space) ||
+                    Input.GetKey(KeyCode.LeftControl) ||
+                    Input.GetKey(KeyCode.C))
+                {
+                    if (_spectatorFollowTarget != null)
+                    {
+                        _spectatorPosition = cam.transform.position;
+                        _spectatorFollowTarget = null;
+                    }
+                    UpdateSpectateTargetLabel(null, PlayerRole.None);
+                }
+            }
+
+            PlayerRole targetRole = PlayerRole.None;
+            if (_spectatorFollowTarget != null)
+            {
+                targetRole = PropHuntState.GetRole(_spectatorFollowTarget);
+                if (!PropHuntState.IsAlive(_spectatorFollowTarget) ||
+                    (targetRole != PlayerRole.Hider && targetRole != PlayerRole.Seeker))
+                {
+                    _spectatorFollowTarget = null;
+                }
+            }
+
+            if (_spectatorFollowTarget != null)
+            {
+                float followPitch = Mathf.Clamp(_spectatorPitch, MinOrbitPitch, MaxOrbitPitch);
+                float targetHeight = PropHuntState.IsDisguised(_spectatorFollowTarget)
+                    ? PropColliderController.GetCurrentPropHeight(_spectatorFollowTarget)
+                    : 1.5f;
+                Vector3 pivot = _spectatorFollowTarget.transform.position + Vector3.up * Mathf.Max(0.45f, targetHeight * 0.65f);
+
+                int mask = cam.m_blockCameraMask.value != 0
+                    ? (cam.m_blockCameraMask.value & ~CharacterLayerBit)
+                    : ((1 << 0) | (1 << 10) | (1 << 11) | (1 << 12) | (1 << 15) | (1 << 20));
+
+                Quaternion orbitRot = Quaternion.Euler(followPitch, _spectatorYaw, 0f);
+                Vector3 desiredOffset = orbitRot * (Vector3.back * SpectatorFollowDistance);
+                Vector3 desiredPos = pivot + desiredOffset;
+
+                if (desiredOffset.sqrMagnitude > 1e-4f &&
+                    Physics.SphereCast(pivot, 0.20f, desiredOffset.normalized, out RaycastHit hit, SpectatorFollowDistance, mask, QueryTriggerInteraction.Ignore))
+                {
+                    float clippedDist = Mathf.Clamp(hit.distance - 0.16f, 0.05f, SpectatorFollowDistance);
+                    desiredPos = pivot + desiredOffset.normalized * clippedDist;
+                }
+
+                desiredPos = ClampCameraFloor(desiredPos, pivot, _spectatorFollowTarget, mask);
+
+                cam.transform.position = desiredPos;
+                cam.transform.LookAt(pivot);
+                _spectatorPosition = desiredPos;
+                UpdateSpectateTargetLabel(_spectatorFollowTarget, targetRole);
+                return;
+            }
+
+            UpdateSpectateTargetLabel(null, PlayerRole.None);
+            Quaternion lookRot = Quaternion.Euler(_spectatorPitch, _spectatorYaw, 0f);
+
+            if (!uiBlocked)
+            {
+                Vector3 move = Vector3.zero;
+                if (Input.GetKey(KeyCode.W)) move += lookRot * Vector3.forward;
+                if (Input.GetKey(KeyCode.S)) move += lookRot * Vector3.back;
+                if (Input.GetKey(KeyCode.D)) move += lookRot * Vector3.right;
+                if (Input.GetKey(KeyCode.A)) move += lookRot * Vector3.left;
+                if (Input.GetKey(KeyCode.Space)) move += Vector3.up;
+                if (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.C)) move += Vector3.down;
+
+                if (move.sqrMagnitude > 1e-4f)
+                {
+                    float speed = (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift))
+                        ? SpectatorBoostSpeed
+                        : SpectatorNormalSpeed;
+                    _spectatorPosition += move.normalized * (speed * dt);
+                }
+            }
+
+            Vector2 horizOffset = new Vector2(_spectatorPosition.x - arenaCenter.x, _spectatorPosition.z - arenaCenter.z);
+            if (horizOffset.magnitude > SpectatorArenaRadius)
+            {
+                horizOffset = horizOffset.normalized * SpectatorArenaRadius;
+                _spectatorPosition.x = arenaCenter.x + horizOffset.x;
+                _spectatorPosition.z = arenaCenter.z + horizOffset.y;
+            }
+
+            if (arenaCenter.y >= PropHuntState.SkyArenaMinAltitudeY)
+            {
+                float skyBase = GetSkyArenaFloorBase(player);
+                _spectatorPosition.y = Mathf.Clamp(_spectatorPosition.y, skyBase + 0.5f, skyBase + 60f);
+            }
+            else if (ZoneSystem.instance != null)
+            {
+                float groundY = ZoneSystem.instance.GetGroundHeight(_spectatorPosition);
+                if (_spectatorPosition.y < groundY + 0.5f)
+                {
+                    _spectatorPosition.y = groundY + 0.5f;
+                }
+            }
+
+            cam.transform.position = _spectatorPosition;
+            cam.transform.rotation = lookRot;
+        }
+
+        [HarmonyPatch(typeof(Character), nameof(Character.UpdateRotation), new[] { typeof(float), typeof(float), typeof(bool) })]
+        private static class UpdateRotationPatch
+        {
+            private static bool Prefix(Character __instance)
+            {
+                if (__instance is Player player && PropHuntState.IsDisguised(player))
+                {
+                    float lockedYaw = (player == Player.m_localPlayer && _hasLocalLockedYaw)
+                        ? _localLockedYaw
+                        : PropHuntState.GetLockedYaw(player);
+                    __instance.transform.rotation = Quaternion.Euler(0f, lockedYaw, 0f);
+                    return false;
+                }
+
+                return true;
+            }
+        }
+
+        [HarmonyPatch(typeof(Player), nameof(Player.FaceLookDirection), new Type[0])]
+        private static class FaceLookDirectionPatch
+        {
+            private static bool Prefix(Player __instance)
+            {
+                if (__instance != null && PropHuntState.IsDisguised(__instance))
+                {
+                    return false;
+                }
+
+                return true;
+            }
+        }
+
+        [HarmonyPatch(typeof(Character), nameof(Character.ApplyPushback), new[] { typeof(Vector3), typeof(float) })]
+        private static class ApplyPushbackPatch
+        {
+            private static bool Prefix(Character __instance)
+            {
+                if (__instance is Player p &&
+                    PropHuntState.IsDisguised(p) &&
+                    PropHuntState.IsPositionLocked(p))
+                {
+                    return false;
+                }
+
+                return true;
+            }
+        }
+
+        [HarmonyPatch(
+            typeof(Player),
+            nameof(Player.SetControls),
+            new[]
+            {
+                typeof(Vector3),
+                typeof(bool),
+                typeof(bool),
+                typeof(bool),
+                typeof(bool),
+                typeof(bool),
+                typeof(bool),
+                typeof(bool),
+                typeof(bool),
+                typeof(bool),
+                typeof(bool),
+                typeof(bool)
+            })]
+        private static class SetControlsPatch
+        {
+            private static void Prefix(
+                Player __instance,
+                ref Vector3 movedir,
+                ref bool attack,
+                ref bool attackHold,
+                ref bool secondaryAttack,
+                ref bool secondaryAttackHold,
+                ref bool block,
+                ref bool blockHold,
+                ref bool jump,
+                ref bool crouch,
+                ref bool run,
+                ref bool autoRun,
+                ref bool dodge)
+            {
+                if (__instance == null || !PropHuntState.IsInMatch)
+                {
+                    return;
+                }
+
+                Player player = __instance;
+                PlayerRole role = PropHuntState.GetRole(player);
+
+                if (role == PlayerRole.Spectator ||
+                    (role == PlayerRole.Seeker && PropHuntState.CurrentPhase == PropHuntPhase.PreHide))
+                {
+                    movedir = Vector3.zero;
+                    attack = false;
+                    attackHold = false;
+                    secondaryAttack = false;
+                    secondaryAttackHold = false;
+                    block = false;
+                    blockHold = false;
+                    jump = false;
+                    crouch = false;
+                    run = false;
+                    autoRun = false;
+                    dodge = false;
+                    player.m_autoRun = false;
+
+                    if (role == PlayerRole.Seeker && player.m_body != null && !player.m_body.isKinematic)
+                    {
+                        Vector3 vel = player.m_body.linearVelocity;
+                        player.m_body.linearVelocity = new Vector3(0f, vel.y, 0f);
+                    }
+
+                    return;
+                }
+
+                if (role == PlayerRole.Hider)
+                {
+                    attack = false;
+                    attackHold = false;
+                    secondaryAttack = false;
+                    secondaryAttackHold = false;
+                    block = false;
+                    blockHold = false;
+                    dodge = false;
+
+                    if (PropHuntState.IsDisguised(player))
+                    {
+                        crouch = false;
+
+                        if (PropHuntState.IsPositionLocked(player))
+                        {
+                            if (!player.IsOnGround())
+                            {
+                                PropHuntState.SetPositionLocked(player, false);
+                                ApplyBodyLockConstraints(player, false);
+                            }
+                            else
+                            {
+                                movedir = Vector3.zero;
+                                jump = false;
+                                run = false;
+                                autoRun = false;
+                                player.m_autoRun = false;
+                                ApplyBodyLockConstraints(player, true);
+
+                                if (player.m_body != null && !player.m_body.isKinematic)
+                                {
+                                    Vector3 vel = player.m_body.linearVelocity;
+                                    player.m_body.linearVelocity = new Vector3(0f, vel.y, 0f);
+                                }
+                            }
+                        }
+                        else
+                        {
+                            ApplyBodyLockConstraints(player, false);
+                        }
+                    }
+                }
+            }
+        }
+
+        [HarmonyPatch(typeof(Player), nameof(Player.Interact), new[] { typeof(GameObject), typeof(bool), typeof(bool) })]
+        private static class InteractPatch
+        {
+            private static bool Prefix(Player __instance, GameObject go)
+            {
+                if (__instance == null || !PropHuntState.IsParticipant(__instance))
+                {
+                    return true;
+                }
+
+                PlayerRole role = PropHuntState.GetRole(__instance);
+                if (role == PlayerRole.Spectator)
+                {
+                    return false;
+                }
+
+                if (role == PlayerRole.Seeker && PropHuntState.CurrentPhase == PropHuntPhase.PreHide)
+                {
+                    return false;
+                }
+
+                if (role == PlayerRole.Hider && PropHuntState.IsDisguised(__instance))
+                {
+                    return false;
+                }
+
+                if (go != null && go.GetComponentInParent<Door>() != null)
+                {
+                    return true;
+                }
+
+                return false;
+            }
+        }
+
+        [HarmonyPatch(typeof(Player), nameof(Player.StartEmote), new[] { typeof(string), typeof(bool) })]
+        private static class StartEmotePatch
+        {
+            private static bool Prefix(Player __instance, ref bool __result)
+            {
+                if (__instance != null && PropHuntState.IsParticipant(__instance))
+                {
+                    __result = false;
+                    return false;
+                }
+
+                return true;
+            }
+        }
+
+        [HarmonyPatch(typeof(Player), nameof(Player.StartGuardianPower), new Type[0])]
+        private static class StartGuardianPowerPatch
+        {
+            private static bool Prefix(Player __instance, ref bool __result)
+            {
+                if (__instance != null && PropHuntState.IsParticipant(__instance))
+                {
+                    __result = false;
+                    return false;
+                }
+
+                return true;
+            }
+        }
+
+        [HarmonyPatch(typeof(Player), nameof(Player.ActivateGuardianPower), new Type[0])]
+        private static class ActivateGuardianPowerPatch
+        {
+            private static bool Prefix(Player __instance, ref bool __result)
+            {
+                if (__instance != null && PropHuntState.IsParticipant(__instance))
+                {
+                    __result = false;
+                    return false;
+                }
+
+                return true;
+            }
+        }
+
+        [HarmonyPatch(typeof(Player), nameof(Player.AutoPickup), new[] { typeof(float) })]
+        private static class AutoPickupPatch
+        {
+            private static bool Prefix(Player __instance)
+            {
+                if (__instance != null && PropHuntState.IsParticipant(__instance))
+                {
+                    return false;
+                }
+
+                return true;
+            }
+        }
+
+        [HarmonyPatch(typeof(Humanoid), nameof(Humanoid.ConsumeItem), new[] { typeof(Inventory), typeof(ItemDrop.ItemData), typeof(bool) })]
+        private static class ConsumeItemPatch
+        {
+            private static bool Prefix(Humanoid __instance, ref bool __result)
+            {
+                if (__instance is Player p && PropHuntState.IsParticipant(p))
+                {
+                    __result = false;
+                    return false;
+                }
+
+                return true;
+            }
+        }
+
+        [HarmonyPatch(typeof(Humanoid), nameof(Humanoid.DropItem), new[] { typeof(Inventory), typeof(ItemDrop.ItemData), typeof(int) })]
+        private static class DropItemPatch
+        {
+            private static bool Prefix(Humanoid __instance, ref bool __result)
+            {
+                if (__instance is Player p && PropHuntState.IsParticipant(p))
+                {
+                    __result = false;
+                    return false;
+                }
+
+                return true;
+            }
+        }
+
+        [HarmonyPatch(typeof(GameCamera), nameof(GameCamera.UpdateCamera), new[] { typeof(float) })]
+        private static class UpdateCameraPatch
+        {
+            private static void Postfix(GameCamera __instance, float dt)
+            {
+                if (__instance == null)
+                {
+                    return;
+                }
+
+                Player local = Player.m_localPlayer;
+                if (local == null || !PropHuntState.IsInMatch)
+                {
+                    ResetOrbit();
+                    return;
+                }
+
+                if (PropHuntState.CurrentPhase == PropHuntPhase.PreHide && PropHuntState.IsLocalSeeker)
+                {
+                    __instance.transform.position =
+                        (PropHuntState.ArenaOrigin.sqrMagnitude > 1f ? PropHuntState.ArenaOrigin : local.transform.position) +
+                        Vector3.up * 600f;
+                    __instance.transform.rotation = Quaternion.LookRotation(Vector3.up);
+                    return;
+                }
+
+                if (PropHuntState.IsLocalSpectator)
+                {
+                    UpdateSpectatorCamera(__instance, local, dt);
+                    return;
+                }
+
+                if (PropHuntState.IsLocalDisguised && PropHuntState.GetRole(local) == PlayerRole.Hider)
+                {
+                    UpdateDisguisedOrbitCamera(__instance, local, dt);
+                    return;
+                }
+
+                ResetOrbit();
+            }
+        }
+    }
+}
