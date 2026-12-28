@@ -4,6 +4,7 @@ using HarmonyLib;
 using UnityEngine;
 using ValheimPropHunt.Config;
 using ValheimPropHunt.Core;
+using ValheimPropHunt.UI;
 
 namespace ValheimPropHunt.Camera
 {
@@ -24,6 +25,7 @@ namespace ValheimPropHunt.Camera
         private const float LockedMoveToastCooldownSec = 2.0f;
         private const float CameraGroundClearance = 0.35f;
         private const int CharacterLayerBit = 1 << 9;
+        private const int StepAssistMask = (1 << 0) | (1 << 10) | (1 << 11) | (1 << 15) | (1 << 20);
         private const float SpectatorNormalSpeed = 9f;
         private const float SpectatorBoostSpeed = 18f;
         private const float SpectatorArenaRadius = 90f;
@@ -33,6 +35,7 @@ namespace ValheimPropHunt.Camera
         private static float _orbitYaw;
         private static float _orbitPitch = 18f;
         private static float _orbitDistance = DefaultOrbitDistance;
+        private static float _currentOrbitDistance = DefaultOrbitDistance;
 
         private static float _localLockedYaw;
         private static bool _hasLocalLockedYaw;
@@ -111,6 +114,7 @@ namespace ValheimPropHunt.Camera
             _orbitInitialized = false;
             _orbitPitch = 18f;
             _orbitDistance = DefaultOrbitDistance;
+            _currentOrbitDistance = DefaultOrbitDistance;
             _spectatorInitialized = false;
             _spectatorFollowTarget = null;
             _cachedSpectateTarget = null;
@@ -150,6 +154,41 @@ namespace ValheimPropHunt.Camera
                 ApplyBodyLockConstraints(local, false);
                 _hasLocalLockedYaw = false;
                 _hasPendingYawSync = false;
+                return;
+            }
+
+            if (PropHuntState.IsPlayerPetrified(local))
+            {
+                if (!PropHuntState.IsPositionLocked(local))
+                {
+                    PropHuntState.SetPositionLocked(local, true);
+                }
+
+                ApplyBodyLockConstraints(local, true);
+                if (local.m_body != null && !local.m_body.isKinematic)
+                {
+                    Vector3 vel = local.m_body.linearVelocity;
+                    local.m_body.linearVelocity = new Vector3(0f, vel.y, 0f);
+                }
+
+                if (!IsUiBlockingInput() &&
+                    Time.unscaledTime >= _nextLockedMoveToastTime &&
+                    (Input.GetKey(KeyCode.W) ||
+                     Input.GetKey(KeyCode.A) ||
+                     Input.GetKey(KeyCode.S) ||
+                     Input.GetKey(KeyCode.D) ||
+                     Input.GetKey(KeyCode.Space) ||
+                     Input.GetKeyDown(PropHuntConfig.LockPositionKey != null ? PropHuntConfig.LockPositionKey.Value : KeyCode.F)))
+                {
+                    _nextLockedMoveToastTime = Time.unscaledTime + LockedMoveToastCooldownSec;
+                    local.Message(
+                        MessageHud.MessageType.TopLeft,
+                        "Petrified! Wait for an alive Hider to stand near you for 2s!",
+                        0,
+                        null,
+                        false);
+                }
+
                 return;
             }
 
@@ -287,11 +326,65 @@ namespace ValheimPropHunt.Camera
                     null,
                     false);
             }
+
+            if (!PropHuntState.IsPositionLocked(local))
+            {
+                TryAssistStairStepUp(local);
+            }
+        }
+
+        private static void TryAssistStairStepUp(Player local)
+        {
+            if (local == null || !local.IsOnGround() || local.m_body == null || local.m_body.isKinematic)
+            {
+                return;
+            }
+
+            Vector3 moveDir = local.GetMoveDir();
+            if (moveDir.sqrMagnitude <= 0.1f)
+            {
+                return;
+            }
+
+            Vector3 horizMove = new Vector3(moveDir.x, 0f, moveDir.z);
+            if (horizMove.sqrMagnitude <= 0.1f)
+            {
+                return;
+            }
+
+            Vector3 vel = local.m_body.linearVelocity;
+            if (vel.x * vel.x + vel.z * vel.z >= 0.36f)
+            {
+                return;
+            }
+
+            float radius = PropColliderController.GetCurrentPropRadius(local);
+            float castDist = radius + 0.18f;
+            Vector3 forward = horizMove.normalized;
+            Vector3 pos = local.transform.position;
+
+            Vector3 lowOrigin = pos + Vector3.up * 0.12f;
+            Vector3 highOrigin = pos + Vector3.up * 0.42f;
+
+            if (Physics.Raycast(lowOrigin, forward, out RaycastHit lowHit, castDist, StepAssistMask, QueryTriggerInteraction.Ignore) &&
+                lowHit.collider != null &&
+                !lowHit.collider.transform.IsChildOf(local.transform) &&
+                !Physics.Raycast(highOrigin, forward, castDist + 0.04f, StepAssistMask, QueryTriggerInteraction.Ignore))
+            {
+                float stepY = Mathf.Min(0.16f, 2.4f * Time.deltaTime);
+                float stepForward = Mathf.Min(0.05f, 0.9f * Time.deltaTime);
+                local.transform.position = pos + Vector3.up * stepY + forward * stepForward;
+                if (vel.y < 0f)
+                {
+                    local.m_body.linearVelocity = new Vector3(vel.x, 0f, vel.z);
+                }
+            }
         }
 
         private static bool IsUiBlockingInput()
         {
-            return global::Console.IsVisible() ||
+            return PropHuntMenuPanel.IsMenuOpen ||
+                   global::Console.IsVisible() ||
                    TextInput.IsVisible() ||
                    Menu.IsVisible() ||
                    InventoryGui.IsVisible() ||
@@ -385,6 +478,7 @@ namespace ValheimPropHunt.Camera
                 _orbitYaw = currentAngles.y;
                 _orbitPitch = Mathf.Clamp(currentAngles.x > 180f ? currentAngles.x - 360f : currentAngles.x, MinOrbitPitch, MaxOrbitPitch);
                 _orbitDistance = Mathf.Clamp(cam.m_distance > 0.1f ? cam.m_distance : DefaultOrbitDistance, MinOrbitDistance, MaxOrbitDistance);
+                _currentOrbitDistance = _orbitDistance;
                 _orbitInitialized = true;
             }
 
@@ -400,7 +494,8 @@ namespace ValheimPropHunt.Camera
             }
 
             float propHeight = PropColliderController.GetCurrentPropHeight(player);
-            Vector3 desiredPivot = player.transform.position + Vector3.up * Mathf.Max(0.45f, propHeight * 0.65f);
+            float pivotOffsetY = Mathf.Clamp(propHeight * 0.65f + 0.32f, 0.68f, 1.55f);
+            Vector3 desiredPivot = player.transform.position + Vector3.up * pivotOffsetY;
 
             int mask = cam.m_blockCameraMask.value != 0
                 ? (cam.m_blockCameraMask.value & ~CharacterLayerBit)
@@ -423,14 +518,28 @@ namespace ValheimPropHunt.Camera
             player.m_lookDir = orbitRot * Vector3.forward;
 
             Vector3 desiredOffset = orbitRot * (Vector3.back * _orbitDistance);
-            Vector3 desiredPos = pivot + desiredOffset;
+            float targetDist = _orbitDistance;
+            bool hitWall = false;
 
             if (desiredOffset.sqrMagnitude > 1e-4f &&
                 Physics.SphereCast(pivot, 0.20f, desiredOffset.normalized, out RaycastHit hit, _orbitDistance, mask, QueryTriggerInteraction.Ignore))
             {
-                float clippedDist = Mathf.Clamp(hit.distance - 0.16f, 0.05f, _orbitDistance);
-                desiredPos = pivot + desiredOffset.normalized * clippedDist;
+                targetDist = Mathf.Clamp(hit.distance - 0.16f, 0.05f, _orbitDistance);
+                hitWall = true;
             }
+
+            if (hitWall && targetDist < _currentOrbitDistance)
+            {
+                _currentOrbitDistance = targetDist;
+            }
+            else
+            {
+                _currentOrbitDistance = Mathf.Lerp(_currentOrbitDistance, targetDist, Mathf.Clamp01(10f * Time.deltaTime));
+            }
+
+            Vector3 desiredPos = pivot + (desiredOffset.sqrMagnitude > 1e-4f
+                ? desiredOffset.normalized * _currentOrbitDistance
+                : Vector3.zero);
 
             desiredPos = ClampCameraFloor(desiredPos, pivot, player, mask);
 
@@ -795,6 +904,37 @@ namespace ValheimPropHunt.Camera
                     block = false;
                     blockHold = false;
                     dodge = false;
+
+                    if (PropHuntState.IsPlayerPetrified(player))
+                    {
+                        movedir = Vector3.zero;
+                        jump = false;
+                        crouch = false;
+                        run = false;
+                        autoRun = false;
+                        player.m_autoRun = false;
+                        ApplyBodyLockConstraints(player, true);
+
+                        if (player.m_body != null && !player.m_body.isKinematic)
+                        {
+                            Vector3 vel = player.m_body.linearVelocity;
+                            player.m_body.linearVelocity = new Vector3(0f, vel.y, 0f);
+                        }
+
+                        return;
+                    }
+
+                    if (!PropHuntConfig.EffectiveAllowHiderJump)
+                    {
+                        jump = false;
+                    }
+
+                    if (!PropHuntConfig.EffectiveAllowHiderSprint)
+                    {
+                        run = false;
+                        autoRun = false;
+                        player.m_autoRun = false;
+                    }
 
                     if (PropHuntState.IsDisguised(player))
                     {

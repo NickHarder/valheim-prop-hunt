@@ -27,6 +27,12 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Lint Shell & Packaging Scripts
+        shell: bash
+        run: |
+          bash -n scripts/*.sh
+          python3 -m py_compile scripts/package-thunderstore.py
+
       - name: Download DepotDownloader
         shell: bash
         run: |
@@ -66,76 +72,16 @@ jobs:
         run: |
           dotnet test tests/ValheimPropHunt.Tests/ValheimPropHunt.Tests.csproj -c Release --no-build --verbosity normal
 
-      - name: Package & Verify Thunderstore Archive
+      - name: Package & Verify Thunderstore Archive (with 4-Way Version Parity)
         shell: bash
         run: |
-          python3 - <<'EOF'
-          import json, os, re, struct, zipfile
-
-          os.makedirs("dist", exist_ok=True)
-          with open("packaging/manifest.json", "rb") as f:
-              raw = f.read()
-          assert not raw.startswith(b"\xef\xbb\xbf"), "manifest.json must not have UTF-8 BOM"
-          manifest = json.loads(raw.decode("utf-8"))
-          assert manifest["name"] == "ValheimPropHunt"
-          assert len(manifest["description"]) <= 250, f"manifest description exceeds 250 chars ({len(manifest['description'])})"
-          version = manifest["version_number"]
-
-          with open("src/ValheimPropHunt/Plugin.cs", "r", encoding="utf-8") as f:
-              plugin_src = f.read()
-          m_plugin = re.search(r'(?:PluginVersion|Version)\s*=\s*"([^"]+)"', plugin_src)
-          assert m_plugin, "Could not locate version constant in src/ValheimPropHunt/Plugin.cs"
-          plugin_ver = m_plugin.group(1)
-
-          with open("src/ValheimPropHunt/ValheimPropHunt.csproj", "r", encoding="utf-8") as f:
-              csproj_src = f.read()
-          m_csproj = re.search(r"<Version>([^<]+)</Version>", csproj_src)
-          assert m_csproj, "Could not locate <Version> in src/ValheimPropHunt/ValheimPropHunt.csproj"
-          csproj_ver = m_csproj.group(1).strip()
-
-          with open("packaging/thunderstore.toml", "r", encoding="utf-8") as f:
-              toml_src = f.read()
-          m_toml = re.search(r'versionNumber\s*=\s*"([^"]+)"', toml_src)
-          assert m_toml, "Could not locate versionNumber in packaging/thunderstore.toml"
-          toml_ver = m_toml.group(1)
-
-          assert plugin_ver == csproj_ver == version == toml_ver, (
-              f"4-way version mismatch: Plugin.cs={plugin_ver}, csproj={csproj_ver}, "
-              f"manifest.json={version}, thunderstore.toml={toml_ver}"
-          )
-
-          with open("packaging/icon.png", "rb") as f:
-              png = f.read()
-          assert png[:8] == b"\x89PNG\r\n\x1a\n", "icon.png is not a valid PNG"
-          w, h = struct.unpack(">II", png[16:24])
-          assert (w, h) == (256, 256), f"icon.png must be 256x256, got {w}x{h}"
-
-          zip_path = f"dist/ValheimPropHunt-{version}.zip"
-          files = [
-              ("packaging/manifest.json", "manifest.json"),
-              ("packaging/icon.png", "icon.png"),
-              ("README.md", "README.md"),
-              ("src/ValheimPropHunt/bin/Release/net48/ValheimPropHunt.dll", "plugins/ValheimPropHunt/ValheimPropHunt.dll"),
-          ]
-
-          with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-              for src, arc in files:
-                  assert os.path.isfile(src), f"Missing package input: {src}"
-                  assert "\\" not in arc, f"Non-POSIX path: {arc}"
-                  zf.write(src, arc)
-
-          with zipfile.ZipFile(zip_path, "r") as zf:
-              names = zf.namelist()
-              expected = [arc for _, arc in files]
-              assert sorted(names) == sorted(expected), f"Unexpected zip entries: {names}"
-              for n in names:
-                  assert "\\" not in n
-          print(f"Verified package: {zip_path} (4-way version={version})")
-          EOF
+          python3 scripts/package-thunderstore.py --verify-versions
 
       - name: Upload Thunderstore Artifact
         uses: actions/upload-artifact@v4
         with:
           name: ValheimPropHunt-thunderstore-package
-          path: dist/ValheimPropHunt-*.zip
+          path: |
+            dist/ValheimPropHunt-*.zip
+            dist/ValheimPropHunt-*.zip.sha256
           if-no-files-found: error

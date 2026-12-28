@@ -37,6 +37,8 @@ namespace ValheimPropHunt.Match
             public float MaxEitr;
             public bool PvpEnabled;
             public bool PublicRefPosition;
+            public byte[] InventoryData;
+            public List<Vector2i> EquippedGridPositions = new List<Vector2i>();
             public Dictionary<ItemDrop.ItemData, float> ItemDurabilitiesByRef = new Dictionary<ItemDrop.ItemData, float>();
             public Dictionary<string, float> ItemDurabilitiesBySlotAndName = new Dictionary<string, float>(StringComparer.Ordinal);
             public List<SavedStatusEffect> StatusEffects = new List<SavedStatusEffect>();
@@ -47,6 +49,7 @@ namespace ValheimPropHunt.Match
         private static bool _suppressWarpHold;
 
         public static bool HasActiveSnapshot => _localSnapshot != null;
+        public static bool HasSavedInventory => _localSnapshot != null && _localSnapshot.InventoryData != null && _localSnapshot.InventoryData.Length > 0;
 
         private static string RecoveryCachePath =>
             Path.Combine(BepInEx.Paths.CachePath, "ValheimPropHunt_snapshot.json");
@@ -85,6 +88,10 @@ namespace ValheimPropHunt.Match
             Inventory inv = player.GetInventory();
             if (inv != null)
             {
+                var invPkg = new ZPackage();
+                inv.Save(invPkg);
+                snap.InventoryData = invPkg.GetArray();
+
                 List<ItemDrop.ItemData> items = inv.GetAllItems();
                 if (items != null)
                 {
@@ -95,6 +102,10 @@ namespace ValheimPropHunt.Match
                         {
                             snap.ItemDurabilitiesByRef[item] = item.m_durability;
                             snap.ItemDurabilitiesBySlotAndName[BuildItemFallbackKey(item)] = item.m_durability;
+                            if (item.m_equipped || player.IsItemEquiped(item))
+                            {
+                                snap.EquippedGridPositions.Add(item.m_gridPos);
+                            }
                         }
                     }
                 }
@@ -293,35 +304,7 @@ namespace ValheimPropHunt.Match
             player.SetMaxEitr(Mathf.Max(0f, snap.MaxEitr), false);
             player.m_eitr = Mathf.Clamp(snap.Eitr, 0f, Mathf.Max(0f, player.GetMaxEitr()));
 
-            Inventory inv = player.GetInventory();
-            if (inv != null &&
-                ((snap.ItemDurabilitiesByRef != null && snap.ItemDurabilitiesByRef.Count > 0) ||
-                 (snap.ItemDurabilitiesBySlotAndName != null && snap.ItemDurabilitiesBySlotAndName.Count > 0)))
-            {
-                List<ItemDrop.ItemData> items = inv.GetAllItems();
-                if (items != null)
-                {
-                    for (int i = 0; i < items.Count; i++)
-                    {
-                        ItemDrop.ItemData item = items[i];
-                        if (item == null)
-                        {
-                            continue;
-                        }
-
-                        if (snap.ItemDurabilitiesByRef != null &&
-                            snap.ItemDurabilitiesByRef.TryGetValue(item, out float origDurability))
-                        {
-                            item.m_durability = origDurability;
-                        }
-                        else if (snap.ItemDurabilitiesBySlotAndName != null &&
-                                 snap.ItemDurabilitiesBySlotAndName.TryGetValue(BuildItemFallbackKey(item), out float fallbackDurability))
-                        {
-                            item.m_durability = fallbackDurability;
-                        }
-                    }
-                }
-            }
+            RestoreInventoryFromSnapshot(player, snap);
 
             SEMan seman = player.GetSEMan();
             if (seman != null)
@@ -353,6 +336,73 @@ namespace ValheimPropHunt.Match
 
             WarpPlayerImmediate(player, snap.Position, snap.Rotation);
             ClearSnapshot();
+        }
+
+        private static void RestoreInventoryFromSnapshot(Player player, PlayerSnapshot snap)
+        {
+            if (player == null || snap == null)
+            {
+                return;
+            }
+
+            SeekerLoadoutService.StripTemporaryKitItems(player);
+
+            Inventory inv = player.GetInventory();
+            if (inv != null)
+            {
+                if (snap.InventoryData != null && snap.InventoryData.Length > 0)
+                {
+                    player.UnequipAllItems();
+                    inv.Load(new ZPackage(snap.InventoryData));
+
+                    if (snap.EquippedGridPositions != null && snap.EquippedGridPositions.Count > 0)
+                    {
+                        for (int i = 0; i < snap.EquippedGridPositions.Count; i++)
+                        {
+                            Vector2i pos = snap.EquippedGridPositions[i];
+                            ItemDrop.ItemData item = inv.GetItemAt(pos.x, pos.y);
+                            if (item != null && !player.IsItemEquiped(item))
+                            {
+                                player.EquipItem(item, false);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        player.EquipInventoryItems();
+                    }
+                }
+
+                if ((snap.ItemDurabilitiesByRef != null && snap.ItemDurabilitiesByRef.Count > 0) ||
+                    (snap.ItemDurabilitiesBySlotAndName != null && snap.ItemDurabilitiesBySlotAndName.Count > 0))
+                {
+                    List<ItemDrop.ItemData> items = inv.GetAllItems();
+                    if (items != null)
+                    {
+                        for (int i = 0; i < items.Count; i++)
+                        {
+                            ItemDrop.ItemData item = items[i];
+                            if (item == null)
+                            {
+                                continue;
+                            }
+
+                            if (snap.ItemDurabilitiesByRef != null &&
+                                snap.ItemDurabilitiesByRef.TryGetValue(item, out float origDurability))
+                            {
+                                item.m_durability = origDurability;
+                            }
+                            else if (snap.ItemDurabilitiesBySlotAndName != null &&
+                                     snap.ItemDurabilitiesBySlotAndName.TryGetValue(BuildItemFallbackKey(item), out float fallbackDurability))
+                            {
+                                item.m_durability = fallbackDurability;
+                            }
+                        }
+                    }
+                }
+            }
+
+            SeekerLoadoutService.StripTemporaryKitItems(player);
         }
 
         public static void ClearSnapshot()
@@ -468,6 +518,8 @@ namespace ValheimPropHunt.Match
                             __instance.m_eitr = Mathf.Clamp(recovered.Eitr, 0f, Mathf.Max(0f, __instance.GetMaxEitr()));
                         }
 
+                        RestoreInventoryFromSnapshot(__instance, recovered);
+
                         WarpPlayerImmediate(__instance, recovered.Position, recovered.Rotation);
                         TryDeleteRecoveryCache();
                         Jotunn.Logger.LogInfo(
@@ -535,9 +587,13 @@ namespace ValheimPropHunt.Match
                     Directory.CreateDirectory(dir);
                 }
 
+                string invBase64 = snap.InventoryData != null && snap.InventoryData.Length > 0
+                    ? Convert.ToBase64String(snap.InventoryData)
+                    : string.Empty;
+
                 string json = string.Format(
                     CultureInfo.InvariantCulture,
-                    "{{\"worldUid\":{0},\"playerId\":{1},\"x\":{2:F3},\"y\":{3:F3},\"z\":{4:F3},\"qx\":{5:F5},\"qy\":{6:F5},\"qz\":{7:F5},\"qw\":{8:F5},\"hp\":{9:F2},\"maxHp\":{10:F2},\"stam\":{11:F2},\"maxStam\":{12:F2},\"eitr\":{13:F2},\"maxEitr\":{14:F2},\"pvp\":{15}}}",
+                    "{{\"worldUid\":{0},\"playerId\":{1},\"x\":{2:F3},\"y\":{3:F3},\"z\":{4:F3},\"qx\":{5:F5},\"qy\":{6:F5},\"qz\":{7:F5},\"qw\":{8:F5},\"hp\":{9:F2},\"maxHp\":{10:F2},\"stam\":{11:F2},\"maxStam\":{12:F2},\"eitr\":{13:F2},\"maxEitr\":{14:F2},\"pvp\":{15},\"inventoryBase64\":\"{16}\"}}",
                     snap.WorldUid,
                     snap.PlayerId,
                     snap.Position.x,
@@ -553,7 +609,8 @@ namespace ValheimPropHunt.Match
                     snap.MaxStamina,
                     snap.Eitr,
                     snap.MaxEitr,
-                    snap.PvpEnabled ? "true" : "false");
+                    snap.PvpEnabled ? "true" : "false",
+                    invBase64);
 
                 File.WriteAllText(RecoveryCachePath, json);
             }
@@ -602,6 +659,20 @@ namespace ValheimPropHunt.Match
             TryExtractJsonFloat(json, "maxEitr", out float maxEitr);
             TryExtractJsonBool(json, "pvp", out bool pvp);
 
+            byte[] inventoryData = null;
+            if (TryExtractJsonString(json, "inventoryBase64", out string invBase64) &&
+                !string.IsNullOrEmpty(invBase64))
+            {
+                try
+                {
+                    inventoryData = Convert.FromBase64String(invBase64);
+                }
+                catch (FormatException)
+                {
+                    inventoryData = null;
+                }
+            }
+
             snap = new PlayerSnapshot
             {
                 WorldUid = worldUid,
@@ -614,9 +685,23 @@ namespace ValheimPropHunt.Match
                 MaxStamina = maxStam,
                 Eitr = eitr,
                 MaxEitr = maxEitr,
-                PvpEnabled = pvp
+                PvpEnabled = pvp,
+                InventoryData = inventoryData
             };
 
+            return true;
+        }
+
+        private static bool TryExtractJsonString(string json, string key, out string value)
+        {
+            value = string.Empty;
+            System.Text.RegularExpressions.Match m = Regex.Match(json, $"\"{key}\"\\s*:\\s*\"([^\"]*)\"");
+            if (!m.Success)
+            {
+                return false;
+            }
+
+            value = m.Groups[1].Value;
             return true;
         }
 

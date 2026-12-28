@@ -41,6 +41,7 @@ namespace ValheimPropHunt.Arena
 
                 zdo.Set(PropHuntState.HashArenaTag, 0);
                 zdo.Set(PropHuntState.HashDecoyTag, 0);
+                zdo.Set(PropHuntState.HashDecoyOwner, 0L);
                 ZDOMan.instance.DestroyZDO(zdo);
                 count++;
             }
@@ -175,6 +176,7 @@ namespace ValheimPropHunt.Arena
 
                 zdo.Set(PropHuntState.HashArenaTag, 0);
                 zdo.Set(PropHuntState.HashDecoyTag, 0);
+                zdo.Set(PropHuntState.HashDecoyOwner, 0L);
                 ZDOMan.instance.DestroyZDO(zdo);
                 count++;
             }

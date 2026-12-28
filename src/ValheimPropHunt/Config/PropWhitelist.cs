@@ -54,7 +54,7 @@ namespace ValheimPropHunt.Config
         {
             lock (SyncLock)
             {
-                var nextEntries = new Dictionary<int, PropWhitelistEntry>();
+                var allEntries = new Dictionary<int, PropWhitelistEntry>();
 
                 HashSet<string> exclusions = ParseExclusions(PropHuntConfig.EffectiveCustomWhitelistExclusions);
                 ZNetScene scene = ZNetScene.instance;
@@ -69,7 +69,7 @@ namespace ValheimPropHunt.Config
                     }
 
                     RegisterEntryInternal(
-                        nextEntries,
+                        allEntries,
                         seed.PrefabName,
                         seed.Tier,
                         seed.DefaultMaxHp,
@@ -111,7 +111,32 @@ namespace ValheimPropHunt.Config
                         }
 
                         (float radiusHint, float heightHint) = GetDefaultColliderHints(tier);
-                        RegisterEntryInternal(nextEntries, prefabName, tier, GetDefaultHpForTier(tier), radiusHint, heightHint, scene);
+                        RegisterEntryInternal(allEntries, prefabName, tier, GetDefaultHpForTier(tier), radiusHint, heightHint, scene);
+                    }
+                }
+
+                PropTierFilter tierFilter = PropHuntConfig.EffectivePropTierFilter;
+                Dictionary<int, PropWhitelistEntry> nextEntries;
+                if (tierFilter == PropTierFilter.All)
+                {
+                    nextEntries = allEntries;
+                }
+                else
+                {
+                    nextEntries = new Dictionary<int, PropWhitelistEntry>(allEntries.Count);
+                    foreach (KeyValuePair<int, PropWhitelistEntry> kvp in allEntries)
+                    {
+                        if (MatchesTierFilter(kvp.Value.Tier, tierFilter))
+                        {
+                            nextEntries[kvp.Key] = kvp.Value;
+                        }
+                    }
+
+                    if (nextEntries.Count == 0 && allEntries.Count > 0)
+                    {
+                        Jotunn.Logger.LogWarning(
+                            $"[PropWhitelist] TierFilter '{tierFilter}' yielded 0 whitelisted props; falling back to all tiers.");
+                        nextEntries = allEntries;
                     }
                 }
 
@@ -120,6 +145,31 @@ namespace ValheimPropHunt.Config
                 _initialized = true;
                 Generation++;
             }
+        }
+
+        private static bool MatchesTierFilter(PropSizeTier tier, PropTierFilter filter)
+        {
+            switch (filter)
+            {
+                case PropTierFilter.SmallOnly:
+                    return tier == PropSizeTier.Small;
+                case PropTierFilter.MediumOnly:
+                    return tier == PropSizeTier.Medium;
+                case PropTierFilter.LargeOnly:
+                    return tier == PropSizeTier.Large;
+                case PropTierFilter.SmallAndMedium:
+                    return tier == PropSizeTier.Small || tier == PropSizeTier.Medium;
+                case PropTierFilter.MediumAndLarge:
+                    return tier == PropSizeTier.Medium || tier == PropSizeTier.Large;
+                case PropTierFilter.All:
+                default:
+                    return true;
+            }
+        }
+
+        public static bool IsWhitelisted(int prefabHash)
+        {
+            return TryGetEntry(prefabHash, out _);
         }
 
         public static bool TryGetEntry(int prefabHash, out PropWhitelistEntry entry)
@@ -146,7 +196,7 @@ namespace ValheimPropHunt.Config
                 case PropSizeTier.Large:
                     return Mathf.Max(1f, PropHuntConfig.EffectiveLargePropHp);
                 default:
-                    return 85f;
+                    return PropCatalog.GetDefaultTierMaxHp(tier);
             }
         }
 
@@ -206,17 +256,7 @@ namespace ValheimPropHunt.Config
 
         private static float GetDefaultHpForTier(PropSizeTier tier)
         {
-            switch (tier)
-            {
-                case PropSizeTier.Small:
-                    return 50f;
-                case PropSizeTier.Medium:
-                    return 85f;
-                case PropSizeTier.Large:
-                    return 120f;
-                default:
-                    return 85f;
-            }
+            return PropCatalog.GetDefaultTierMaxHp(tier);
         }
 
         private static (float Radius, float Height) GetDefaultColliderHints(PropSizeTier tier)

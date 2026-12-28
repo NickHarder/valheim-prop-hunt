@@ -7,7 +7,10 @@ namespace ValheimPropHunt.Core
     public static class PropHuntState
     {
         public const int PropFlagFireplaceBurning = 1;
+        public const int PropFlagPetrified = 2;
         public const float SkyArenaMinAltitudeY = 5450f;
+        public const int DecoyTagPractice = 1;
+        public const int DecoyTagHiderClone = 2;
 
         public static readonly int HashRole = "ph_role".GetStableHashCode();
         public static readonly int HashDisguiseHash = "ph_disguiseHash".GetStableHashCode();
@@ -19,6 +22,7 @@ namespace ValheimPropHunt.Core
         public static readonly int HashArenaTag = "ph_arenaTag".GetStableHashCode();
         public static readonly int HashPropFlags = "ph_propFlags".GetStableHashCode();
         public static readonly int HashDecoyTag = "ph_decoy".GetStableHashCode();
+        public static readonly int HashDecoyOwner = "ph_decoyOwner".GetStableHashCode();
 
         private static readonly Dictionary<long, PlayerRole> SyncedRolesByPlayerId = new Dictionary<long, PlayerRole>();
 
@@ -36,12 +40,26 @@ namespace ValheimPropHunt.Core
         public static int DecoysRemaining { get; set; }
         public static int DecoysTotal { get; set; }
         public static float TauntSpeedBurstUntil { get; set; }
+        public static float SmokeSpeedBurstUntil { get; set; }
+        public static int LocalDecoyCharges { get; set; }
+        public static int LocalSmokeCharges { get; set; }
+        public static float OverdriveWindowSec { get; set; } = 30f;
+        public static bool AutoChainRounds { get; set; }
         public static WinningTeam LastWinningTeam { get; set; } = WinningTeam.Draw;
         public static string LastRoundSummary { get; set; } = string.Empty;
+        public static SeekerLoadoutClass LocalSeekerLoadout { get; set; } = SeekerLoadoutClass.WardenSword;
+        public static SeekerUtilityType LocalSeekerUtility { get; set; } = SeekerUtilityType.FrostTagBow;
+        public static float LocalUtilityCooldownUntil { get; set; }
+        public static int LocalDisguiseSwapsUsed { get; set; }
+        public static float PropRouletteNextMorphSec { get; set; }
+        public static float FreezeRescueProgress01 { get; set; }
+        public static IReadOnlyList<string> ServerAvailableArenas { get; set; } = Array.Empty<string>();
+        public static string LobbySelectedArena { get; set; } = string.Empty;
 
         public static bool IsInMatch => CurrentPhase != PropHuntPhase.Lobby;
         public static bool IsRoundActive => CurrentPhase == PropHuntPhase.PreHide || CurrentPhase == PropHuntPhase.ActiveHunt;
         public static bool IsActiveHunt => CurrentPhase == PropHuntPhase.ActiveHunt;
+        public static bool IsHuntOverdrive => CurrentPhase == PropHuntPhase.ActiveHunt && OverdriveWindowSec > 0f && PhaseRemainingSec > 0f && PhaseRemainingSec <= OverdriveWindowSec;
 
         public static bool IsLocalParticipant => IsInMatch && Player.m_localPlayer != null && GetRole(Player.m_localPlayer) != PlayerRole.None;
         public static bool IsLocalDisguised => Player.m_localPlayer != null && IsDisguised(Player.m_localPlayer);
@@ -293,6 +311,28 @@ namespace ValheimPropHunt.Core
             }
         }
 
+        public static bool IsPlayerPetrified(Player player)
+        {
+            return player != null &&
+                   IsRoundActive &&
+                   GetRole(player) == PlayerRole.Hider &&
+                   (GetPropFlags(player) & PropFlagPetrified) != 0;
+        }
+
+        public static void SetPlayerPetrified(Player player, bool petrified)
+        {
+            if (player == null)
+            {
+                return;
+            }
+
+            int flags = GetPropFlags(player);
+            int nextFlags = petrified
+                ? (flags | PropFlagPetrified)
+                : (flags & ~PropFlagPetrified);
+            SetPropFlags(player, nextFlags);
+        }
+
         public static void ResetWorldSession()
         {
             RoundNumber = 0;
@@ -300,6 +340,9 @@ namespace ValheimPropHunt.Core
             ArenaOrigin = Vector3.zero;
             HiderSpawnPos = Vector3.zero;
             SeekerSpawnPos = Vector3.zero;
+            AutoChainRounds = false;
+            ServerAvailableArenas = Array.Empty<string>();
+            LobbySelectedArena = string.Empty;
             ResetAllState();
         }
 
@@ -316,6 +359,13 @@ namespace ValheimPropHunt.Core
             DecoysRemaining = 0;
             DecoysTotal = 0;
             TauntSpeedBurstUntil = 0f;
+            SmokeSpeedBurstUntil = 0f;
+            LocalDecoyCharges = 0;
+            LocalSmokeCharges = 0;
+            LocalUtilityCooldownUntil = 0f;
+            LocalDisguiseSwapsUsed = 0;
+            PropRouletteNextMorphSec = 0f;
+            FreezeRescueProgress01 = 0f;
             LastWinningTeam = WinningTeam.Draw;
             LastRoundSummary = string.Empty;
             SyncedRolesByPlayerId.Clear();

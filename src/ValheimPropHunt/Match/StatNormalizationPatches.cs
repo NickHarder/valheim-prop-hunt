@@ -1,6 +1,7 @@
 using System;
 using HarmonyLib;
 using UnityEngine;
+using ValheimPropHunt.Combat;
 using ValheimPropHunt.Config;
 using ValheimPropHunt.Core;
 
@@ -16,6 +17,8 @@ namespace ValheimPropHunt.Match
         private const float HiderStaminaScale = 0.85f;
         private const float SeekerStaminaScale = 0.80f;
         private const float TauntBurstSpeedMultiplier = 1.15f;
+        private const float SmokeBurstSpeedMultiplier = 1.20f;
+        private const float FrostSlowSpeedMultiplier = 0.60f;
 
         internal static bool BypassSaveBlock { get; set; }
 
@@ -128,13 +131,40 @@ namespace ValheimPropHunt.Match
                 {
                     if (p == Player.m_localPlayer)
                     {
-                        if (role == PlayerRole.Hider && Time.unscaledTime < PropHuntState.TauntSpeedBurstUntil)
+                        if (role == PlayerRole.Hider)
                         {
-                            speed *= TauntBurstSpeedMultiplier;
+                            if (PropHuntState.IsDisguised(p))
+                            {
+                                int disguiseHash = PropHuntState.GetDisguiseHash(p);
+                                if (disguiseHash != 0 && PropWhitelist.TryGetEntry(disguiseHash, out PropWhitelistEntry entry))
+                                {
+                                    speed *= PropCatalog.GetTierSpeedMultiplier(entry.Tier);
+                                }
+                            }
+
+                            if (Time.unscaledTime < PropHuntState.SmokeSpeedBurstUntil)
+                            {
+                                speed *= SmokeBurstSpeedMultiplier;
+                            }
+
+                            if (Time.unscaledTime < PropHuntState.TauntSpeedBurstUntil)
+                            {
+                                speed *= TauntBurstSpeedMultiplier;
+                            }
+
+                            if (ForcedPvpPatches.IsLocalFrostSlowed)
+                            {
+                                speed *= FrostSlowSpeedMultiplier;
+                            }
                         }
                         else if (role == PlayerRole.Seeker && PropHuntState.IsActiveHunt)
                         {
                             speed *= PropHuntConfig.EffectiveSeekerSpeedMultiplier;
+                            speed *= SeekerLoadoutService.GetActiveSeekerSpeedMultiplier(p);
+                            if (PropHuntState.IsHuntOverdrive)
+                            {
+                                speed *= PropHuntConfig.EffectiveOverdriveSeekerSpeedBonus;
+                            }
                         }
                     }
 
@@ -172,6 +202,20 @@ namespace ValheimPropHunt.Match
             }
         }
 
+        [HarmonyPatch(typeof(Attack), nameof(Attack.GetAttackStamina), new Type[0])]
+        [HarmonyPostfix]
+        private static void Attack_GetAttackStamina_Postfix(Attack __instance, ref float __result)
+        {
+            if (__instance != null &&
+                __instance.m_character is Player p &&
+                PropHuntState.IsInMatch &&
+                PropHuntState.IsHuntOverdrive &&
+                PropHuntState.GetRole(p) == PlayerRole.Seeker)
+            {
+                __result = 0f;
+            }
+        }
+
         [HarmonyPatch(typeof(Skills), nameof(Skills.GetSkillFactor), new[] { typeof(Skills.SkillType) })]
         [HarmonyPostfix]
         private static void Skills_GetSkillFactor_Postfix(Skills __instance, ref float __result)
@@ -198,17 +242,17 @@ namespace ValheimPropHunt.Match
 
         private static void ApplyNormalizedPools(Player player, float targetMaxHp, float targetMaxStamina)
         {
-            if (Mathf.Abs(player.GetMaxHealth() - targetMaxHp) > 0.5f)
+            float currentMaxHp = player.GetMaxHealth();
+            if (Mathf.Abs(currentMaxHp - targetMaxHp) > 0.5f)
             {
+                bool isPreHide = PropHuntState.CurrentPhase == PropHuntPhase.PreHide;
+                float nextHp = PropCatalog.ComputeProportionalSwappedHp(
+                    player.GetHealth(),
+                    currentMaxHp,
+                    targetMaxHp,
+                    isPreHide);
                 player.SetMaxHealth(targetMaxHp);
-                if (PropHuntState.CurrentPhase == PropHuntPhase.PreHide)
-                {
-                    player.SetHealth(targetMaxHp);
-                }
-                else if (player.GetHealth() > targetMaxHp)
-                {
-                    player.SetHealth(targetMaxHp);
-                }
+                player.SetHealth(nextHp);
             }
 
             if (Mathf.Abs(player.GetMaxStamina() - targetMaxStamina) > 0.5f)

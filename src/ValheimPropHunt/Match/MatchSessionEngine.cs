@@ -14,6 +14,13 @@ namespace ValheimPropHunt.Match
         public int Wins { get; set; }
         public int Eliminations { get; set; }
         public int RoundEliminations { get; set; }
+        public float PlainSightSeconds { get; set; }
+        public int RoundTaunts { get; set; }
+        public int RoundWhiffs { get; set; }
+        public int RoundDecoysBaited { get; set; }
+        public float SurvivalScore { get; set; }
+        public bool IsFrozen { get; set; }
+        public int RoundRescues { get; set; }
     }
 
     /// <summary>
@@ -27,9 +34,14 @@ namespace ValheimPropHunt.Match
         private readonly HashSet<long> _previousSeekerKeys = new HashSet<long>();
         private readonly Dictionary<string, int> _lifetimeWinsByName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, int> _lifetimeElimsByName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        private readonly List<string> _voteOptions = new List<string>();
+        private readonly Dictionary<long, int> _votesByVoterKey = new Dictionary<long, int>();
 
         public IReadOnlyList<MatchParticipant> Participants => _participants;
         public IReadOnlyCollection<long> PreviousSeekerKeys => _previousSeekerKeys;
+        public IReadOnlyList<string> CurrentVoteOptions => _voteOptions;
+        public bool HasActiveMapVote => _voteOptions.Count > 0;
+        public int TotalVotesCast => _votesByVoterKey.Count;
 
         public int HidersAlive
         {
@@ -47,6 +59,42 @@ namespace ValheimPropHunt.Match
                 return count;
             }
         }
+
+        public int UnfrozenHidersAlive
+        {
+            get
+            {
+                int count = 0;
+                for (int i = 0; i < _participants.Count; i++)
+                {
+                    if (_participants[i].Alive && _participants[i].Role == PlayerRole.Hider && !_participants[i].IsFrozen)
+                    {
+                        count++;
+                    }
+                }
+
+                return count;
+            }
+        }
+
+        public int FrozenHidersCount
+        {
+            get
+            {
+                int count = 0;
+                for (int i = 0; i < _participants.Count; i++)
+                {
+                    if (_participants[i].Alive && _participants[i].Role == PlayerRole.Hider && _participants[i].IsFrozen)
+                    {
+                        count++;
+                    }
+                }
+
+                return count;
+            }
+        }
+
+        public float LastEliminationBonusSeconds { get; private set; }
 
         public int SeekersAlive
         {
@@ -88,6 +136,7 @@ namespace ValheimPropHunt.Match
         public void ClearCurrentParticipants()
         {
             _participants.Clear();
+            LastEliminationBonusSeconds = 0f;
         }
 
         public void ResetSession()
@@ -96,9 +145,16 @@ namespace ValheimPropHunt.Match
             _previousSeekerKeys.Clear();
             _lifetimeWinsByName.Clear();
             _lifetimeElimsByName.Clear();
+            LastEliminationBonusSeconds = 0f;
+            ClearMapVote();
         }
 
         public static int ComputeSeekerCount(int playerCount, MatchMode mode)
+        {
+            return ComputeSeekerCount(playerCount, mode, 0);
+        }
+
+        public static int ComputeSeekerCount(int playerCount, MatchMode mode, int seekerCountOverride)
         {
             if (playerCount <= 0)
             {
@@ -110,12 +166,38 @@ namespace ValheimPropHunt.Match
                 return mode == MatchMode.PracticeSeeker ? 1 : 0;
             }
 
+            if (mode == MatchMode.PracticeHider)
+            {
+                return 0;
+            }
+
+            if (mode == MatchMode.PracticeSeeker)
+            {
+                return 1;
+            }
+
+            if (seekerCountOverride > 0)
+            {
+                return Math.Min(playerCount - 1, Math.Max(1, seekerCountOverride));
+            }
+
+            if (mode == MatchMode.Infected || mode == MatchMode.TagSwap)
+            {
+                return 1;
+            }
+
             return Math.Min(playerCount - 1, Math.Max(1, (playerCount + 2) / 4));
         }
 
         public void AssignRoles(IReadOnlyList<MatchParticipant> incoming, MatchMode mode, Random rng)
         {
+            AssignRoles(incoming, mode, rng, 0);
+        }
+
+        public void AssignRoles(IReadOnlyList<MatchParticipant> incoming, MatchMode mode, Random rng, int seekerCountOverride = 0)
+        {
             _participants.Clear();
+            LastEliminationBonusSeconds = 0f;
             if (incoming == null || incoming.Count == 0)
             {
                 return;
@@ -177,7 +259,14 @@ namespace ValheimPropHunt.Match
                     Alive = true,
                     Wins = wins,
                     Eliminations = elims,
-                    RoundEliminations = 0
+                    RoundEliminations = 0,
+                    PlainSightSeconds = 0f,
+                    RoundTaunts = 0,
+                    RoundWhiffs = 0,
+                    RoundDecoysBaited = 0,
+                    SurvivalScore = 0f,
+                    IsFrozen = false,
+                    RoundRescues = 0
                 });
             }
 
@@ -202,7 +291,7 @@ namespace ValheimPropHunt.Match
                 return;
             }
 
-            int seekerTargetCount = ComputeSeekerCount(_participants.Count, mode);
+            int seekerTargetCount = ComputeSeekerCount(_participants.Count, mode, seekerCountOverride);
             var shuffled = new List<MatchParticipant>(_participants);
             ShuffleList(shuffled, rng);
 
@@ -259,6 +348,29 @@ namespace ValheimPropHunt.Match
             bool infectedMode,
             bool isActiveHunt)
         {
+            return TryEliminateParticipant(
+                senderPeerUid,
+                isServerLocal,
+                victimPlayerId,
+                victimName,
+                killerPlayerId,
+                infectedMode,
+                isActiveHunt,
+                infectedMode ? MatchMode.Infected : MatchMode.Standard);
+        }
+
+        public bool TryEliminateParticipant(
+            long senderPeerUid,
+            bool isServerLocal,
+            long victimPlayerId,
+            string victimName,
+            long killerPlayerId,
+            bool infectedMode,
+            bool isActiveHunt,
+            MatchMode mode)
+        {
+            LastEliminationBonusSeconds = 0f;
+
             MatchParticipant victim = FindParticipant(victimPlayerId, isServerLocal ? 0L : senderPeerUid, victimName);
             if (victim == null)
             {
@@ -280,28 +392,91 @@ namespace ValheimPropHunt.Match
             {
                 victim.Alive = false;
                 victim.Role = PlayerRole.Spectator;
+                victim.IsFrozen = false;
                 return true;
             }
 
             if (prevRole == PlayerRole.Hider)
             {
-                CreditKillerForHiderElimination(victim, killerPlayerId);
-
-                if (infectedMode && isActiveHunt)
+                if (isActiveHunt && mode == MatchMode.FreezeTag)
                 {
+                    if (victim.IsFrozen)
+                    {
+                        return false;
+                    }
+
+                    CreditKillerForHiderElimination(victim, killerPlayerId);
+                    victim.IsFrozen = true;
+                    victim.Alive = true;
+                    return true;
+                }
+
+                if (isActiveHunt && mode == MatchMode.TagSwap)
+                {
+                    CreditKillerForHiderElimination(victim, killerPlayerId);
                     victim.Role = PlayerRole.Seeker;
                     victim.Alive = true;
-                }
-                else
-                {
-                    victim.Role = PlayerRole.Spectator;
-                    victim.Alive = false;
+                    victim.IsFrozen = false;
+
+                    if (killerPlayerId != 0L)
+                    {
+                        MatchParticipant killer = FindParticipant(killerPlayerId);
+                        if (killer != null && killer != victim && killer.Alive && killer.Role == PlayerRole.Seeker)
+                        {
+                            killer.Role = PlayerRole.Hider;
+                            killer.Alive = true;
+                            killer.IsFrozen = false;
+                        }
+                    }
+
+                    return true;
                 }
 
+                if (isActiveHunt && (mode == MatchMode.Infected || infectedMode))
+                {
+                    CreditKillerForHiderElimination(victim, killerPlayerId);
+                    victim.Role = PlayerRole.Seeker;
+                    victim.Alive = true;
+                    victim.IsFrozen = false;
+                    LastEliminationBonusSeconds = 15f;
+                    return true;
+                }
+
+                CreditKillerForHiderElimination(victim, killerPlayerId);
+                victim.Role = PlayerRole.Spectator;
+                victim.Alive = false;
+                victim.IsFrozen = false;
                 return true;
             }
 
             return false;
+        }
+
+        public bool TryRescueFrozenHider(long rescuerPlayerId, long frozenVictimPlayerId)
+        {
+            if (rescuerPlayerId == 0L || frozenVictimPlayerId == 0L)
+            {
+                return false;
+            }
+
+            MatchParticipant rescuer = FindParticipant(rescuerPlayerId);
+            MatchParticipant victim = FindParticipant(frozenVictimPlayerId);
+            if (rescuer == null ||
+                victim == null ||
+                rescuer == victim ||
+                !rescuer.Alive ||
+                rescuer.Role != PlayerRole.Hider ||
+                rescuer.IsFrozen ||
+                !victim.Alive ||
+                victim.Role != PlayerRole.Hider ||
+                !victim.IsFrozen)
+            {
+                return false;
+            }
+
+            victim.IsFrozen = false;
+            rescuer.RoundRescues++;
+            return true;
         }
 
         public bool MarkDisconnected(long peerUid)
@@ -315,9 +490,10 @@ namespace ValheimPropHunt.Match
                     continue;
                 }
 
-                if (p.Alive || p.Role == PlayerRole.Hider || p.Role == PlayerRole.Seeker)
+                if (p.Alive || p.IsFrozen || p.Role == PlayerRole.Hider || p.Role == PlayerRole.Seeker)
                 {
                     p.Alive = false;
+                    p.IsFrozen = false;
                     if (p.Role == PlayerRole.Hider || p.Role == PlayerRole.Seeker)
                     {
                         p.Role = PlayerRole.Spectator;
@@ -381,6 +557,66 @@ namespace ValheimPropHunt.Match
             int hiders = HidersAlive;
             int seekers = SeekersAlive;
 
+            if (mode == MatchMode.TagSwap)
+            {
+                if (seekers <= 0 && hiders <= 0)
+                {
+                    winner = WinningTeam.Draw;
+                    summary = "All participants left the match.";
+                    return true;
+                }
+
+                if (seekers <= 0)
+                {
+                    winner = WinningTeam.Hiders;
+                    summary = "All Seekers left or were knocked out!";
+                    return true;
+                }
+
+                if (hiders <= 0)
+                {
+                    winner = WinningTeam.Seekers;
+                    summary = "All Hiders left the match!";
+                    return true;
+                }
+
+                if (remainingSec <= 0f)
+                {
+                    winner = WinningTeam.Hiders;
+                    summary = $"{hiders} Hider(s) held the disguise at 0:00!";
+                    return true;
+                }
+
+                return false;
+            }
+
+            if (mode == MatchMode.FreezeTag)
+            {
+                int unfrozenHiders = UnfrozenHidersAlive;
+                if (unfrozenHiders <= 0)
+                {
+                    winner = WinningTeam.Seekers;
+                    summary = FrozenHidersCount > 0 ? "All Hiders were petrified!" : "All Hiders were eliminated!";
+                    return true;
+                }
+
+                if (seekers <= 0)
+                {
+                    winner = WinningTeam.Hiders;
+                    summary = "All Seekers left or were knocked out!";
+                    return true;
+                }
+
+                if (remainingSec <= 0f)
+                {
+                    winner = WinningTeam.Hiders;
+                    summary = $"{unfrozenHiders} unfrozen Hider(s) survived the hunt!";
+                    return true;
+                }
+
+                return false;
+            }
+
             if (hiders <= 0)
             {
                 winner = WinningTeam.Seekers;
@@ -407,7 +643,7 @@ namespace ValheimPropHunt.Match
 
         public void AwardRoundWins(WinningTeam winner, MatchMode mode)
         {
-            if (mode != MatchMode.Standard || winner == WinningTeam.Draw)
+            if (!mode.IsCompetitive() || winner == WinningTeam.Draw)
             {
                 return;
             }
@@ -473,7 +709,319 @@ namespace ValheimPropHunt.Match
                 }
             }
 
+            List<string> awards = BuildPartyAwards();
+            for (int i = 0; i < awards.Count; i++)
+            {
+                parts.Add(awards[i]);
+            }
+
             return string.Join(" | ", parts);
+        }
+
+        public void RecordPlainSightTick(long playerId, float seconds)
+        {
+            if (playerId == 0L || seconds <= 0f || float.IsNaN(seconds) || float.IsInfinity(seconds))
+            {
+                return;
+            }
+
+            MatchParticipant participant = FindParticipant(playerId);
+            if (participant != null && participant.Alive && participant.Role == PlayerRole.Hider)
+            {
+                participant.PlainSightSeconds += seconds;
+            }
+        }
+
+        public void RecordTaunt(long playerId, long peerUid = 0L)
+        {
+            MatchParticipant participant = FindParticipantByIdOrPeer(playerId, peerUid);
+            if (participant != null)
+            {
+                participant.RoundTaunts++;
+            }
+        }
+
+        public void RecordWhiff(long playerId, long peerUid = 0L)
+        {
+            MatchParticipant participant = FindParticipantByIdOrPeer(playerId, peerUid);
+            if (participant != null)
+            {
+                participant.RoundWhiffs++;
+            }
+        }
+
+        public void RecordDecoyBaited(long ownerPlayerId)
+        {
+            if (ownerPlayerId == 0L)
+            {
+                return;
+            }
+
+            MatchParticipant participant = FindParticipant(ownerPlayerId);
+            if (participant != null)
+            {
+                participant.RoundDecoysBaited++;
+            }
+        }
+
+        public void RecordSurvivalTick(long playerId, PropSizeTier tier, float seconds, float tierMultiplier)
+        {
+            _ = tier;
+            if (playerId == 0L ||
+                seconds <= 0f || float.IsNaN(seconds) || float.IsInfinity(seconds) ||
+                tierMultiplier <= 0f || float.IsNaN(tierMultiplier) || float.IsInfinity(tierMultiplier))
+            {
+                return;
+            }
+
+            MatchParticipant participant = FindParticipant(playerId);
+            if (participant != null && participant.Alive && participant.Role == PlayerRole.Hider)
+            {
+                participant.SurvivalScore += seconds * tierMultiplier;
+            }
+        }
+
+        public List<string> BuildPartyAwards()
+        {
+            var awards = new List<string>();
+
+            MatchParticipant bestPlainSight = null;
+            MatchParticipant bestTaunter = null;
+            MatchParticipant bestWhiffer = null;
+            MatchParticipant bestTrickster = null;
+            MatchParticipant bestSavior = null;
+
+            for (int i = 0; i < _participants.Count; i++)
+            {
+                MatchParticipant p = _participants[i];
+                if (string.IsNullOrWhiteSpace(p.PlayerName))
+                {
+                    continue;
+                }
+
+                if (p.PlainSightSeconds >= 3.0f &&
+                    (bestPlainSight == null || p.PlainSightSeconds > bestPlainSight.PlainSightSeconds))
+                {
+                    bestPlainSight = p;
+                }
+
+                if (p.RoundTaunts >= 1 &&
+                    (bestTaunter == null || p.RoundTaunts > bestTaunter.RoundTaunts))
+                {
+                    bestTaunter = p;
+                }
+
+                if (p.RoundWhiffs >= 1 &&
+                    (bestWhiffer == null || p.RoundWhiffs > bestWhiffer.RoundWhiffs))
+                {
+                    bestWhiffer = p;
+                }
+
+                if (p.RoundDecoysBaited >= 1 &&
+                    (bestTrickster == null || p.RoundDecoysBaited > bestTrickster.RoundDecoysBaited))
+                {
+                    bestTrickster = p;
+                }
+
+                if (p.RoundRescues >= 1 &&
+                    (bestSavior == null || p.RoundRescues > bestSavior.RoundRescues))
+                {
+                    bestSavior = p;
+                }
+            }
+
+            if (bestPlainSight != null)
+            {
+                int seconds = (int)Math.Round(bestPlainSight.PlainSightSeconds, MidpointRounding.AwayFromZero);
+                awards.Add($"Hidden in Plain Sight: {bestPlainSight.PlayerName} ({seconds}s near Seeker)");
+            }
+
+            if (bestTaunter != null)
+            {
+                string tauntWord = bestTaunter.RoundTaunts == 1 ? "taunt" : "taunts";
+                awards.Add($"Boldest Taunter: {bestTaunter.PlayerName} ({bestTaunter.RoundTaunts} {tauntWord})");
+            }
+
+            if (bestWhiffer != null)
+            {
+                string whiffWord = bestWhiffer.RoundWhiffs == 1 ? "whiff" : "whiffs";
+                awards.Add($"Furniture Destroyer: {bestWhiffer.PlayerName} ({bestWhiffer.RoundWhiffs} {whiffWord})");
+            }
+
+            if (bestTrickster != null)
+            {
+                string baitWord = bestTrickster.RoundDecoysBaited == 1 ? "decoy bait" : "decoy baits";
+                awards.Add($"Master Trickster: {bestTrickster.PlayerName} ({bestTrickster.RoundDecoysBaited} {baitWord})");
+            }
+
+            if (bestSavior != null)
+            {
+                string rescueWord = bestSavior.RoundRescues == 1 ? "rescue" : "rescues";
+                awards.Add($"Team Savior: {bestSavior.PlayerName} ({bestSavior.RoundRescues} {rescueWord})");
+            }
+
+            return awards;
+        }
+
+        public void BeginMapVote(IReadOnlyList<string> availableArenas, string justPlayedArena, Random rng)
+        {
+            ClearMapVote();
+            rng = rng ?? new Random();
+
+            var preferred = new List<string>();
+            var fallback = new List<string>();
+            var seenKeys = new HashSet<string>(StringComparer.Ordinal);
+            string justPlayedKey = NormalizeArenaKey(justPlayedArena);
+
+            if (availableArenas != null)
+            {
+                for (int i = 0; i < availableArenas.Count; i++)
+                {
+                    string raw = availableArenas[i];
+                    if (string.IsNullOrWhiteSpace(raw))
+                    {
+                        continue;
+                    }
+
+                    string trimmed = raw.Trim();
+                    if (string.Equals(trimmed, "Random", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    string normalized = NormalizeArenaKey(trimmed);
+                    if (string.IsNullOrEmpty(normalized) || !seenKeys.Add(normalized))
+                    {
+                        continue;
+                    }
+
+                    if (!string.IsNullOrEmpty(justPlayedKey) &&
+                        string.Equals(normalized, justPlayedKey, StringComparison.Ordinal))
+                    {
+                        fallback.Add(trimmed);
+                    }
+                    else
+                    {
+                        preferred.Add(trimmed);
+                    }
+                }
+            }
+
+            ShuffleList(preferred, rng);
+            ShuffleList(fallback, rng);
+
+            int totalDistinct = preferred.Count + fallback.Count;
+            int arenaSlots = Math.Min(3, totalDistinct);
+
+            for (int i = 0; i < preferred.Count && _voteOptions.Count < arenaSlots; i++)
+            {
+                _voteOptions.Add(preferred[i]);
+            }
+
+            if (totalDistinct <= 3)
+            {
+                for (int i = 0; i < fallback.Count && _voteOptions.Count < arenaSlots; i++)
+                {
+                    _voteOptions.Add(fallback[i]);
+                }
+            }
+
+            _voteOptions.Add("Random");
+        }
+
+        public bool CastMapVote(long voterKey, int optionIndex)
+        {
+            if (!HasActiveMapVote || optionIndex < 0 || optionIndex >= _voteOptions.Count)
+            {
+                return false;
+            }
+
+            _votesByVoterKey[voterKey] = optionIndex;
+            return true;
+        }
+
+        public int[] GetVoteCounts()
+        {
+            var counts = new int[_voteOptions.Count];
+            foreach (int optionIndex in _votesByVoterKey.Values)
+            {
+                if (optionIndex >= 0 && optionIndex < counts.Length)
+                {
+                    counts[optionIndex]++;
+                }
+            }
+
+            return counts;
+        }
+
+        public string PeekLeadingVoteOption()
+        {
+            if (!HasActiveMapVote || _votesByVoterKey.Count == 0)
+            {
+                return "Random";
+            }
+
+            int[] counts = GetVoteCounts();
+            int bestIndex = 0;
+            int bestCount = -1;
+            for (int i = 0; i < counts.Length; i++)
+            {
+                if (counts[i] > bestCount)
+                {
+                    bestCount = counts[i];
+                    bestIndex = i;
+                }
+            }
+
+            return bestCount > 0 ? _voteOptions[bestIndex] : "Random";
+        }
+
+        public string ResolveWinningMapVote(IReadOnlyList<string> availableArenas, ref int rotationCursor, Random rng)
+        {
+            if (!HasActiveMapVote || TotalVotesCast == 0)
+            {
+                ClearMapVote();
+                return SelectArenaName(availableArenas, null, ref rotationCursor, rng);
+            }
+
+            rng = rng ?? new Random();
+            int[] counts = GetVoteCounts();
+            int maxVotes = 0;
+            for (int i = 0; i < counts.Length; i++)
+            {
+                if (counts[i] > maxVotes)
+                {
+                    maxVotes = counts[i];
+                }
+            }
+
+            var tiedWinners = new List<int>();
+            for (int i = 0; i < counts.Length; i++)
+            {
+                if (counts[i] == maxVotes)
+                {
+                    tiedWinners.Add(i);
+                }
+            }
+
+            int winningIndex = tiedWinners.Count == 1
+                ? tiedWinners[0]
+                : tiedWinners[rng.Next(0, tiedWinners.Count)];
+            string winningOption = _voteOptions[winningIndex];
+            ClearMapVote();
+
+            if (string.Equals(winningOption, "Random", StringComparison.OrdinalIgnoreCase))
+            {
+                return SelectArenaName(availableArenas, "random", ref rotationCursor, rng);
+            }
+
+            return winningOption;
+        }
+
+        public void ClearMapVote()
+        {
+            _voteOptions.Clear();
+            _votesByVoterKey.Clear();
         }
 
         public static string NormalizeArenaKey(string value)
@@ -604,6 +1152,25 @@ namespace ValheimPropHunt.Match
                         return _participants[i];
                     }
                 }
+            }
+
+            return null;
+        }
+
+        private MatchParticipant FindParticipantByIdOrPeer(long playerId, long peerUid)
+        {
+            if (playerId != 0L)
+            {
+                MatchParticipant byId = FindParticipant(playerId);
+                if (byId != null)
+                {
+                    return byId;
+                }
+            }
+
+            if (peerUid != 0L)
+            {
+                return FindParticipant(0L, peerUid);
             }
 
             return null;

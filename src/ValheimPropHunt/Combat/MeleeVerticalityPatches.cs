@@ -64,8 +64,10 @@ namespace ValheimPropHunt.Combat
                     PropHuntState.IsParticipant(player) &&
                     PropHuntState.GetRole(player) == PlayerRole.Seeker)
                 {
+                    SeekerWeaponStats stats = SeekerLoadoutService.ResolveWeaponStats(player, __instance.m_weapon, out _);
+                    float minRange = stats.MinMeleeRange > 0f ? stats.MinMeleeRange : MinSeekerMeleeRange;
                     __state = new MeleeReachState(__instance.m_attackRange, __instance.m_attackRayWidth);
-                    __instance.m_attackRange = Mathf.Max(__instance.m_attackRange, MinSeekerMeleeRange);
+                    __instance.m_attackRange = Mathf.Max(__instance.m_attackRange, minRange);
                     __instance.m_attackRayWidth = Mathf.Max(__instance.m_attackRayWidth, MinSeekerRayWidth);
                     return;
                 }

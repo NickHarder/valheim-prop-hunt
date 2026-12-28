@@ -7,6 +7,7 @@ using UnityEngine;
 using UnityEngine.UI;
 using ValheimPropHunt.Audio;
 using ValheimPropHunt.Camera;
+using ValheimPropHunt.Combat;
 using ValheimPropHunt.Config;
 using ValheimPropHunt.Core;
 using ValheimPropHunt.Match;
@@ -19,6 +20,8 @@ namespace ValheimPropHunt.UI
         private static readonly Color PreHideCountdownColor = new Color(1.0f, 0.72f, 0.25f, 1f);
         private static readonly Color ActiveHuntCountdownColor = new Color(1.0f, 0.42f, 0.28f, 1f);
         private static readonly Color DefaultBlindfoldColor = Color.white;
+        private static readonly Color PetrifiedHintColor = new Color(0.45f, 0.92f, 1.0f, 1f);
+        private static readonly Color RescueHintColor = new Color(0.48f, 1.0f, 0.58f, 1f);
 
         private static bool _initialized;
         private static bool _isHudHidden;
@@ -35,6 +38,10 @@ namespace ValheimPropHunt.UI
         private static Text _scoreboardText;
 
         private static readonly List<ScoreboardEntry> ScoreboardEntries = new List<ScoreboardEntry>();
+        private static readonly StringBuilder BlindfoldSb = new StringBuilder(256);
+        private static readonly StringBuilder TopBarSb = new StringBuilder(256);
+        private static readonly StringBuilder ControlsHintSb = new StringBuilder(256);
+        private static readonly StringBuilder RoundBannerSb = new StringBuilder(256);
         private static readonly StringBuilder ScoreboardSb = new StringBuilder(512);
         private static bool _scoreboardDirty = true;
         private static int _lastScoreboardRound = -1;
@@ -50,11 +57,20 @@ namespace ValheimPropHunt.UI
         private static string _cachedLockKeyLabel;
         private static KeyCode _cachedTauntKey = KeyCode.None;
         private static string _cachedTauntKeyLabel;
+        private static KeyCode _cachedDecoyKey = KeyCode.None;
+        private static string _cachedDecoyKeyLabel;
+        private static KeyCode _cachedSmokeKey = KeyCode.None;
+        private static string _cachedSmokeKeyLabel;
+        private static KeyCode _cachedMenuKey = KeyCode.None;
+        private static string _cachedMenuKeyLabel;
         private static KeyCode _cachedScoreboardKey = KeyCode.None;
         private static string _cachedScoreboardKeyLabel;
 
         // Dirty-state caches for HUD texts
         private static int _lastBlindfoldSec = -1;
+        private static SeekerLoadoutClass _lastBlindfoldLoadout = (SeekerLoadoutClass)(-1);
+        private static int _lastBlindfoldPrimaryDmg = -1;
+        private static int _lastBlindfoldWhiffHp = -1;
 
         private static PropHuntPhase _lastTopBarPhase = (PropHuntPhase)(-1);
         private static int _lastTopBarSec = -1;
@@ -64,26 +80,48 @@ namespace ValheimPropHunt.UI
         private static int _lastTopBarCountA = -1;
         private static int _lastTopBarCountB = -1;
         private static int _lastTopBarCountC = -1;
+        private static bool _lastTopBarOverdrive;
+        private static int _lastTopBarRouletteWarnSec = -1;
 
         private static int _lastHintKind;
+        private static PropHuntPhase _lastHintPhase = (PropHuntPhase)(-1);
         private static MatchMode _lastHintMode = (MatchMode)(-1);
         private static bool _lastHintLocked;
+        private static bool _lastHintPetrified;
+        private static int _lastHintRescuePct = -1;
+        private static int _lastHintMorphSec = -1;
+        private static int _lastHintSwapsRemaining = int.MinValue;
+        private static bool _lastHintHasSwapLimit;
         private static int _lastHintTauntSec = -1;
+        private static int _lastHintDecoyCharges = -1;
+        private static int _lastHintSmokeCharges = -1;
+        private static SeekerLoadoutClass _lastHintSeekerLoadout = (SeekerLoadoutClass)(-1);
+        private static SeekerUtilityType _lastHintSeekerUtility = (SeekerUtilityType)(-1);
+        private static int _lastHintUtilityCdSec = -1;
+        private static int _lastHintSeekerDmg = -1;
+        private static int _lastHintSeekerWhiff = -1;
+        private static int _lastHintSeekerHitHeal = -1;
+        private static int _lastHintSeekerKillHeal = -1;
         private static KeyCode _lastHintDisguiseKey = KeyCode.None;
         private static KeyCode _lastHintRotLeftKey = KeyCode.None;
         private static KeyCode _lastHintRotRightKey = KeyCode.None;
         private static KeyCode _lastHintLockKey = KeyCode.None;
         private static KeyCode _lastHintTauntKey = KeyCode.None;
+        private static KeyCode _lastHintDecoyKey = KeyCode.None;
+        private static KeyCode _lastHintSmokeKey = KeyCode.None;
+        private static KeyCode _lastHintMenuKey = KeyCode.None;
         private static KeyCode _lastHintScoreboardKey = KeyCode.None;
         private static string _lastHintSpectateLabel;
 
         private static WinningTeam _lastBannerWinner = (WinningTeam)(-1);
         private static string _lastBannerSummary;
+        private static string _lastBannerVoteLine;
         private static int _lastBannerSec = -1;
 
         // Countdown audio/visual tracking
         private static PropHuntPhase _lastCountdownPhase = PropHuntPhase.Lobby;
         private static int _lastCountdownWholeSec = -1;
+        private static bool _overdriveNotifiedThisRound;
 
         public struct ScoreboardEntry
         {
@@ -108,10 +146,14 @@ namespace ValheimPropHunt.UI
             {
                 BuildGui();
             }
+
+            PropHuntMenuPanel.Initialize();
         }
 
         public static void Dispose()
         {
+            PropHuntMenuPanel.Dispose();
+
             if (!_initialized)
             {
                 return;
@@ -124,6 +166,7 @@ namespace ValheimPropHunt.UI
 
         public static void ResetHudState()
         {
+            PropHuntMenuPanel.ResetState();
             ScoreboardEntries.Clear();
             _scoreboardDirty = true;
             _lastScoreboardRound = -1;
@@ -160,6 +203,8 @@ namespace ValheimPropHunt.UI
                 return;
             }
 
+            PropHuntMenuPanel.UpdateMenu();
+
             if (_rootObj == null && GUIManager.CustomGUIFront != null)
             {
                 BuildGui();
@@ -189,6 +234,8 @@ namespace ValheimPropHunt.UI
             }
 
             PropHuntPhase phase = PropHuntState.CurrentPhase;
+            MatchMode mode = PropHuntState.CurrentMode;
+
             Player local = Player.m_localPlayer;
             PlayerRole localRole = local != null ? PropHuntState.GetRole(local) : PlayerRole.None;
             int wholeSec = Mathf.Max(0, Mathf.CeilToInt(PropHuntState.PhaseRemainingSec));
@@ -206,11 +253,32 @@ namespace ValheimPropHunt.UI
                     _blindfoldText.color = targetBlindfoldColor;
                 }
 
-                if (_lastBlindfoldSec != wholeSec)
+                SeekerLoadoutClass activeKit = PropHuntState.LocalSeekerLoadout;
+                SeekerWeaponStats kitStats = SeekerWeaponCatalog.GetStats(activeKit);
+                int primaryDmg = Mathf.RoundToInt(SeekerWeaponCatalog.ScaleDamage(kitStats.PrimaryDamage, PropHuntConfig.EffectiveSeekerMeleeDamage));
+                int whiffHp = Mathf.RoundToInt(SeekerWeaponCatalog.ScaleWhiffPenalty(kitStats.BaseWhiffPenaltyHp, PropHuntConfig.EffectiveWrongHitPenaltyHp));
+
+                if (_lastBlindfoldSec != wholeSec ||
+                    _lastBlindfoldLoadout != activeKit ||
+                    _lastBlindfoldPrimaryDmg != primaryDmg ||
+                    _lastBlindfoldWhiffHp != whiffHp)
                 {
                     _lastBlindfoldSec = wholeSec;
-                    _blindfoldText.text =
-                        $"SEEKERS BLINDFOLDED\nSEEKERS RELEASE IN {FormatTime(wholeSec)}\n\nHiders are choosing props...";
+                    _lastBlindfoldLoadout = activeKit;
+                    _lastBlindfoldPrimaryDmg = primaryDmg;
+                    _lastBlindfoldWhiffHp = whiffHp;
+
+                    BlindfoldSb.Clear();
+                    BlindfoldSb.Append("SEEKERS BLINDFOLDED\nSEEKERS RELEASE IN ");
+                    AppendFormattedTime(BlindfoldSb, wholeSec);
+                    BlindfoldSb.Append("\n\nHiders are choosing props...\n\nPress [1-4] to swap Weapon Kit: ");
+                    BlindfoldSb.Append(kitStats.DisplayName);
+                    BlindfoldSb.Append(" (");
+                    BlindfoldSb.Append(primaryDmg);
+                    BlindfoldSb.Append(" dmg / -");
+                    BlindfoldSb.Append(whiffHp);
+                    BlindfoldSb.Append(" HP)");
+                    _blindfoldText.text = BlindfoldSb.ToString();
                 }
             }
 
@@ -219,14 +287,21 @@ namespace ValheimPropHunt.UI
             SetActiveSafe(_topBarObj, showTopBar);
             if (showTopBar && _topBarText != null)
             {
+                bool isOverdrive = PropHuntState.IsHuntOverdrive;
+                int rouletteWarnSec = (mode == MatchMode.PropRoulette &&
+                                       PropHuntState.PropRouletteNextMorphSec > 0f &&
+                                       PropHuntState.PropRouletteNextMorphSec <= 5f)
+                    ? Mathf.Max(1, Mathf.CeilToInt(PropHuntState.PropRouletteNextMorphSec))
+                    : 0;
+
                 Color targetTopBarColor;
-                if (phase == PropHuntPhase.PreHide && wholeSec >= 1 && wholeSec <= 5)
-                {
-                    targetTopBarColor = PreHideCountdownColor;
-                }
-                else if (phase == PropHuntPhase.ActiveHunt && wholeSec >= 1 && wholeSec <= 10)
+                if (isOverdrive || (phase == PropHuntPhase.ActiveHunt && wholeSec >= 1 && wholeSec <= 10))
                 {
                     targetTopBarColor = ActiveHuntCountdownColor;
+                }
+                else if ((phase == PropHuntPhase.PreHide && wholeSec >= 1 && wholeSec <= 5) || rouletteWarnSec > 0)
+                {
+                    targetTopBarColor = PreHideCountdownColor;
                 }
                 else
                 {
@@ -238,7 +313,6 @@ namespace ValheimPropHunt.UI
                     _topBarText.color = targetTopBarColor;
                 }
 
-                MatchMode mode = PropHuntState.CurrentMode;
                 string arenaName = PropHuntState.ActiveArenaName ?? string.Empty;
                 int countA = mode == MatchMode.PracticeSeeker ? PropHuntState.DecoysRemaining : PropHuntState.HidersAlive;
                 int countB = mode == MatchMode.PracticeSeeker ? PropHuntState.DecoysTotal : PropHuntState.SeekersCount;
@@ -251,6 +325,8 @@ namespace ValheimPropHunt.UI
                     _lastTopBarCountA != countA ||
                     _lastTopBarCountB != countB ||
                     _lastTopBarCountC != countC ||
+                    _lastTopBarOverdrive != isOverdrive ||
+                    _lastTopBarRouletteWarnSec != rouletteWarnSec ||
                     !string.Equals(_lastTopBarArena, arenaName, StringComparison.Ordinal))
                 {
                     _lastTopBarPhase = phase;
@@ -261,21 +337,66 @@ namespace ValheimPropHunt.UI
                     _lastTopBarCountA = countA;
                     _lastTopBarCountB = countB;
                     _lastTopBarCountC = countC;
+                    _lastTopBarOverdrive = isOverdrive;
+                    _lastTopBarRouletteWarnSec = rouletteWarnSec;
 
-                    string phaseLabel = GetPhaseLabel(phase);
-                    string roleLabel = localRole == PlayerRole.None ? "Observer" : PropHuntState.RoleToString(localRole);
-                    string arenaSegment = arenaName.Length > 0 ? $"{arenaName}   |   " : string.Empty;
-                    string countsSegment = mode == MatchMode.PracticeSeeker
-                        ? $"Decoys: {countA}/{countB}   Seekers: {countC}"
-                        : $"Hiders: {countA}   Seekers: {countB}";
+                    TopBarSb.Clear();
+                    if (isOverdrive)
+                    {
+                        TopBarSb.Append("OVERDRIVE!   |   ");
+                    }
 
-                    _topBarText.text =
-                        $"{arenaSegment}{phaseLabel}   |   {FormatTime(wholeSec)}   |   {countsSegment}   |   You: {roleLabel}";
+                    if (rouletteWarnSec > 0)
+                    {
+                        TopBarSb.Append("MORPH IN ");
+                        TopBarSb.Append(rouletteWarnSec);
+                        TopBarSb.Append("s!  |  ");
+                    }
+
+                    if (mode != MatchMode.Standard)
+                    {
+                        TopBarSb.Append('[');
+                        TopBarSb.Append(mode.ToDisplayName());
+                        TopBarSb.Append("]   |   ");
+                    }
+
+                    if (arenaName.Length > 0)
+                    {
+                        TopBarSb.Append(arenaName);
+                        TopBarSb.Append("   |   ");
+                    }
+
+                    TopBarSb.Append(GetPhaseLabel(phase));
+                    TopBarSb.Append("   |   ");
+                    AppendFormattedTime(TopBarSb, wholeSec);
+                    TopBarSb.Append("   |   ");
+
+                    if (mode == MatchMode.PracticeSeeker)
+                    {
+                        TopBarSb.Append("Decoys: ");
+                        TopBarSb.Append(countA);
+                        TopBarSb.Append('/');
+                        TopBarSb.Append(countB);
+                        TopBarSb.Append("   Seekers: ");
+                        TopBarSb.Append(countC);
+                    }
+                    else
+                    {
+                        TopBarSb.Append("Hiders: ");
+                        TopBarSb.Append(countA);
+                        TopBarSb.Append("   Seekers: ");
+                        TopBarSb.Append(countB);
+                    }
+
+                    TopBarSb.Append("   |   You: ");
+                    TopBarSb.Append(localRole == PlayerRole.None ? "Observer" : PropHuntState.RoleToString(localRole));
+                    _topBarText.text = TopBarSb.ToString();
                 }
             }
 
             // 3. Bottom-Left Hider / Seeker / Spectator Controls Hint
             KeyCode scoreboardKey = PropHuntConfig.ScoreboardKey != null ? PropHuntConfig.ScoreboardKey.Value : KeyCode.F3;
+            KeyCode menuKey = PropHuntConfig.MenuKey != null ? PropHuntConfig.MenuKey.Value : KeyCode.F4;
             int hintKind = 0;
             if (PropHuntState.IsRoundActive && localRole == PlayerRole.Hider && local != null && PropHuntState.IsAlive(local))
             {
@@ -296,84 +417,284 @@ namespace ValheimPropHunt.UI
             {
                 if (hintKind == 1)
                 {
+                    bool isPetrified = PropHuntState.IsPlayerPetrified(local);
+                    float rescueProg = PropHuntState.FreezeRescueProgress01;
+                    int rescuePct = rescueProg > 0.01f ? Mathf.Clamp(Mathf.RoundToInt(rescueProg * 100f), 1, 100) : 0;
+
+                    Color targetHintColor = isPetrified
+                        ? PetrifiedHintColor
+                        : (rescuePct > 0 ? RescueHintColor : Color.white);
+                    if (_controlsHintText.color != targetHintColor)
+                    {
+                        _controlsHintText.color = targetHintColor;
+                    }
+
                     KeyCode disguiseKey = PropHuntConfig.DisguiseKey != null ? PropHuntConfig.DisguiseKey.Value : KeyCode.G;
                     KeyCode rotLeftKey = PropHuntConfig.RotateLeftKey != null ? PropHuntConfig.RotateLeftKey.Value : KeyCode.Q;
                     KeyCode rotRightKey = PropHuntConfig.RotateRightKey != null ? PropHuntConfig.RotateRightKey.Value : KeyCode.E;
                     KeyCode lockKey = PropHuntConfig.LockPositionKey != null ? PropHuntConfig.LockPositionKey.Value : KeyCode.F;
                     KeyCode tauntKey = PropHuntConfig.TauntKey != null ? PropHuntConfig.TauntKey.Value : KeyCode.T;
+                    KeyCode decoyKey = PropHuntConfig.DecoyDropKey != null ? PropHuntConfig.DecoyDropKey.Value : KeyCode.X;
+                    KeyCode smokeKey = PropHuntConfig.SmokePuffKey != null ? PropHuntConfig.SmokePuffKey.Value : KeyCode.C;
 
                     float cd = TauntAudioManager.CooldownRemaining;
                     int tauntSec = cd > 0.05f ? Mathf.CeilToInt(cd) : 0;
+                    int decoyCharges = Math.Max(0, PropHuntState.LocalDecoyCharges);
+                    int smokeCharges = Math.Max(0, PropHuntState.LocalSmokeCharges);
                     bool isLocked = PropHuntState.IsPositionLocked(local);
-                    MatchMode mode = PropHuntState.CurrentMode;
+
+                    int morphSec = (mode == MatchMode.PropRoulette && phase == PropHuntPhase.ActiveHunt)
+                        ? Mathf.Max(0, Mathf.CeilToInt(PropHuntState.PropRouletteNextMorphSec))
+                        : -1;
+                    int maxSwaps = PropHuntConfig.EffectiveMaxHuntDisguiseSwaps;
+                    bool hasSwapLimit = phase == PropHuntPhase.ActiveHunt && maxSwaps >= 0;
+                    int swapsRemaining = hasSwapLimit ? Math.Max(0, maxSwaps - PropHuntState.LocalDisguiseSwapsUsed) : -1;
 
                     if (_lastHintKind != 1 ||
+                        _lastHintPhase != phase ||
                         _lastHintMode != mode ||
+                        _lastHintPetrified != isPetrified ||
+                        _lastHintRescuePct != rescuePct ||
+                        _lastHintMorphSec != morphSec ||
+                        _lastHintHasSwapLimit != hasSwapLimit ||
+                        _lastHintSwapsRemaining != swapsRemaining ||
                         _lastHintLocked != isLocked ||
                         _lastHintTauntSec != tauntSec ||
+                        _lastHintDecoyCharges != decoyCharges ||
+                        _lastHintSmokeCharges != smokeCharges ||
                         _lastHintDisguiseKey != disguiseKey ||
                         _lastHintRotLeftKey != rotLeftKey ||
                         _lastHintRotRightKey != rotRightKey ||
                         _lastHintLockKey != lockKey ||
-                        _lastHintTauntKey != tauntKey)
+                        _lastHintTauntKey != tauntKey ||
+                        _lastHintDecoyKey != decoyKey ||
+                        _lastHintSmokeKey != smokeKey ||
+                        _lastHintMenuKey != menuKey)
                     {
                         _lastHintKind = 1;
+                        _lastHintPhase = phase;
                         _lastHintMode = mode;
+                        _lastHintPetrified = isPetrified;
+                        _lastHintRescuePct = rescuePct;
+                        _lastHintMorphSec = morphSec;
+                        _lastHintHasSwapLimit = hasSwapLimit;
+                        _lastHintSwapsRemaining = swapsRemaining;
                         _lastHintLocked = isLocked;
                         _lastHintTauntSec = tauntSec;
+                        _lastHintDecoyCharges = decoyCharges;
+                        _lastHintSmokeCharges = smokeCharges;
                         _lastHintDisguiseKey = disguiseKey;
                         _lastHintRotLeftKey = rotLeftKey;
                         _lastHintRotRightKey = rotRightKey;
                         _lastHintLockKey = lockKey;
                         _lastHintTauntKey = tauntKey;
+                        _lastHintDecoyKey = decoyKey;
+                        _lastHintSmokeKey = smokeKey;
+                        _lastHintMenuKey = menuKey;
 
-                        string disguiseStr = GetCachedKeyLabel(ref _cachedDisguiseKey, ref _cachedDisguiseKeyLabel, disguiseKey);
-                        string rotLeftStr = GetCachedKeyLabel(ref _cachedRotLeftKey, ref _cachedRotLeftKeyLabel, rotLeftKey);
-                        string rotRightStr = GetCachedKeyLabel(ref _cachedRotRightKey, ref _cachedRotRightKeyLabel, rotRightKey);
-                        string lockStr = GetCachedKeyLabel(ref _cachedLockKey, ref _cachedLockKeyLabel, lockKey);
-                        string tauntStr = GetCachedKeyLabel(ref _cachedTauntKey, ref _cachedTauntKeyLabel, tauntKey);
+                        if (isPetrified)
+                        {
+                            _controlsHintText.text =
+                                "PETRIFIED! Stay put — an alive Hider standing near you for 2s will rescue you!";
+                        }
+                        else if (rescuePct > 0)
+                        {
+                            ControlsHintSb.Clear();
+                            ControlsHintSb.Append("RESCUING TEAMMATE: ");
+                            ControlsHintSb.Append(rescuePct);
+                            ControlsHintSb.Append('%');
+                            _controlsHintText.text = ControlsHintSb.ToString();
+                        }
+                        else
+                        {
+                            string disguiseStr = GetCachedKeyLabel(ref _cachedDisguiseKey, ref _cachedDisguiseKeyLabel, disguiseKey);
+                            string rotLeftStr = GetCachedKeyLabel(ref _cachedRotLeftKey, ref _cachedRotLeftKeyLabel, rotLeftKey);
+                            string rotRightStr = GetCachedKeyLabel(ref _cachedRotRightKey, ref _cachedRotRightKeyLabel, rotRightKey);
+                            string lockStr = GetCachedKeyLabel(ref _cachedLockKey, ref _cachedLockKeyLabel, lockKey);
+                            string tauntStr = GetCachedKeyLabel(ref _cachedTauntKey, ref _cachedTauntKeyLabel, tauntKey);
+                            string decoyStr = GetCachedKeyLabel(ref _cachedDecoyKey, ref _cachedDecoyKeyLabel, decoyKey);
+                            string smokeStr = GetCachedKeyLabel(ref _cachedSmokeKey, ref _cachedSmokeKeyLabel, smokeKey);
+                            string menuStr = GetCachedKeyLabel(ref _cachedMenuKey, ref _cachedMenuKeyLabel, menuKey);
 
-                        string tauntStatus = tauntSec > 0 ? $"{tauntSec}s" : "Ready";
-                        string lockState = isLocked ? "LOCKED" : "Free";
-                        string practiceSuffix = mode == MatchMode.PracticeHider
-                            ? "  |  /ph practice seeker  |  /ph stop"
-                            : string.Empty;
+                            ControlsHintSb.Clear();
+                            if (mode == MatchMode.PropRoulette && phase == PropHuntPhase.ActiveHunt)
+                            {
+                                ControlsHintSb.Append("Morph in ");
+                                ControlsHintSb.Append(morphSec);
+                                ControlsHintSb.Append('s');
+                            }
+                            else
+                            {
+                                ControlsHintSb.Append('[');
+                                ControlsHintSb.Append(disguiseStr);
+                                ControlsHintSb.Append("] Copy");
+                                if (hasSwapLimit)
+                                {
+                                    ControlsHintSb.Append(" (Swaps: ");
+                                    ControlsHintSb.Append(swapsRemaining);
+                                    ControlsHintSb.Append(')');
+                                }
+                            }
 
-                        _controlsHintText.text =
-                            $"[{disguiseStr}] Copy Prop  [{rotLeftStr}/{rotRightStr}] Rotate (Shift=Smooth)  [{lockStr}] Freeze ({lockState})  [{tauntStr}] Taunt ({tauntStatus}){practiceSuffix}";
+                            ControlsHintSb.Append("  [");
+                            ControlsHintSb.Append(rotLeftStr);
+                            ControlsHintSb.Append('/');
+                            ControlsHintSb.Append(rotRightStr);
+                            ControlsHintSb.Append("] Rotate  [");
+                            ControlsHintSb.Append(lockStr);
+                            ControlsHintSb.Append("] Freeze (");
+                            ControlsHintSb.Append(isLocked ? "LOCKED" : "Free");
+                            ControlsHintSb.Append(")  [");
+                            ControlsHintSb.Append(tauntStr);
+                            ControlsHintSb.Append("] Taunt (");
+                            if (tauntSec > 0)
+                            {
+                                ControlsHintSb.Append(tauntSec);
+                                ControlsHintSb.Append('s');
+                            }
+                            else
+                            {
+                                ControlsHintSb.Append("Ready");
+                            }
+
+                            ControlsHintSb.Append(")  [");
+                            ControlsHintSb.Append(decoyStr);
+                            ControlsHintSb.Append("] Decoy (");
+                            ControlsHintSb.Append(decoyCharges);
+                            ControlsHintSb.Append(")  [");
+                            ControlsHintSb.Append(smokeStr);
+                            ControlsHintSb.Append("] Smoke (");
+                            ControlsHintSb.Append(smokeCharges);
+                            ControlsHintSb.Append(")  [");
+                            ControlsHintSb.Append(menuStr);
+                            ControlsHintSb.Append("] Menu");
+
+                            if (mode == MatchMode.PracticeHider)
+                            {
+                                ControlsHintSb.Append("  |  /ph practice seeker | /ph stop");
+                            }
+
+                            _controlsHintText.text = ControlsHintSb.ToString();
+                        }
                     }
                 }
                 else if (hintKind == 2)
                 {
-                    MatchMode mode = PropHuntState.CurrentMode;
-                    if (_lastHintKind != 2 || _lastHintMode != mode || _lastHintScoreboardKey != scoreboardKey)
+                    if (_controlsHintText.color != Color.white)
+                    {
+                        _controlsHintText.color = Color.white;
+                    }
+
+                    SeekerLoadoutClass loadout = PropHuntState.LocalSeekerLoadout;
+                    SeekerUtilityType utility = PropHuntState.LocalSeekerUtility;
+                    SeekerWeaponStats stats = SeekerWeaponCatalog.GetStats(loadout);
+                    int scaledDmg = Mathf.RoundToInt(SeekerWeaponCatalog.ScaleDamage(stats.PrimaryDamage, PropHuntConfig.EffectiveSeekerMeleeDamage));
+                    int scaledWhiff = Mathf.RoundToInt(SeekerWeaponCatalog.ScaleWhiffPenalty(stats.BaseWhiffPenaltyHp, PropHuntConfig.EffectiveWrongHitPenaltyHp));
+                    int hitHeal = Mathf.RoundToInt(PropHuntConfig.EffectiveSeekerHitHealHp);
+                    int killHeal = Mathf.RoundToInt(PropHuntConfig.EffectiveSeekerKillHealHp);
+                    float utilRem = PropHuntState.LocalUtilityCooldownUntil - Time.unscaledTime;
+                    int utilCdSec = utilRem > 0.05f ? Mathf.CeilToInt(utilRem) : 0;
+
+                    if (_lastHintKind != 2 ||
+                        _lastHintMode != mode ||
+                        _lastHintSeekerLoadout != loadout ||
+                        _lastHintSeekerUtility != utility ||
+                        _lastHintUtilityCdSec != utilCdSec ||
+                        _lastHintSeekerDmg != scaledDmg ||
+                        _lastHintSeekerWhiff != scaledWhiff ||
+                        _lastHintSeekerHitHeal != hitHeal ||
+                        _lastHintSeekerKillHeal != killHeal ||
+                        _lastHintScoreboardKey != scoreboardKey ||
+                        _lastHintMenuKey != menuKey)
                     {
                         _lastHintKind = 2;
                         _lastHintMode = mode;
+                        _lastHintSeekerLoadout = loadout;
+                        _lastHintSeekerUtility = utility;
+                        _lastHintUtilityCdSec = utilCdSec;
+                        _lastHintSeekerDmg = scaledDmg;
+                        _lastHintSeekerWhiff = scaledWhiff;
+                        _lastHintSeekerHitHeal = hitHeal;
+                        _lastHintSeekerKillHeal = killHeal;
                         _lastHintScoreboardKey = scoreboardKey;
+                        _lastHintMenuKey = menuKey;
+
+                        string menuStr = GetCachedKeyLabel(ref _cachedMenuKey, ref _cachedMenuKeyLabel, menuKey);
+                        string utilName = SeekerWeaponCatalog.GetUtilityDisplayName(utility);
+
+                        ControlsHintSb.Clear();
+                        ControlsHintSb.Append(stats.DisplayName);
+                        ControlsHintSb.Append(" (");
+                        ControlsHintSb.Append(scaledDmg);
+                        ControlsHintSb.Append(" dmg, -");
+                        ControlsHintSb.Append(scaledWhiff);
+                        ControlsHintSb.Append(" HP");
+                        if (mode != MatchMode.PracticeSeeker)
+                        {
+                            ControlsHintSb.Append(", +");
+                            ControlsHintSb.Append(hitHeal);
+                            ControlsHintSb.Append("/+");
+                            ControlsHintSb.Append(killHeal);
+                            ControlsHintSb.Append(" HP");
+                        }
+
+                        ControlsHintSb.Append(")  |  ");
+                        ControlsHintSb.Append(utilName);
+                        ControlsHintSb.Append(" (");
+                        if (utilCdSec > 0)
+                        {
+                            ControlsHintSb.Append(utilCdSec);
+                            ControlsHintSb.Append('s');
+                        }
+                        else
+                        {
+                            ControlsHintSb.Append("Ready");
+                        }
+
+                        ControlsHintSb.Append(')');
 
                         if (mode == MatchMode.PracticeSeeker)
                         {
-                            _controlsHintText.text =
-                                "[LMB] Smash Decoy Props (-5 HP wrong prop)  |  Decoys taunt every 12s  |  /ph stop to exit";
+                            ControlsHintSb.Append("  |  Decoys taunt 12s  |  [");
+                            ControlsHintSb.Append(menuStr);
+                            ControlsHintSb.Append("] Menu  |  /ph stop");
                         }
                         else
                         {
                             string scoreboardStr = GetCachedKeyLabel(ref _cachedScoreboardKey, ref _cachedScoreboardKeyLabel, scoreboardKey);
-                            _controlsHintText.text =
-                                $"[LMB] Melee Check Props (-5 HP wrong, +10/+25 HP Hider)  |  Listen for 3D Taunts  |  [{scoreboardStr}] Scoreboard";
+                            ControlsHintSb.Append("  |  [");
+                            ControlsHintSb.Append(scoreboardStr);
+                            ControlsHintSb.Append("] Scoreboard  |  [");
+                            ControlsHintSb.Append(menuStr);
+                            ControlsHintSb.Append("] Menu");
                         }
+
+                        _controlsHintText.text = ControlsHintSb.ToString();
                     }
                 }
                 else
                 {
+                    if (_controlsHintText.color != Color.white)
+                    {
+                        _controlsHintText.color = Color.white;
+                    }
+
                     string spectateLabel = PropOrbitCameraPatches.CurrentSpectateTargetLabel ?? "Free-Fly";
-                    if (_lastHintKind != 3 || !string.Equals(_lastHintSpectateLabel, spectateLabel, StringComparison.Ordinal))
+                    if (_lastHintKind != 3 ||
+                        _lastHintMenuKey != menuKey ||
+                        !string.Equals(_lastHintSpectateLabel, spectateLabel, StringComparison.Ordinal))
                     {
                         _lastHintKind = 3;
+                        _lastHintMenuKey = menuKey;
                         _lastHintSpectateLabel = spectateLabel;
-                        _controlsHintText.text =
-                            $"[LMB/RMB] Cycle Players   [WASD+Space/Ctrl] Free-Fly   Viewing: {spectateLabel}";
+                        string menuStr = GetCachedKeyLabel(ref _cachedMenuKey, ref _cachedMenuKeyLabel, menuKey);
+                        ControlsHintSb.Clear();
+                        ControlsHintSb.Append("[LMB/RMB] Cycle Players   [WASD+Space/Ctrl] Free-Fly   Viewing: ");
+                        ControlsHintSb.Append(spectateLabel);
+                        ControlsHintSb.Append("   |   [");
+                        ControlsHintSb.Append(menuStr);
+                        ControlsHintSb.Append("] Menu");
+                        _controlsHintText.text = ControlsHintSb.ToString();
                     }
                 }
             }
@@ -385,13 +706,16 @@ namespace ValheimPropHunt.UI
             {
                 WinningTeam winner = PropHuntState.LastWinningTeam;
                 string summary = PropHuntState.LastRoundSummary ?? string.Empty;
+                string voteLine = PropHuntMenuPanel.BuildInlineMapVoteBannerLine();
 
                 if (_lastBannerWinner != winner ||
                     _lastBannerSec != wholeSec ||
-                    !string.Equals(_lastBannerSummary, summary, StringComparison.Ordinal))
+                    !string.Equals(_lastBannerSummary, summary, StringComparison.Ordinal) ||
+                    !string.Equals(_lastBannerVoteLine, voteLine, StringComparison.Ordinal))
                 {
                     _lastBannerWinner = winner;
                     _lastBannerSummary = summary;
+                    _lastBannerVoteLine = voteLine;
                     _lastBannerSec = wholeSec;
 
                     string winnerTitle;
@@ -408,8 +732,20 @@ namespace ValheimPropHunt.UI
                             break;
                     }
 
-                    _roundBannerText.text =
-                        $"{winnerTitle}\n{summary}\nResetting in {wholeSec}s";
+                    RoundBannerSb.Clear();
+                    RoundBannerSb.Append(winnerTitle);
+                    RoundBannerSb.Append('\n');
+                    RoundBannerSb.Append(summary);
+                    if (!string.IsNullOrEmpty(voteLine))
+                    {
+                        RoundBannerSb.Append("\n\n");
+                        RoundBannerSb.Append(voteLine);
+                    }
+
+                    RoundBannerSb.Append("\nResetting in ");
+                    RoundBannerSb.Append(wholeSec);
+                    RoundBannerSb.Append('s');
+                    _roundBannerText.text = RoundBannerSb.ToString();
                 }
             }
 
@@ -449,6 +785,14 @@ namespace ValheimPropHunt.UI
 
                 _lastCountdownPhase = phase;
                 _lastCountdownWholeSec = -1;
+                _overdriveNotifiedThisRound = false;
+            }
+
+            if (phase == PropHuntPhase.ActiveHunt && PropHuntState.IsHuntOverdrive && !_overdriveNotifiedThisRound)
+            {
+                _overdriveNotifiedThisRound = true;
+                int climaxSec = Math.Max(1, Mathf.RoundToInt(PropHuntConfig.EffectiveFinalClimaxPulseSeconds));
+                ShowCenterNotification($"FINAL {climaxSec}s — HUNT OVERDRIVE!");
             }
 
             if (wholeSec == _lastCountdownWholeSec || (_lastCountdownWholeSec >= 0 && wholeSec > _lastCountdownWholeSec))
@@ -497,11 +841,20 @@ namespace ValheimPropHunt.UI
             {
                 _blindfoldText.color = DefaultBlindfoldColor;
             }
+
+            if (_controlsHintText != null)
+            {
+                _controlsHintText.color = Color.white;
+            }
         }
 
         private static void ResetDirtyTextCaches()
         {
             _lastBlindfoldSec = -1;
+            _lastBlindfoldLoadout = (SeekerLoadoutClass)(-1);
+            _lastBlindfoldPrimaryDmg = -1;
+            _lastBlindfoldWhiffHp = -1;
+
             _lastTopBarPhase = (PropHuntPhase)(-1);
             _lastTopBarSec = -1;
             _lastTopBarRole = (PlayerRole)(-1);
@@ -510,12 +863,35 @@ namespace ValheimPropHunt.UI
             _lastTopBarCountA = -1;
             _lastTopBarCountB = -1;
             _lastTopBarCountC = -1;
+            _lastTopBarOverdrive = false;
+            _lastTopBarRouletteWarnSec = -1;
+
             _lastHintKind = 0;
+            _lastHintPhase = (PropHuntPhase)(-1);
             _lastHintMode = (MatchMode)(-1);
+            _lastHintLocked = false;
+            _lastHintPetrified = false;
+            _lastHintRescuePct = -1;
+            _lastHintMorphSec = -1;
+            _lastHintSwapsRemaining = int.MinValue;
+            _lastHintHasSwapLimit = false;
             _lastHintTauntSec = -1;
+            _lastHintDecoyCharges = -1;
+            _lastHintSmokeCharges = -1;
+            _lastHintSeekerLoadout = (SeekerLoadoutClass)(-1);
+            _lastHintSeekerUtility = (SeekerUtilityType)(-1);
+            _lastHintUtilityCdSec = -1;
+            _lastHintSeekerDmg = -1;
+            _lastHintSeekerWhiff = -1;
+            _lastHintSeekerHitHeal = -1;
+            _lastHintSeekerKillHeal = -1;
+            _lastHintMenuKey = KeyCode.None;
+            _lastHintScoreboardKey = KeyCode.None;
             _lastHintSpectateLabel = null;
+
             _lastBannerWinner = (WinningTeam)(-1);
             _lastBannerSummary = null;
+            _lastBannerVoteLine = null;
             _lastBannerSec = -1;
         }
 
@@ -523,11 +899,13 @@ namespace ValheimPropHunt.UI
         {
             _lastCountdownPhase = PropHuntPhase.Lobby;
             _lastCountdownWholeSec = -1;
+            _overdriveNotifiedThisRound = false;
         }
 
         private static bool IsTextInputBlocking()
         {
-            return global::Console.IsVisible() ||
+            return PropHuntMenuPanel.IsMenuOpen ||
+                   global::Console.IsVisible() ||
                    TextInput.IsVisible() ||
                    (Chat.instance != null && Chat.instance.HasFocus());
         }
@@ -560,13 +938,16 @@ namespace ValheimPropHunt.UI
                 "BlindfoldText",
                 _blindfoldObj.transform,
                 font,
-                34,
+                32,
                 DefaultBlindfoldColor,
                 TextAnchor.MiddleCenter,
-                new Vector2(0.15f, 0.25f),
-                new Vector2(0.85f, 0.75f),
+                new Vector2(0.10f, 0.20f),
+                new Vector2(0.90f, 0.80f),
                 Vector2.zero,
                 Vector2.zero);
+            _blindfoldText.resizeTextForBestFit = true;
+            _blindfoldText.resizeTextMinSize = 18;
+            _blindfoldText.resizeTextMaxSize = 32;
 
             // Top-center match bar
             _topBarObj = CreatePanel(
@@ -574,8 +955,8 @@ namespace ValheimPropHunt.UI
                 _rootObj.transform,
                 new Vector2(0.5f, 1f),
                 new Vector2(0.5f, 1f),
-                new Vector2(-460f, -52f),
-                new Vector2(460f, -12f),
+                new Vector2(-580f, -52f),
+                new Vector2(580f, -12f),
                 new Color(0.05f, 0.05f, 0.08f, 0.78f));
             _topBarText = CreateTextElement(
                 "TopBarText",
@@ -588,6 +969,9 @@ namespace ValheimPropHunt.UI
                 Vector2.one,
                 new Vector2(10f, 2f),
                 new Vector2(-10f, -2f));
+            _topBarText.resizeTextForBestFit = true;
+            _topBarText.resizeTextMinSize = 13;
+            _topBarText.resizeTextMaxSize = 20;
 
             // Bottom-left Hider / Seeker / Spectator controls hint
             _controlsHintObj = CreatePanel(
@@ -596,19 +980,22 @@ namespace ValheimPropHunt.UI
                 new Vector2(0f, 0f),
                 new Vector2(0f, 0f),
                 new Vector2(20f, 20f),
-                new Vector2(960f, 58f),
+                new Vector2(1160f, 58f),
                 new Color(0.05f, 0.05f, 0.08f, 0.72f));
             _controlsHintText = CreateTextElement(
                 "ControlsHintText",
                 _controlsHintObj.transform,
                 font,
-                16,
+                15,
                 Color.white,
                 TextAnchor.MiddleLeft,
                 Vector2.zero,
                 Vector2.one,
                 new Vector2(12f, 2f),
                 new Vector2(-12f, -2f));
+            _controlsHintText.resizeTextForBestFit = true;
+            _controlsHintText.resizeTextMinSize = 11;
+            _controlsHintText.resizeTextMaxSize = 15;
 
             // End-of-round banner
             _roundBannerObj = CreatePanel(
@@ -616,14 +1003,14 @@ namespace ValheimPropHunt.UI
                 _rootObj.transform,
                 new Vector2(0.5f, 0.5f),
                 new Vector2(0.5f, 0.5f),
-                new Vector2(-380f, 15f),
-                new Vector2(380f, 220f),
+                new Vector2(-460f, -30f),
+                new Vector2(460f, 250f),
                 new Color(0.06f, 0.05f, 0.09f, 0.88f));
             _roundBannerText = CreateTextElement(
                 "RoundBannerText",
                 _roundBannerObj.transform,
                 font,
-                23,
+                20,
                 new Color(1f, 0.85f, 0.45f, 1f),
                 TextAnchor.MiddleCenter,
                 Vector2.zero,
@@ -731,6 +1118,7 @@ namespace ValheimPropHunt.UI
             {
                 text.font = font;
             }
+
             text.fontSize = fontSize;
             text.color = color;
             text.alignment = alignment;
@@ -760,12 +1148,24 @@ namespace ValheimPropHunt.UI
             }
         }
 
-        private static string FormatTime(int totalSeconds)
+        private static void AppendFormattedTime(StringBuilder sb, int totalSeconds)
         {
             int total = Math.Max(0, totalSeconds);
             int mins = total / 60;
             int secs = total % 60;
-            return $"{mins:00}:{secs:00}";
+            if (mins < 10)
+            {
+                sb.Append('0');
+            }
+
+            sb.Append(mins);
+            sb.Append(':');
+            if (secs < 10)
+            {
+                sb.Append('0');
+            }
+
+            sb.Append(secs);
         }
 
         private static string GetCachedKeyLabel(ref KeyCode cachedKey, ref string cachedLabel, KeyCode current)

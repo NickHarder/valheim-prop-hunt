@@ -118,12 +118,35 @@ namespace ValheimPropHunt.Combat
         public static readonly SwingDebounceTracker Tracker = new SwingDebounceTracker();
 
         public static event Action<ZDOID, Vector3> OnDecoyPropHit;
+        public static event Action<ZDOID, Vector3> OnHiderCloneDecoyHit;
+        public static event Action<float> OnLocalWhiffPenaltyApplied;
 
+        private static readonly int HashVfxSawDust = "vfx_SawDust".GetStableHashCode();
         private static readonly HashSet<ZDOID> s_hitDecoys = new HashSet<ZDOID>();
         private static int s_nextSwingId;
         private static int s_activeLocalSwingId;
 
+        internal readonly struct SwingState
+        {
+            public readonly int SwingId;
+            public readonly float ScaledWhiffPenaltyHp;
+
+            public SwingState(int swingId, float scaledWhiffPenaltyHp)
+            {
+                SwingId = swingId;
+                ScaledWhiffPenaltyHp = scaledWhiffPenaltyHp;
+            }
+        }
+
         internal static bool IsApplyingWhiffPenalty { get; private set; }
+
+        internal static void RecordValidHiderHitForActiveSwing()
+        {
+            if (s_activeLocalSwingId != 0)
+            {
+                Tracker.RecordValidHiderHit(s_activeLocalSwingId);
+            }
+        }
 
         public static void Reset()
         {
@@ -145,7 +168,7 @@ namespace ValheimPropHunt.Combat
                 DamageText.instance?.ShowText(HitData.DamageModifier.Normal, seeker.GetCenterPoint(), penaltyHp, true);
                 seeker.Message(
                     MessageHud.MessageType.TopLeft,
-                    $"Wrong Prop! (-{penaltyHp:0} HP)",
+                    $"Wrong Prop! (-{penaltyHp:0.#} HP)",
                     0,
                     null,
                     false);
@@ -160,6 +183,8 @@ namespace ValheimPropHunt.Combat
                 {
                     seeker.SetHealth(next);
                 }
+
+                OnLocalWhiffPenaltyApplied?.Invoke(penaltyHp);
             }
             finally
             {
@@ -167,9 +192,9 @@ namespace ValheimPropHunt.Combat
             }
         }
 
-        private static void BeginLocalSeekerSwing(Attack attack, out int swingState)
+        private static void BeginLocalSeekerSwing(Attack attack, out SwingState swingState)
         {
-            swingState = 0;
+            swingState = default;
             if (attack == null || !PropHuntState.IsActiveHunt || s_activeLocalSwingId != 0)
             {
                 return;
@@ -186,6 +211,20 @@ namespace ValheimPropHunt.Combat
                 return;
             }
 
+            ItemDrop.ItemData weapon = attack.m_weapon ?? local.GetCurrentWeapon();
+            SeekerWeaponStats stats = SeekerLoadoutService.ResolveWeaponStats(local, weapon, out bool isUtility);
+            if (isUtility ||
+                ForcedPvpPatches.LastAttackWasUtility ||
+                attack.m_attackType == Attack.AttackType.Projectile ||
+                attack.m_attackType == Attack.AttackType.TriggerProjectile)
+            {
+                return;
+            }
+
+            bool isSecondary = local.m_currentAttackIsSecondary || ForcedPvpPatches.LastAttackWasSecondary;
+            float baseClassWhiff = isSecondary ? stats.SecondaryWhiffPenaltyHp : stats.BaseWhiffPenaltyHp;
+            float scaledWhiff = SeekerWeaponCatalog.ScaleWhiffPenalty(baseClassWhiff, PropHuntConfig.EffectiveWrongHitPenaltyHp);
+
             s_nextSwingId++;
             if (s_nextSwingId <= 0)
             {
@@ -193,25 +232,26 @@ namespace ValheimPropHunt.Combat
             }
 
             s_activeLocalSwingId = s_nextSwingId;
-            swingState = s_activeLocalSwingId;
-            Tracker.BeginSwing(swingState);
+            swingState = new SwingState(s_activeLocalSwingId, scaledWhiff);
+            Tracker.BeginSwing(s_activeLocalSwingId);
         }
 
-        private static Exception EndLocalSeekerSwing(int swingState, Exception exception)
+        private static Exception EndLocalSeekerSwing(SwingState swingState, Exception exception)
         {
-            if (swingState == 0)
+            SwingState state = swingState;
+            if (state.SwingId == 0)
             {
                 return exception;
             }
 
-            if (s_activeLocalSwingId == swingState)
+            if (s_activeLocalSwingId == state.SwingId)
             {
                 s_activeLocalSwingId = 0;
             }
 
             float penalty = Tracker.ResolveSwingPenalty(
-                swingState,
-                PropHuntConfig.EffectiveWrongHitPenaltyHp,
+                state.SwingId,
+                state.ScaledWhiffPenaltyHp,
                 PropHuntConfig.EffectivePenalizeAirSwings);
 
             if (exception == null && penalty > 0f && PropHuntState.IsActiveHunt)
@@ -249,8 +289,10 @@ namespace ValheimPropHunt.Combat
 
             ZNetView nv = target != null ? target.GetComponentInParent<ZNetView>() : null;
             ZDO zdo = nv != null && nv.IsValid() ? nv.GetZDO() : null;
+            int decoyTag = zdo != null ? zdo.GetInt(PropHuntState.HashDecoyTag, 0) : 0;
+
             if (zdo != null &&
-                zdo.GetInt(PropHuntState.HashDecoyTag, 0) == 1 &&
+                decoyTag == PropHuntState.DecoyTagPractice &&
                 hit != null &&
                 Player.m_localPlayer != null &&
                 hit.GetAttacker() == Player.m_localPlayer)
@@ -285,34 +327,93 @@ namespace ValheimPropHunt.Combat
                 return false;
             }
 
+            if (zdo != null &&
+                decoyTag == PropHuntState.DecoyTagHiderClone &&
+                hit != null &&
+                Player.m_localPlayer != null &&
+                hit.GetAttacker() == Player.m_localPlayer)
+            {
+                if (s_activeLocalSwingId != 0)
+                {
+                    Tracker.RecordWrongPropHit(s_activeLocalSwingId);
+                }
+
+                if (s_hitDecoys.Add(zdo.m_uid))
+                {
+                    Vector3 hitPos = target.transform.position;
+                    Player.m_localPlayer.Message(
+                        MessageHud.MessageType.TopLeft,
+                        "BAITED BY DECOY!",
+                        0,
+                        null,
+                        false);
+
+                    TauntAudioManager.PlaySpatialTauntAt(hitPos, 4, 1.15f);
+                    SpawnGuardedSawDustVfx(hitPos);
+                    OnHiderCloneDecoyHit?.Invoke(zdo.m_uid, hitPos);
+                }
+
+                return false;
+            }
+
             RecordPropContactIfActiveSwing(hit);
             return true;
         }
 
+        private static void SpawnGuardedSawDustVfx(Vector3 worldPos)
+        {
+            if (ZNetScene.instance == null)
+            {
+                return;
+            }
+
+            GameObject vfxPrefab = ZNetScene.instance.GetPrefab(HashVfxSawDust);
+            if (vfxPrefab == null)
+            {
+                return;
+            }
+
+            GameObject instance = null;
+            ZNetView.m_forceDisableInit = true;
+            try
+            {
+                instance = UnityEngine.Object.Instantiate(vfxPrefab, worldPos, Quaternion.identity);
+            }
+            finally
+            {
+                ZNetView.m_forceDisableInit = false;
+            }
+
+            if (instance != null)
+            {
+                UnityEngine.Object.Destroy(instance, 2.5f);
+            }
+        }
+
         [HarmonyPatch(typeof(Attack), nameof(Attack.DoMeleeAttack), new Type[0])]
         [HarmonyPrefix]
-        private static void Attack_DoMeleeAttack_Prefix(Attack __instance, out int __state)
+        private static void Attack_DoMeleeAttack_Prefix(Attack __instance, out SwingState __state)
         {
             BeginLocalSeekerSwing(__instance, out __state);
         }
 
         [HarmonyPatch(typeof(Attack), nameof(Attack.DoMeleeAttack), new Type[0])]
         [HarmonyFinalizer]
-        private static Exception Attack_DoMeleeAttack_Finalizer(int __state, Exception __exception)
+        private static Exception Attack_DoMeleeAttack_Finalizer(SwingState __state, Exception __exception)
         {
             return EndLocalSeekerSwing(__state, __exception);
         }
 
         [HarmonyPatch(typeof(Attack), nameof(Attack.DoAreaAttack), new Type[0])]
         [HarmonyPrefix]
-        private static void Attack_DoAreaAttack_Prefix(Attack __instance, out int __state)
+        private static void Attack_DoAreaAttack_Prefix(Attack __instance, out SwingState __state)
         {
             BeginLocalSeekerSwing(__instance, out __state);
         }
 
         [HarmonyPatch(typeof(Attack), nameof(Attack.DoAreaAttack), new Type[0])]
         [HarmonyFinalizer]
-        private static Exception Attack_DoAreaAttack_Finalizer(int __state, Exception __exception)
+        private static Exception Attack_DoAreaAttack_Finalizer(SwingState __state, Exception __exception)
         {
             return EndLocalSeekerSwing(__state, __exception);
         }
@@ -334,7 +435,7 @@ namespace ValheimPropHunt.Combat
 
             if (__instance is Player victim &&
                 PropHuntState.GetRole(victim) == PlayerRole.Hider &&
-                PropHuntState.IsAlive(victim))
+                (PropHuntState.IsAlive(victim) || PropHuntState.IsPlayerPetrified(victim)))
             {
                 Tracker.RecordValidHiderHit(s_activeLocalSwingId);
             }

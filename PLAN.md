@@ -32,6 +32,10 @@ valheim-prop-hunt/
 │   ├── manifest.json
 │   ├── icon.png
 │   └── thunderstore.toml
+├── scripts/
+│   ├── setup-macos-modded.sh
+│   ├── launch-macos-modded.sh
+│   └── verify-macos-harness.sh
 ├── src/
 │   └── ValheimPropHunt/
 │       ├── ValheimPropHunt.csproj
@@ -47,6 +51,7 @@ valheim-prop-hunt/
 │       │   ├── PropCloneFactory.cs
 │       │   ├── DisguiseVisualController.cs
 │       │   ├── PropSampler.cs
+│       │   ├── HiderAbilityController.cs
 │       │   └── VisEquipmentPatches.cs
 │       ├── Camera/
 │       │   ├── PropOrbitCameraPatches.cs
@@ -67,6 +72,7 @@ valheim-prop-hunt/
 │       │   └── StatNormalizationPatches.cs
 │       ├── Arena/
 │       │   ├── BlueprintParser.cs
+│       │   ├── ArenaCaptureService.cs
 │       │   ├── SkyArenaManager.cs
 │       │   ├── ZdoArenaCleaner.cs
 │       │   └── DefaultArenas/
@@ -76,7 +82,8 @@ valheim-prop-hunt/
 │       │       ├── MountainKeep.blueprint
 │       │       └── DvergrDockyard.blueprint
 │       ├── UI/
-│       │   └── PropHuntHud.cs
+│       │   ├── PropHuntHud.cs
+│       │   └── PropHuntMenuPanel.cs
 │       └── Audio/
 │           └── TauntAudioManager.cs
 └── tests/
@@ -85,7 +92,10 @@ valheim-prop-hunt/
         ├── HookCheckTests.cs
         ├── ConfigAndInvariantTests.cs
         ├── ArenaBlueprintValidationTests.cs
+        ├── ArenaCaptureTests.cs
         ├── BlueprintParserTests.cs
+        ├── HiderAbilityAndTierTests.cs
+        ├── MatchAwardsAndVoteTests.cs
         ├── MatchSessionEngineTests.cs
         ├── SwingDebounceTests.cs
         └── SmokeSimulationTests.cs
@@ -248,8 +258,10 @@ Registered in `Plugin.Awake()` via `NetworkManager.Instance.AddRPC(...)`:
 | `PH_RoundEnd` | Server -> All | `int winningTeam` (`1=Hiders, 2=Seekers, 0=Draw`), `string summaryLine`, `float resetCountdownSec` | End-of-round banner, winner audio sting, reveal all Hiders |
 | `PH_TriggerTaunt` | Client -> Server -> All | `long senderZdoId`, `Vector3 worldPos`, `int tauntIndex`, `float pitch` | Server rate-limits (cooldown check) and rebroadcasts spatial 3D taunt SFX |
 | `PH_ArenaWarp` | Server -> Client/All | `Vector3 targetPos`, `Quaternion targetRot`, `bool forceDaylight`, `bool returnToSnapshot` | Safe warp to `Y = 5600m` sky arena (after host zone poke) or return to pre-match snapshot |
-| `PH_Scoreboard` | Server -> All | `int count`, repeated `(string playerName, int role, int wins, int eliminations, bool alive)` | Synchronized friend-group scoreboard overlay (`Tab`) |
-| `PH_ConfigSync` | Server -> All | `ZPackage` of synced config values (phase timers, HP tiers, whiff penalty, infected mode toggle, custom whitelist delta) | Guarantees all clients obey server match rules |
+| `PH_Scoreboard` | Server -> All | `int count`, repeated `(string playerName, int role, int wins, int eliminations, bool alive)` | Synchronized friend-group scoreboard overlay (`F3`) |
+| `PH_ConfigSync` | Server -> All | `ZPackage` of synced config values (protocol v4: timers, `60/100/150` HP tiers, whiff penalty, infected mode, Overdrive tuning, clutch ability charges, custom whitelist delta) | Guarantees all clients obey server match rules |
+| `PH_ClutchAbility` | Client -> Server (-> All) | Client: `(int abilityType, int prefabHash, Vector3 pos, float yaw, float scaleHint)`; Server broadcast (Smoke): `(int abilityType, Vector3 pos)` | Server-authoritative Hider `[X]` Decoy Clone Drop & `[C]` Smoke Puff VFX |
+| `PH_MapVote` | Client -> Server -> All | Client: `int optionIndex`; Server: `int count`, repeated `(string arenaName, int votes)` | End-of-round 4-slot map vote (`[1-4]` / `F4`) with optional Auto-Chain |
 
 ---
 
@@ -511,6 +523,13 @@ While a match is active (or inside the sky arena `Y >= 5000f`), Prefix and cance
 - Implement `MatchStateMachine`, `CharacterSnapshotService`, `StatNormalizationPatches`, `BlueprintParser` + `BlueprintParserTests` + `TavernCourtyard.blueprint`, `SkyArenaManager`, `ZdoArenaCleaner`, `PropHuntHud`, `TauntAudioManager`, and final `Plugin.cs` wiring.
 - Build and validate Thunderstore `.zip` package (`dist/ValheimPropHunt-1.0.0.zip`).
 
+### Phase 5 — Party Polish, Clutch Kit, Base Capture, F4 Lobby Menu & Non-Destructive macOS Harness
+- **Non-Destructive macOS Launch Harness (`scripts/`)**: Stages `.valheim-macos-profile/ValheimModded.app` overlay bundle, BepInEx + Doorstop, Jotunn 2.30.3, and `ValheimPropHunt.dll` without modifying Steam `Valheim.app`.
+- **Hider Clutch Escape Kit & Tier Rebalance (`HiderAbilityController`, `PropCatalog`, `StatNormalizationPatches`)**: `[X]` Decoy Clone Drop (server-authoritative charges, non-persistent `DecoyTagHiderClone = 2` baiting Seekers for `-5 HP` whiff penalty, sit-emote suppressed), `[C]` Smoke Puff (`vfx_odin_despawn` + `+20%` 1.5s speed burst), `60/100/150` tier HP with proportional mid-hunt swaps (zero heal-farming), and smooth camera zoom + stair step-up assist.
+- **`F4` Lobby, Live Rules & End-of-Round Map Vote (`PropHuntMenuPanel`, `MatchSessionEngine`)**: Valheim woodpanel UI with refcount-safe `GUIManager.BlockInput`, live admin rule toggles (`/ph set`), quick `[1-4]` Round-End map voting, and optional `Auto-Chain Rounds`.
+- **Base Capture Sky Arenas (`ArenaCaptureService`, `BlueprintParser`)**: `/ph capture [radius] <name> [--save-only]` snapshots nearby player builds (excluding portals/tombstones/creatures/loot), adds a solid `stone_floor_2x2` courtyard baseplate + gap-free `8m` perimeter wall + `>= 12m` spawns, and launches at `Y = 5600m`.
+- **Final-30s Overdrive & Party Superlatives (`TauntAudioManager`, `MatchSessionEngine`, `PropHuntHud`)**: `10s` Overdrive auto-taunts, Seeker speed boost + `0` melee attack stamina (`Attack.GetAttackStamina`), localized custom 3D taunt rolloff, and end-of-round awards (*Hidden in Plain Sight*, *Boldest Taunter*, *Furniture Destroyer*, *Master Trickster*).
+
 ### Automated Verification Gate (CI & Local)
 - [ ] `dotnet build -c Release` exits `0` with zero errors.
 - [ ] `HookCheckTests` (`Mono.Cecil 0.11.6`): 100% of `[HarmonyPatch]` attributes resolve to exact Valheim 1.0 methods & signatures; 0 unresolved CIL `assembly_*` member references.
@@ -526,3 +545,24 @@ While a match is active (or inside the sky arena `Y >= 5000f`), Prefix and cance
 - [ ] **Combat & Penalties**: Seekers can hit `0.5m` stools at their feet (`m_maxYAngle = 180f`); arena pieces take `0` damage; whiffing props deals `5 HP` once per swing; hitting a real Hider deals full damage with zero self-penalty.
 - [ ] **Elimination & Taunts**: `T` plays 3D spatial taunt audible by direction/distance; eliminated Hiders transition cleanly to Spectator (or Infected Seeker when toggled) with zero tombstones or skill loss.
 - [ ] **Crash-Safe Teardown**: After `RoundEnd` -> `Reset` (and after force-killing a client mid-round), player returns with exact pre-match gear/HP/position and zero persistent arena ZDOs remain at `Y = 5600m`.
+
+
+---
+
+## Section 7 — v1.1.0 Milestone Summary
+
+`v1.1.0` expands Valheim Prop Hunt across four major pillars while preserving all 6 Valheim 1.0 engineering invariants:
+
+1. **Cross-Platform Install, macOS Harness Hardening & Release Automation (`scripts/`, `.github/workflows/`)**:
+   - Added `scripts/package-thunderstore.py` (strict POSIX forward-slash zip builder, UTF-8 no-BOM `manifest.json` validator, 4-way version parity check, `.sha256` generator, and archive re-open verification).
+   - Added `scripts/install-windows.ps1` (PS 5.1+/7 1-click installer with r2modman, Gale, and Steam auto-discovery + GitHub Release / local `.zip` staging).
+   - Hardened `scripts/setup-macos-modded.sh`, `launch-macos-modded.sh`, and `verify-macos-harness.sh` (`${HOME}` default path, Steam `Valheim.app` binary & `Info.plist` SHA-256 drift detection with ad-hoc `codesign`, Doorstop-only macOS dylib extraction, post-stage `xattr -crs`, mtime-based DLL-vs-zip selection, `--build` one-command flow, and Steam/Rosetta 2 preflight warnings).
+   - Added `.github/workflows/release.yml` for automated tag-verified GitHub Releases attaching `.zip`, `.zip.sha256`, and `install-windows.ps1`.
+2. **Seeker Weapon Kits, Tactical Utilities & Crash-Safe Inventory Snapshots (`Combat/`, `Match/CharacterSnapshotService.cs`)**:
+   - Added pure-C# `SeekerWeaponCatalog` (4 archetypes: `ScoutBlade`/`KnifeChitin`, `WardenSword`/`SwordIron`, `BreakerMace`/`MaceIron`, `SweeperPolearm`/`AtgeirIron` + `FrostTagBow`/`HarpoonTether` non-lethal 5 HP slow utilities) and zero-ZDO `SeekerLoadoutService` (cloning `ItemDrop.m_itemData` tagged `ph_temp_kit` directly into `Inventory` without `Object.Instantiate`, blocking `Humanoid.DropItem`, `Player.AddAdrenaline`, and `Attack.m_selfDamage`, with automatic `Lantern` off-hand in dark weather).
+   - Upgraded `CharacterSnapshotService` to serialize/restore complete player inventories via `ZPackage` + Base64 crash-recovery JSON, guarded by `HasSavedInventory` and defensive `StripTemporaryKitItems` sweeps.
+3. **Sync Protocol v5, Hot-Reloadable Rules, 1-Click Presets, 6 Weather Presets & 2-Tab `F4` Menu (`Config/`, `Arena/`, `UI/`)**:
+   - Added `[SynchronizationMode(AdminOnlyStrictness.IfOnServer)]`, Jotunn `ConfigurationManagerAttributes { IsAdminOnly = true }`, debounced `FileSystemWatcher` + main-thread `PollPendingDiskReload`, `/ph reload`, `TryApplyRulePreset` (`Classic`, `PartyChaos`, `Hardcore`, `NightHunt`, `TinyTerror`), 6 `ArenaWeatherPreset` environments in `SkyArenaManager`, `PropTierFilter`, `MaxHuntDisguiseSwaps`, `AllowHiderJump`/`AllowHiderSprint`, lobby-level `PH_ConfigSync` + `ServerAvailableArenas` sync (persisted between rounds), PlayFab/Steam prefix-tolerant admin checks with server ID logging, and visible client `TopLeft` + `Chat` admin replies.
+   - Upgraded `PropHuntMenuPanel` to a 2-tab `680x580` Valheim woodpanel (`Play & Loadout` + admin-gated `Rules & Mutators`) and updated `PropHuntHud` with dynamic weapon/whiff/utility cooldown readouts, `PreHide` `[1-4]` kit selector, and mode indicators.
+4. **Six Competitive Game Modes (`Core/MatchEnums.cs`, `Match/MatchSessionEngine.cs`, `Match/MatchStateMachine.cs`, `Combat/SpectatorDeathPatches.cs`)**:
+   - Implemented `Standard`, `Infected` (`+15s` conversion bonus), `PropRoulette` (timed bounds-checked auto-morphs via `PH_ModeEvent`), `Doppelganger` (extra arena mimics + 15s mimic taunts + 25s Hider decoy recharges), `TagSwap` (zero-Spectator instant role reversal on tag), and `FreezeTag` (1 HP petrification immunity + 3m/2s cooperative teammate rescue with 50% HP restore, speed burst, and *Team Savior* superlative).

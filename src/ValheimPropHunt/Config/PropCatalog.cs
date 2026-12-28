@@ -27,60 +27,131 @@ namespace ValheimPropHunt.Config
         public float HeightHint { get; }
     }
 
+    public readonly struct RulePresetValues
+    {
+        public RulePresetValues(
+            RulePreset preset,
+            string displayName,
+            float preHideSeconds,
+            float activeHuntSeconds,
+            float autoTauntReminderSeconds,
+            bool forceAutoTaunt,
+            float wrongHitPenaltyHp,
+            bool penalizeAirSwings,
+            float disguiseCooldownSeconds,
+            float tauntHealHp,
+            float seekerSpeedMultiplier,
+            float smallPropHp,
+            float mediumPropHp,
+            float largePropHp,
+            int decoyChargesPerRound,
+            int smokeChargesPerRound,
+            int maxHuntDisguiseSwaps,
+            ArenaWeatherPreset weatherPreset,
+            PropTierFilter tierFilter,
+            bool allowHiderJump,
+            bool allowHiderSprint)
+        {
+            Preset = preset;
+            DisplayName = displayName;
+            PreHideSeconds = preHideSeconds;
+            ActiveHuntSeconds = activeHuntSeconds;
+            AutoTauntReminderSeconds = autoTauntReminderSeconds;
+            ForceAutoTaunt = forceAutoTaunt;
+            WrongHitPenaltyHp = wrongHitPenaltyHp;
+            PenalizeAirSwings = penalizeAirSwings;
+            DisguiseCooldownSeconds = disguiseCooldownSeconds;
+            TauntHealHp = tauntHealHp;
+            SeekerSpeedMultiplier = seekerSpeedMultiplier;
+            SmallPropHp = smallPropHp;
+            MediumPropHp = mediumPropHp;
+            LargePropHp = largePropHp;
+            DecoyChargesPerRound = decoyChargesPerRound;
+            SmokeChargesPerRound = smokeChargesPerRound;
+            MaxHuntDisguiseSwaps = maxHuntDisguiseSwaps;
+            WeatherPreset = weatherPreset;
+            TierFilter = tierFilter;
+            AllowHiderJump = allowHiderJump;
+            AllowHiderSprint = allowHiderSprint;
+        }
+
+        public RulePreset Preset { get; }
+        public string DisplayName { get; }
+        public float PreHideSeconds { get; }
+        public float ActiveHuntSeconds { get; }
+        public float AutoTauntReminderSeconds { get; }
+        public bool ForceAutoTaunt { get; }
+        public float WrongHitPenaltyHp { get; }
+        public bool PenalizeAirSwings { get; }
+        public float DisguiseCooldownSeconds { get; }
+        public float TauntHealHp { get; }
+        public float SeekerSpeedMultiplier { get; }
+        public float SmallPropHp { get; }
+        public float MediumPropHp { get; }
+        public float LargePropHp { get; }
+        public int DecoyChargesPerRound { get; }
+        public int SmokeChargesPerRound { get; }
+        public int MaxHuntDisguiseSwaps { get; }
+        public ArenaWeatherPreset WeatherPreset { get; }
+        public PropTierFilter TierFilter { get; }
+        public bool AllowHiderJump { get; }
+        public bool AllowHiderSprint { get; }
+    }
+
     public static class PropCatalog
     {
         public static readonly IReadOnlyList<PropSeedDefinition> DefaultProps = Array.AsReadOnly(new[]
         {
-            // Small (15 props, 50 HP default)
-            new PropSeedDefinition("piece_chair", PropSizeTier.Small, 50f, 0.28f, 0.55f),
-            new PropSeedDefinition("piece_chair02", PropSizeTier.Small, 50f, 0.32f, 0.80f),
-            new PropSeedDefinition("piece_chair03", PropSizeTier.Small, 50f, 0.32f, 0.85f),
-            new PropSeedDefinition("piece_chest_wood", PropSizeTier.Small, 50f, 0.38f, 0.65f),
-            new PropSeedDefinition("piece_chest_private", PropSizeTier.Small, 50f, 0.35f, 0.60f),
-            new PropSeedDefinition("piece_chest_barrel", PropSizeTier.Small, 50f, 0.35f, 0.80f),
-            new PropSeedDefinition("piece_workbench_ext1", PropSizeTier.Small, 50f, 0.35f, 0.65f),
-            new PropSeedDefinition("forge_ext1", PropSizeTier.Small, 50f, 0.35f, 0.75f),
-            new PropSeedDefinition("forge_ext3", PropSizeTier.Small, 50f, 0.32f, 0.75f),
-            new PropSeedDefinition("piece_workbench_ext3", PropSizeTier.Small, 50f, 0.30f, 0.70f),
-            new PropSeedDefinition("piece_groundtorch_wood", PropSizeTier.Small, 50f, 0.25f, 0.85f),
-            new PropSeedDefinition("piece_brazierfloor01", PropSizeTier.Small, 50f, 0.35f, 0.70f),
-            new PropSeedDefinition("guard_stone", PropSizeTier.Small, 50f, 0.32f, 0.85f),
-            new PropSeedDefinition("piece_beehive", PropSizeTier.Small, 50f, 0.36f, 0.85f),
-            new PropSeedDefinition("Rock_3", PropSizeTier.Small, 50f, 0.40f, 0.65f),
+            // Small (15 props, 60 HP default)
+            new PropSeedDefinition("piece_chair", PropSizeTier.Small, 60f, 0.30f, 0.55f),
+            new PropSeedDefinition("piece_chair02", PropSizeTier.Small, 60f, 0.32f, 0.80f),
+            new PropSeedDefinition("piece_chair03", PropSizeTier.Small, 60f, 0.32f, 0.85f),
+            new PropSeedDefinition("piece_chest_wood", PropSizeTier.Small, 60f, 0.38f, 0.65f),
+            new PropSeedDefinition("piece_chest_private", PropSizeTier.Small, 60f, 0.35f, 0.60f),
+            new PropSeedDefinition("piece_chest_barrel", PropSizeTier.Small, 60f, 0.35f, 0.80f),
+            new PropSeedDefinition("piece_workbench_ext1", PropSizeTier.Small, 60f, 0.35f, 0.65f),
+            new PropSeedDefinition("forge_ext1", PropSizeTier.Small, 60f, 0.35f, 0.75f),
+            new PropSeedDefinition("forge_ext3", PropSizeTier.Small, 60f, 0.32f, 0.75f),
+            new PropSeedDefinition("piece_workbench_ext3", PropSizeTier.Small, 60f, 0.30f, 0.70f),
+            new PropSeedDefinition("piece_groundtorch_wood", PropSizeTier.Small, 60f, 0.30f, 0.85f),
+            new PropSeedDefinition("piece_brazierfloor01", PropSizeTier.Small, 60f, 0.35f, 0.70f),
+            new PropSeedDefinition("guard_stone", PropSizeTier.Small, 60f, 0.32f, 0.85f),
+            new PropSeedDefinition("piece_beehive", PropSizeTier.Small, 60f, 0.36f, 0.85f),
+            new PropSeedDefinition("Rock_3", PropSizeTier.Small, 60f, 0.40f, 0.65f),
 
-            // Medium (15 props, 85 HP default)
-            new PropSeedDefinition("piece_chest", PropSizeTier.Medium, 85f, 0.45f, 0.90f),
-            new PropSeedDefinition("piece_table", PropSizeTier.Medium, 85f, 0.48f, 0.95f),
-            new PropSeedDefinition("piece_table_round", PropSizeTier.Medium, 85f, 0.48f, 0.95f),
-            new PropSeedDefinition("piece_bench01", PropSizeTier.Medium, 85f, 0.42f, 0.85f),
-            new PropSeedDefinition("piece_logbench01", PropSizeTier.Medium, 85f, 0.42f, 0.80f),
-            new PropSeedDefinition("piece_workbench", PropSizeTier.Medium, 85f, 0.50f, 1.15f),
-            new PropSeedDefinition("piece_stonecutter", PropSizeTier.Medium, 85f, 0.48f, 1.10f),
-            new PropSeedDefinition("piece_workbench_ext2", PropSizeTier.Medium, 85f, 0.48f, 1.25f),
-            new PropSeedDefinition("forge_ext2", PropSizeTier.Medium, 85f, 0.42f, 1.05f),
-            new PropSeedDefinition("forge_ext4", PropSizeTier.Medium, 85f, 0.45f, 1.10f),
-            new PropSeedDefinition("fermenter", PropSizeTier.Medium, 85f, 0.48f, 1.30f),
-            new PropSeedDefinition("wood_stack", PropSizeTier.Medium, 85f, 0.50f, 0.95f),
-            new PropSeedDefinition("stone_pile", PropSizeTier.Medium, 85f, 0.50f, 0.90f),
-            new PropSeedDefinition("RaspberryBush", PropSizeTier.Medium, 85f, 0.45f, 1.10f),
-            new PropSeedDefinition("Beech_Sapling", PropSizeTier.Medium, 85f, 0.40f, 1.30f),
+            // Medium (15 props, 100 HP default)
+            new PropSeedDefinition("piece_chest", PropSizeTier.Medium, 100f, 0.45f, 0.90f),
+            new PropSeedDefinition("piece_table", PropSizeTier.Medium, 100f, 0.48f, 0.95f),
+            new PropSeedDefinition("piece_table_round", PropSizeTier.Medium, 100f, 0.48f, 0.95f),
+            new PropSeedDefinition("piece_bench01", PropSizeTier.Medium, 100f, 0.42f, 0.85f),
+            new PropSeedDefinition("piece_logbench01", PropSizeTier.Medium, 100f, 0.42f, 0.80f),
+            new PropSeedDefinition("piece_workbench", PropSizeTier.Medium, 100f, 0.50f, 1.15f),
+            new PropSeedDefinition("piece_stonecutter", PropSizeTier.Medium, 100f, 0.48f, 1.10f),
+            new PropSeedDefinition("piece_workbench_ext2", PropSizeTier.Medium, 100f, 0.48f, 1.25f),
+            new PropSeedDefinition("forge_ext2", PropSizeTier.Medium, 100f, 0.42f, 1.05f),
+            new PropSeedDefinition("forge_ext4", PropSizeTier.Medium, 100f, 0.45f, 1.10f),
+            new PropSeedDefinition("fermenter", PropSizeTier.Medium, 100f, 0.48f, 1.30f),
+            new PropSeedDefinition("wood_stack", PropSizeTier.Medium, 100f, 0.50f, 0.95f),
+            new PropSeedDefinition("stone_pile", PropSizeTier.Medium, 100f, 0.50f, 0.90f),
+            new PropSeedDefinition("RaspberryBush", PropSizeTier.Medium, 100f, 0.45f, 1.10f),
+            new PropSeedDefinition("Beech_Sapling", PropSizeTier.Medium, 100f, 0.40f, 1.30f),
 
-            // Large (15 props, 120 HP default)
-            new PropSeedDefinition("piece_table_oak", PropSizeTier.Large, 120f, 0.55f, 1.15f),
-            new PropSeedDefinition("bed", PropSizeTier.Large, 120f, 0.55f, 1.00f),
-            new PropSeedDefinition("piece_bed02", PropSizeTier.Large, 120f, 0.55f, 1.15f),
-            new PropSeedDefinition("piece_spinningwheel", PropSizeTier.Large, 120f, 0.48f, 1.40f),
-            new PropSeedDefinition("piece_artisanstation", PropSizeTier.Large, 120f, 0.55f, 1.50f),
-            new PropSeedDefinition("forge", PropSizeTier.Large, 120f, 0.55f, 1.55f),
-            new PropSeedDefinition("piece_oven", PropSizeTier.Large, 120f, 0.55f, 1.65f),
-            new PropSeedDefinition("piece_bathtub", PropSizeTier.Large, 120f, 0.55f, 1.25f),
-            new PropSeedDefinition("hearth", PropSizeTier.Large, 120f, 0.55f, 1.45f),
-            new PropSeedDefinition("bonfire", PropSizeTier.Large, 120f, 0.55f, 1.35f),
-            new PropSeedDefinition("Cart", PropSizeTier.Large, 120f, 0.55f, 1.40f),
-            new PropSeedDefinition("smelter", PropSizeTier.Large, 120f, 0.55f, 1.75f),
-            new PropSeedDefinition("charcoal_kiln", PropSizeTier.Large, 120f, 0.55f, 1.80f),
-            new PropSeedDefinition("Rock_4", PropSizeTier.Large, 120f, 0.55f, 1.45f),
-            new PropSeedDefinition("piece_cartographytable", PropSizeTier.Large, 120f, 0.55f, 1.30f),
+            // Large (15 props, 150 HP default)
+            new PropSeedDefinition("piece_table_oak", PropSizeTier.Large, 150f, 0.55f, 1.15f),
+            new PropSeedDefinition("bed", PropSizeTier.Large, 150f, 0.55f, 1.00f),
+            new PropSeedDefinition("piece_bed02", PropSizeTier.Large, 150f, 0.55f, 1.15f),
+            new PropSeedDefinition("piece_spinningwheel", PropSizeTier.Large, 150f, 0.48f, 1.40f),
+            new PropSeedDefinition("piece_artisanstation", PropSizeTier.Large, 150f, 0.55f, 1.50f),
+            new PropSeedDefinition("forge", PropSizeTier.Large, 150f, 0.55f, 1.55f),
+            new PropSeedDefinition("piece_oven", PropSizeTier.Large, 150f, 0.55f, 1.65f),
+            new PropSeedDefinition("piece_bathtub", PropSizeTier.Large, 150f, 0.55f, 1.25f),
+            new PropSeedDefinition("hearth", PropSizeTier.Large, 150f, 0.55f, 1.45f),
+            new PropSeedDefinition("bonfire", PropSizeTier.Large, 150f, 0.55f, 1.35f),
+            new PropSeedDefinition("Cart", PropSizeTier.Large, 150f, 0.55f, 1.40f),
+            new PropSeedDefinition("smelter", PropSizeTier.Large, 150f, 0.55f, 1.75f),
+            new PropSeedDefinition("charcoal_kiln", PropSizeTier.Large, 150f, 0.55f, 1.80f),
+            new PropSeedDefinition("Rock_4", PropSizeTier.Large, 150f, 0.55f, 1.45f),
+            new PropSeedDefinition("piece_cartographytable", PropSizeTier.Large, 150f, 0.55f, 1.30f),
         });
 
         public static readonly IReadOnlyDictionary<string, PropSeedDefinition> ByPrefabName = BuildByPrefabName();
@@ -141,6 +212,241 @@ namespace ValheimPropHunt.Config
             "sfx_wood_break",
             "sfx_coins_placed"
         });
+
+        public static readonly IReadOnlyList<string> VerifiedVfxPrefabs = Array.AsReadOnly(new[]
+        {
+            "vfx_odin_despawn",
+            "vfx_SawDust"
+        });
+
+        public static readonly IReadOnlyList<string> VerifiedWeaponAndUtilityPrefabs = Array.AsReadOnly(new[]
+        {
+            "KnifeChitin",
+            "SwordIron",
+            "MaceIron",
+            "AtgeirIron",
+            "BowHuntsman",
+            "ArrowFrost",
+            "SpearChitin",
+            "Torch",
+            "Lantern"
+        });
+
+        public static RulePresetValues GetRulePresetValues(RulePreset preset)
+        {
+            switch (preset)
+            {
+                case RulePreset.PartyChaos:
+                    return new RulePresetValues(
+                        RulePreset.PartyChaos,
+                        "Party Chaos",
+                        preHideSeconds: 25f,
+                        activeHuntSeconds: 180f,
+                        autoTauntReminderSeconds: 35f,
+                        forceAutoTaunt: true,
+                        wrongHitPenaltyHp: 3f,
+                        penalizeAirSwings: false,
+                        disguiseCooldownSeconds: 1f,
+                        tauntHealHp: 12f,
+                        seekerSpeedMultiplier: 1.12f,
+                        smallPropHp: 70f,
+                        mediumPropHp: 110f,
+                        largePropHp: 160f,
+                        decoyChargesPerRound: 3,
+                        smokeChargesPerRound: 3,
+                        maxHuntDisguiseSwaps: -1,
+                        weatherPreset: ArenaWeatherPreset.GoldenSunset,
+                        tierFilter: PropTierFilter.All,
+                        allowHiderJump: true,
+                        allowHiderSprint: true);
+
+                case RulePreset.Hardcore:
+                    return new RulePresetValues(
+                        RulePreset.Hardcore,
+                        "Hardcore",
+                        preHideSeconds: 30f,
+                        activeHuntSeconds: 210f,
+                        autoTauntReminderSeconds: 45f,
+                        forceAutoTaunt: true,
+                        wrongHitPenaltyHp: 12f,
+                        penalizeAirSwings: true,
+                        disguiseCooldownSeconds: 5f,
+                        tauntHealHp: 0f,
+                        seekerSpeedMultiplier: 1.05f,
+                        smallPropHp: 45f,
+                        mediumPropHp: 85f,
+                        largePropHp: 130f,
+                        decoyChargesPerRound: 0,
+                        smokeChargesPerRound: 0,
+                        maxHuntDisguiseSwaps: 1,
+                        weatherPreset: ArenaWeatherPreset.MistyFog,
+                        tierFilter: PropTierFilter.All,
+                        allowHiderJump: false,
+                        allowHiderSprint: true);
+
+                case RulePreset.NightHunt:
+                    return new RulePresetValues(
+                        RulePreset.NightHunt,
+                        "Night Hunt",
+                        preHideSeconds: 40f,
+                        activeHuntSeconds: 240f,
+                        autoTauntReminderSeconds: 45f,
+                        forceAutoTaunt: true,
+                        wrongHitPenaltyHp: 6f,
+                        penalizeAirSwings: false,
+                        disguiseCooldownSeconds: 3f,
+                        tauntHealHp: 8f,
+                        seekerSpeedMultiplier: 1.08f,
+                        smallPropHp: 60f,
+                        mediumPropHp: 100f,
+                        largePropHp: 150f,
+                        decoyChargesPerRound: 1,
+                        smokeChargesPerRound: 2,
+                        maxHuntDisguiseSwaps: 3,
+                        weatherPreset: ArenaWeatherPreset.MidnightTorchlight,
+                        tierFilter: PropTierFilter.All,
+                        allowHiderJump: true,
+                        allowHiderSprint: true);
+
+                case RulePreset.TinyTerror:
+                    return new RulePresetValues(
+                        RulePreset.TinyTerror,
+                        "Tiny Terror",
+                        preHideSeconds: 30f,
+                        activeHuntSeconds: 180f,
+                        autoTauntReminderSeconds: 30f,
+                        forceAutoTaunt: true,
+                        wrongHitPenaltyHp: 4f,
+                        penalizeAirSwings: false,
+                        disguiseCooldownSeconds: 1.5f,
+                        tauntHealHp: 5f,
+                        seekerSpeedMultiplier: 1.12f,
+                        smallPropHp: 50f,
+                        mediumPropHp: 80f,
+                        largePropHp: 120f,
+                        decoyChargesPerRound: 2,
+                        smokeChargesPerRound: 1,
+                        maxHuntDisguiseSwaps: 2,
+                        weatherPreset: ArenaWeatherPreset.ClearNoon,
+                        tierFilter: PropTierFilter.SmallOnly,
+                        allowHiderJump: true,
+                        allowHiderSprint: true);
+
+                case RulePreset.Classic:
+                default:
+                    return new RulePresetValues(
+                        RulePreset.Classic,
+                        "Classic",
+                        preHideSeconds: 35f,
+                        activeHuntSeconds: 240f,
+                        autoTauntReminderSeconds: 60f,
+                        forceAutoTaunt: true,
+                        wrongHitPenaltyHp: 5f,
+                        penalizeAirSwings: false,
+                        disguiseCooldownSeconds: 2f,
+                        tauntHealHp: 8f,
+                        seekerSpeedMultiplier: 1.07f,
+                        smallPropHp: 60f,
+                        mediumPropHp: 100f,
+                        largePropHp: 150f,
+                        decoyChargesPerRound: 1,
+                        smokeChargesPerRound: 1,
+                        maxHuntDisguiseSwaps: -1,
+                        weatherPreset: ArenaWeatherPreset.ClearNoon,
+                        tierFilter: PropTierFilter.All,
+                        allowHiderJump: true,
+                        allowHiderSprint: true);
+            }
+        }
+
+        public static float GetDefaultTierMaxHp(PropSizeTier tier)
+        {
+            switch (tier)
+            {
+                case PropSizeTier.Small:
+                    return 60f;
+                case PropSizeTier.Medium:
+                    return 100f;
+                case PropSizeTier.Large:
+                    return 150f;
+                default:
+                    return 100f;
+            }
+        }
+
+        public static float GetTierSpeedMultiplier(PropSizeTier tier)
+        {
+            switch (tier)
+            {
+                case PropSizeTier.Small:
+                    return 1.05f;
+                case PropSizeTier.Medium:
+                    return 1.00f;
+                case PropSizeTier.Large:
+                    return 0.96f;
+                default:
+                    return 1.00f;
+            }
+        }
+
+        public static float GetTierSurvivalPointsMultiplier(PropSizeTier tier)
+        {
+            switch (tier)
+            {
+                case PropSizeTier.Small:
+                    return 1.50f;
+                case PropSizeTier.Medium:
+                    return 1.00f;
+                case PropSizeTier.Large:
+                    return 1.25f;
+                default:
+                    return 1.00f;
+            }
+        }
+
+        public static float ComputeProportionalSwappedHp(
+            float currentHp,
+            float currentMaxHp,
+            float nextMaxHp,
+            bool isPreHide)
+        {
+            float safeNextMax = float.IsNaN(nextMaxHp) || float.IsInfinity(nextMaxHp)
+                ? 1f
+                : Math.Max(1f, nextMaxHp);
+
+            if (isPreHide || float.IsNaN(currentMaxHp) || float.IsInfinity(currentMaxHp) || currentMaxHp <= 0.5f)
+            {
+                return safeNextMax;
+            }
+
+            if (float.IsNaN(currentHp) || float.IsInfinity(currentHp))
+            {
+                return 1f;
+            }
+
+            float ratio = currentHp / currentMaxHp;
+            if (ratio < 0f)
+            {
+                ratio = 0f;
+            }
+            else if (ratio > 1f)
+            {
+                ratio = 1f;
+            }
+
+            float scaled = ratio * safeNextMax;
+            if (scaled < 1f)
+            {
+                return 1f;
+            }
+
+            if (scaled > safeNextMax)
+            {
+                return safeNextMax;
+            }
+
+            return scaled;
+        }
 
         private static IReadOnlyDictionary<string, PropSeedDefinition> BuildByPrefabName()
         {

@@ -1,12 +1,17 @@
 using System;
+using System.Globalization;
+using System.IO;
 using BepInEx.Configuration;
 using UnityEngine;
+using ValheimPropHunt.Core;
 
 namespace ValheimPropHunt.Config
 {
     public static class PropHuntConfig
     {
-        private const byte SyncProtocolVersion = 3;
+        private const byte SyncProtocolVersion = 5;
+        private const double DiskReloadDebounceSeconds = 0.5;
+        private const double SelfWriteIgnoreMilliseconds = 750.0;
 
         public static ConfigEntry<float> PreHideSeconds { get; private set; }
         public static ConfigEntry<float> ActiveHuntSeconds { get; private set; }
@@ -20,13 +25,18 @@ namespace ValheimPropHunt.Config
         public static ConfigEntry<float> TauntCooldownSeconds { get; private set; }
         public static ConfigEntry<float> AutoTauntReminderSeconds { get; private set; }
         public static ConfigEntry<float> FinalClimaxPulseSeconds { get; private set; }
+        public static ConfigEntry<float> OverdriveTauntIntervalSeconds { get; private set; }
+        public static ConfigEntry<float> PropRouletteIntervalSeconds { get; private set; }
         public static ConfigEntry<float> SeekerBaseHp { get; private set; }
         public static ConfigEntry<float> SeekerBaseStamina { get; private set; }
         public static ConfigEntry<float> HiderBaseStamina { get; private set; }
         public static ConfigEntry<float> SeekerSpeedMultiplier { get; private set; }
+        public static ConfigEntry<float> OverdriveSeekerSpeedBonus { get; private set; }
         public static ConfigEntry<float> SmallPropHp { get; private set; }
         public static ConfigEntry<float> MediumPropHp { get; private set; }
         public static ConfigEntry<float> LargePropHp { get; private set; }
+        public static ConfigEntry<int> DecoyChargesPerRound { get; private set; }
+        public static ConfigEntry<int> SmokeChargesPerRound { get; private set; }
         public static ConfigEntry<float> ArenaCenterX { get; private set; }
         public static ConfigEntry<float> ArenaCenterZ { get; private set; }
         public static ConfigEntry<float> ArenaAltitudeY { get; private set; }
@@ -34,16 +44,40 @@ namespace ValheimPropHunt.Config
         public static ConfigEntry<bool> PenalizeAirSwings { get; private set; }
         public static ConfigEntry<bool> InfectedMode { get; private set; }
         public static ConfigEntry<bool> ForceAutoTaunt { get; private set; }
+        public static ConfigEntry<bool> AutoChainRounds { get; private set; }
+        public static ConfigEntry<int> SelectedMatchMode { get; private set; }
+        public static ConfigEntry<int> WeatherPreset { get; private set; }
+        public static ConfigEntry<int> SeekerCountOverride { get; private set; }
+        public static ConfigEntry<int> TierFilter { get; private set; }
+        public static ConfigEntry<int> MaxHuntDisguiseSwaps { get; private set; }
+        public static ConfigEntry<bool> AllowHiderJump { get; private set; }
+        public static ConfigEntry<bool> AllowHiderSprint { get; private set; }
+        public static ConfigEntry<int> LoadoutMode { get; private set; }
+        public static ConfigEntry<int> DoppelgangerMimicCount { get; private set; }
 
         public static ConfigEntry<KeyCode> DisguiseKey { get; private set; }
         public static ConfigEntry<KeyCode> RotateLeftKey { get; private set; }
         public static ConfigEntry<KeyCode> RotateRightKey { get; private set; }
         public static ConfigEntry<KeyCode> LockPositionKey { get; private set; }
         public static ConfigEntry<KeyCode> TauntKey { get; private set; }
+        public static ConfigEntry<KeyCode> DecoyDropKey { get; private set; }
+        public static ConfigEntry<KeyCode> SmokePuffKey { get; private set; }
         public static ConfigEntry<KeyCode> ScoreboardKey { get; private set; }
+        public static ConfigEntry<KeyCode> MenuKey { get; private set; }
 
         public static ConfigEntry<string> CustomWhitelistAdditions { get; private set; }
         public static ConfigEntry<string> CustomWhitelistExclusions { get; private set; }
+
+        public static event Action OnServerConfigMutated;
+
+        private static ConfigFile _boundConfig;
+        private static bool _suppressSettingChangedEvent;
+
+        private static readonly object WatcherLock = new object();
+        private static FileSystemWatcher _fileWatcher;
+        private static volatile bool _pendingDiskReload;
+        private static long _lastDiskEventTicksUtc;
+        private static long _ignoreDiskEventsUntilTicksUtc;
 
         private static bool _hasSyncedOverrides;
         private static float _syncPreHideSeconds;
@@ -70,6 +104,21 @@ namespace ValheimPropHunt.Config
         private static float _syncFinalClimaxPulseSeconds;
         private static string _syncCustomWhitelistAdditions = string.Empty;
         private static string _syncCustomWhitelistExclusions = string.Empty;
+        private static float _syncOverdriveTauntIntervalSeconds;
+        private static float _syncOverdriveSeekerSpeedBonus;
+        private static int _syncDecoyChargesPerRound;
+        private static int _syncSmokeChargesPerRound;
+        private static bool _syncAutoChainRounds;
+        private static int _syncSelectedMatchMode;
+        private static int _syncWeatherPreset;
+        private static int _syncSeekerCountOverride;
+        private static int _syncTierFilter;
+        private static int _syncMaxHuntDisguiseSwaps;
+        private static bool _syncAllowHiderJump = true;
+        private static bool _syncAllowHiderSprint = true;
+        private static int _syncLoadoutMode;
+        private static float _syncPropRouletteIntervalSeconds;
+        private static int _syncDoppelgangerMimicCount;
 
         public static float EffectivePreHideSeconds =>
             _hasSyncedOverrides ? _syncPreHideSeconds : (PreHideSeconds?.Value ?? 35f);
@@ -116,6 +165,9 @@ namespace ValheimPropHunt.Config
         public static float EffectiveFinalClimaxPulseSeconds =>
             _hasSyncedOverrides ? _syncFinalClimaxPulseSeconds : (FinalClimaxPulseSeconds?.Value ?? 30f);
 
+        public static float EffectiveOverdriveTauntIntervalSeconds =>
+            _hasSyncedOverrides ? _syncOverdriveTauntIntervalSeconds : (OverdriveTauntIntervalSeconds?.Value ?? 10f);
+
         public static float EffectiveSeekerBaseHp =>
             _hasSyncedOverrides ? _syncSeekerBaseHp : (SeekerBaseHp?.Value ?? 150f);
 
@@ -128,20 +180,127 @@ namespace ValheimPropHunt.Config
         public static float EffectiveSeekerSpeedMultiplier =>
             _hasSyncedOverrides ? _syncSeekerSpeedMultiplier : (SeekerSpeedMultiplier?.Value ?? 1.07f);
 
+        public static float EffectiveOverdriveSeekerSpeedBonus =>
+            _hasSyncedOverrides ? _syncOverdriveSeekerSpeedBonus : (OverdriveSeekerSpeedBonus?.Value ?? 1.08f);
+
         public static float EffectiveSmallPropHp =>
-            _hasSyncedOverrides ? _syncSmallPropHp : (SmallPropHp?.Value ?? 50f);
+            _hasSyncedOverrides ? _syncSmallPropHp : (SmallPropHp?.Value ?? 60f);
 
         public static float EffectiveMediumPropHp =>
-            _hasSyncedOverrides ? _syncMediumPropHp : (MediumPropHp?.Value ?? 85f);
+            _hasSyncedOverrides ? _syncMediumPropHp : (MediumPropHp?.Value ?? 100f);
 
         public static float EffectiveLargePropHp =>
-            _hasSyncedOverrides ? _syncLargePropHp : (LargePropHp?.Value ?? 120f);
+            _hasSyncedOverrides ? _syncLargePropHp : (LargePropHp?.Value ?? 150f);
+
+        public static int EffectiveDecoyChargesPerRound =>
+            _hasSyncedOverrides ? _syncDecoyChargesPerRound : (DecoyChargesPerRound?.Value ?? 1);
+
+        public static int EffectiveSmokeChargesPerRound =>
+            _hasSyncedOverrides ? _syncSmokeChargesPerRound : (SmokeChargesPerRound?.Value ?? 1);
 
         public static string EffectiveCustomWhitelistAdditions =>
             _hasSyncedOverrides ? _syncCustomWhitelistAdditions : (CustomWhitelistAdditions?.Value ?? string.Empty);
 
         public static string EffectiveCustomWhitelistExclusions =>
             _hasSyncedOverrides ? _syncCustomWhitelistExclusions : (CustomWhitelistExclusions?.Value ?? string.Empty);
+
+        public static bool EffectiveAutoChainRounds =>
+            _hasSyncedOverrides ? _syncAutoChainRounds : (AutoChainRounds?.Value ?? false);
+
+        public static MatchMode EffectiveSelectedMatchMode
+        {
+            get
+            {
+                int raw = _hasSyncedOverrides
+                    ? _syncSelectedMatchMode
+                    : (SelectedMatchMode?.Value ?? (int)MatchMode.Standard);
+
+                MatchMode mode = Enum.IsDefined(typeof(MatchMode), raw)
+                    ? (MatchMode)raw
+                    : MatchMode.Standard;
+
+                if (mode.IsPractice())
+                {
+                    mode = MatchMode.Standard;
+                }
+
+                if (mode == MatchMode.Standard && EffectiveInfectedMode)
+                {
+                    return MatchMode.Infected;
+                }
+
+                return mode;
+            }
+        }
+
+        public static ArenaWeatherPreset EffectiveWeatherPreset
+        {
+            get
+            {
+                int raw = _hasSyncedOverrides
+                    ? _syncWeatherPreset
+                    : (WeatherPreset?.Value ?? (int)ArenaWeatherPreset.ClearNoon);
+
+                return Enum.IsDefined(typeof(ArenaWeatherPreset), raw)
+                    ? (ArenaWeatherPreset)raw
+                    : ArenaWeatherPreset.ClearNoon;
+            }
+        }
+
+        public static int EffectiveSeekerCountOverride =>
+            Mathf.Clamp(_hasSyncedOverrides ? _syncSeekerCountOverride : (SeekerCountOverride?.Value ?? 0), 0, 6);
+
+        public static PropTierFilter EffectivePropTierFilter
+        {
+            get
+            {
+                int raw = _hasSyncedOverrides
+                    ? _syncTierFilter
+                    : (TierFilter?.Value ?? (int)PropTierFilter.All);
+
+                return Enum.IsDefined(typeof(PropTierFilter), raw)
+                    ? (PropTierFilter)raw
+                    : PropTierFilter.All;
+            }
+        }
+
+        public static int EffectiveMaxHuntDisguiseSwaps =>
+            Mathf.Clamp(_hasSyncedOverrides ? _syncMaxHuntDisguiseSwaps : (MaxHuntDisguiseSwaps?.Value ?? -1), -1, 10);
+
+        public static bool EffectiveAllowHiderJump =>
+            _hasSyncedOverrides ? _syncAllowHiderJump : (AllowHiderJump?.Value ?? true);
+
+        public static bool EffectiveAllowHiderSprint =>
+            _hasSyncedOverrides ? _syncAllowHiderSprint : (AllowHiderSprint?.Value ?? true);
+
+        public static SeekerLoadoutMode EffectiveLoadoutMode
+        {
+            get
+            {
+                int raw = _hasSyncedOverrides
+                    ? _syncLoadoutMode
+                    : (LoadoutMode?.Value ?? (int)SeekerLoadoutMode.MatchKitSelector);
+
+                return Enum.IsDefined(typeof(SeekerLoadoutMode), raw)
+                    ? (SeekerLoadoutMode)raw
+                    : SeekerLoadoutMode.MatchKitSelector;
+            }
+        }
+
+        public static float EffectivePropRouletteIntervalSeconds =>
+            Mathf.Clamp(
+                _hasSyncedOverrides ? _syncPropRouletteIntervalSeconds : (PropRouletteIntervalSeconds?.Value ?? 30f),
+                10f,
+                120f);
+
+        public static int EffectiveDoppelgangerMimicCount =>
+            Mathf.Clamp(
+                _hasSyncedOverrides ? _syncDoppelgangerMimicCount : (DoppelgangerMimicCount?.Value ?? 15),
+                3,
+                35);
+
+        private static ConfigurationManagerAttributes AdminOnlyTag() =>
+            new ConfigurationManagerAttributes { IsAdminOnly = true };
 
         public static void Bind(ConfigFile config)
         {
@@ -150,14 +309,22 @@ namespace ValheimPropHunt.Config
                 throw new ArgumentNullException(nameof(config));
             }
 
-            // Timers
+            if (_boundConfig != null)
+            {
+                _boundConfig.SettingChanged -= HandleConfigSettingChanged;
+            }
+
+            _boundConfig = config;
+
+            // Timers (Server-Authoritative)
             PreHideSeconds = config.Bind(
                 "Timers",
                 "PreHideSeconds",
                 35f,
                 new ConfigDescription(
                     "Duration (seconds) of the pre-round hiding phase while Seekers are blindfolded.",
-                    new AcceptableValueRange<float>(5f, 180f)));
+                    new AcceptableValueRange<float>(5f, 180f),
+                    AdminOnlyTag()));
 
             ActiveHuntSeconds = config.Bind(
                 "Timers",
@@ -165,7 +332,8 @@ namespace ValheimPropHunt.Config
                 240f,
                 new ConfigDescription(
                     "Duration (seconds) of the active hunt phase.",
-                    new AcceptableValueRange<float>(30f, 900f)));
+                    new AcceptableValueRange<float>(30f, 900f),
+                    AdminOnlyTag()));
 
             RoundEndSeconds = config.Bind(
                 "Timers",
@@ -173,7 +341,8 @@ namespace ValheimPropHunt.Config
                 12f,
                 new ConfigDescription(
                     "Duration (seconds) to display round results before resetting.",
-                    new AcceptableValueRange<float>(3f, 60f)));
+                    new AcceptableValueRange<float>(3f, 60f),
+                    AdminOnlyTag()));
 
             DisguiseCooldownSeconds = config.Bind(
                 "Timers",
@@ -181,7 +350,8 @@ namespace ValheimPropHunt.Config
                 2f,
                 new ConfigDescription(
                     "Cooldown (seconds) between changing prop disguises during a round.",
-                    new AcceptableValueRange<float>(0f, 30f)));
+                    new AcceptableValueRange<float>(0f, 30f),
+                    AdminOnlyTag()));
 
             TauntCooldownSeconds = config.Bind(
                 "Timers",
@@ -189,7 +359,8 @@ namespace ValheimPropHunt.Config
                 10f,
                 new ConfigDescription(
                     "Cooldown (seconds) between manual 3D spatial prop taunts.",
-                    new AcceptableValueRange<float>(1f, 60f)));
+                    new AcceptableValueRange<float>(1f, 60f),
+                    AdminOnlyTag()));
 
             AutoTauntReminderSeconds = config.Bind(
                 "Timers",
@@ -197,24 +368,45 @@ namespace ValheimPropHunt.Config
                 60f,
                 new ConfigDescription(
                     "Seconds without a manual taunt before prompting or triggering a periodic taunt reminder (0 disables).",
-                    new AcceptableValueRange<float>(0f, 300f)));
+                    new AcceptableValueRange<float>(0f, 300f),
+                    AdminOnlyTag()));
 
             FinalClimaxPulseSeconds = config.Bind(
                 "Timers",
                 "FinalClimaxPulseSeconds",
                 30f,
                 new ConfigDescription(
-                    "Remaining hunt seconds at which Hiders emit a one-time climax sound pulse (0 disables).",
-                    new AcceptableValueRange<float>(0f, 120f)));
+                    "Remaining hunt seconds at which Hunt Overdrive activates and Hiders emit climax sound pulses (0 disables).",
+                    new AcceptableValueRange<float>(0f, 120f),
+                    AdminOnlyTag()));
 
-            // Combat & Rules
+            OverdriveTauntIntervalSeconds = config.Bind(
+                "Timers",
+                "OverdriveTauntIntervalSeconds",
+                10f,
+                new ConfigDescription(
+                    "Forced auto-taunt interval (seconds) for Hiders during the Hunt Overdrive climax window.",
+                    new AcceptableValueRange<float>(4f, 30f),
+                    AdminOnlyTag()));
+
+            PropRouletteIntervalSeconds = config.Bind(
+                "Timers",
+                "PropRouletteIntervalSeconds",
+                30f,
+                new ConfigDescription(
+                    "Interval (seconds) between automatic random prop morphs in Prop Roulette mode.",
+                    new AcceptableValueRange<float>(10f, 120f),
+                    AdminOnlyTag()));
+
+            // Combat & Rules (Server-Authoritative)
             WrongHitPenaltyHp = config.Bind(
                 "Combat",
                 "WrongHitPenaltyHp",
                 5f,
                 new ConfigDescription(
                     "HP lost by a Seeker per swing that strikes non-Hider props without hitting a Hider.",
-                    new AcceptableValueRange<float>(0f, 50f)));
+                    new AcceptableValueRange<float>(0f, 50f),
+                    AdminOnlyTag()));
 
             SeekerMeleeDamage = config.Bind(
                 "Combat",
@@ -222,7 +414,8 @@ namespace ValheimPropHunt.Config
                 35f,
                 new ConfigDescription(
                     "Normalized melee damage dealt by Seekers to Hiders per hit.",
-                    new AcceptableValueRange<float>(10f, 150f)));
+                    new AcceptableValueRange<float>(10f, 150f),
+                    AdminOnlyTag()));
 
             SeekerHitHealHp = config.Bind(
                 "Combat",
@@ -230,7 +423,8 @@ namespace ValheimPropHunt.Config
                 10f,
                 new ConfigDescription(
                     "HP restored to a Seeker when landing a melee hit on a Hider.",
-                    new AcceptableValueRange<float>(0f, 100f)));
+                    new AcceptableValueRange<float>(0f, 100f),
+                    AdminOnlyTag()));
 
             SeekerKillHealHp = config.Bind(
                 "Combat",
@@ -238,7 +432,8 @@ namespace ValheimPropHunt.Config
                 25f,
                 new ConfigDescription(
                     "Bonus HP restored to a Seeker when eliminating a Hider.",
-                    new AcceptableValueRange<float>(0f, 150f)));
+                    new AcceptableValueRange<float>(0f, 150f),
+                    AdminOnlyTag()));
 
             TauntHealHp = config.Bind(
                 "Combat",
@@ -246,34 +441,135 @@ namespace ValheimPropHunt.Config
                 8f,
                 new ConfigDescription(
                     "HP restored to a Hider when manually triggering a spatial taunt during Active Hunt.",
-                    new AcceptableValueRange<float>(0f, 50f)));
+                    new AcceptableValueRange<float>(0f, 50f),
+                    AdminOnlyTag()));
 
             PenalizeAirSwings = config.Bind(
                 "Combat",
                 "PenalizeAirSwings",
                 false,
-                "If true, pure air swings also deduct WrongHitPenaltyHp.");
+                new ConfigDescription(
+                    "If true, pure air swings also deduct WrongHitPenaltyHp.",
+                    null,
+                    AdminOnlyTag()));
 
             InfectedMode = config.Bind(
                 "Rules",
                 "InfectedMode",
                 false,
-                "If true, eliminated Hiders respawn as Seekers instead of becoming Spectators.");
+                new ConfigDescription(
+                    "If true, eliminated Hiders respawn as Seekers instead of becoming Spectators.",
+                    null,
+                    AdminOnlyTag()));
 
             ForceAutoTaunt = config.Bind(
                 "Rules",
                 "ForceAutoTaunt",
                 true,
-                "If true, periodic auto-taunt emits a spatial sound automatically instead of only displaying a reminder.");
+                new ConfigDescription(
+                    "If true, periodic auto-taunt emits a spatial sound automatically instead of only displaying a reminder.",
+                    null,
+                    AdminOnlyTag()));
 
-            // Stats & Health Tiers
+            AutoChainRounds = config.Bind(
+                "Rules",
+                "AutoChainRounds",
+                false,
+                new ConfigDescription(
+                    "If true, automatically start the next Prop Hunt round after Round End.",
+                    null,
+                    AdminOnlyTag()));
+
+            SelectedMatchMode = config.Bind(
+                "Rules",
+                "SelectedMatchMode",
+                (int)MatchMode.Standard,
+                new ConfigDescription(
+                    "Competitive game mode (0=Standard, 3=Infected, 4=PropRoulette, 5=Doppelganger, 6=TagSwap, 7=FreezeTag).",
+                    new AcceptableValueRange<int>(0, 7),
+                    AdminOnlyTag()));
+
+            WeatherPreset = config.Bind(
+                "Rules",
+                "WeatherPreset",
+                (int)ArenaWeatherPreset.ClearNoon,
+                new ConfigDescription(
+                    "Sky arena weather & lighting preset (0=ClearNoon, 1=GoldenSunset, 2=MidnightTorchlight, 3=MistyFog, 4=Thunderstorm, 5=Blizzard).",
+                    new AcceptableValueRange<int>(0, 5),
+                    AdminOnlyTag()));
+
+            SeekerCountOverride = config.Bind(
+                "Rules",
+                "SeekerCountOverride",
+                0,
+                new ConfigDescription(
+                    "Explicit starting Seeker count (0 = automatic scaling by player count & mode).",
+                    new AcceptableValueRange<int>(0, 6),
+                    AdminOnlyTag()));
+
+            TierFilter = config.Bind(
+                "Rules",
+                "TierFilter",
+                (int)PropTierFilter.All,
+                new ConfigDescription(
+                    "Allowed prop size tiers (0=All, 1=SmallOnly, 2=MediumOnly, 3=LargeOnly, 4=SmallAndMedium, 5=MediumAndLarge).",
+                    new AcceptableValueRange<int>(0, 5),
+                    AdminOnlyTag()));
+
+            MaxHuntDisguiseSwaps = config.Bind(
+                "Rules",
+                "MaxHuntDisguiseSwaps",
+                -1,
+                new ConfigDescription(
+                    "Maximum manual disguise swaps allowed per Hider during Active Hunt (-1 = unlimited, 0 = locked after PreHide).",
+                    new AcceptableValueRange<int>(-1, 10),
+                    AdminOnlyTag()));
+
+            AllowHiderJump = config.Bind(
+                "Rules",
+                "AllowHiderJump",
+                true,
+                new ConfigDescription(
+                    "If false, disguised Hiders cannot jump.",
+                    null,
+                    AdminOnlyTag()));
+
+            AllowHiderSprint = config.Bind(
+                "Rules",
+                "AllowHiderSprint",
+                true,
+                new ConfigDescription(
+                    "If false, disguised Hiders cannot sprint.",
+                    null,
+                    AdminOnlyTag()));
+
+            LoadoutMode = config.Bind(
+                "Rules",
+                "LoadoutMode",
+                (int)SeekerLoadoutMode.MatchKitSelector,
+                new ConfigDescription(
+                    "Seeker loadout system (0=MatchKitSelector temporary kits, 1=SurvivalGearNormalized).",
+                    new AcceptableValueRange<int>(0, 1),
+                    AdminOnlyTag()));
+
+            DoppelgangerMimicCount = config.Bind(
+                "Rules",
+                "DoppelgangerMimicCount",
+                15,
+                new ConfigDescription(
+                    "Number of extra arena mimic props spawned in Doppelganger mode.",
+                    new AcceptableValueRange<int>(3, 35),
+                    AdminOnlyTag()));
+
+            // Stats & Health Tiers (Server-Authoritative)
             SeekerBaseHp = config.Bind(
                 "Stats",
                 "SeekerBaseHp",
                 150f,
                 new ConfigDescription(
                     "Normalized max HP for Seekers during a Prop Hunt match.",
-                    new AcceptableValueRange<float>(50f, 500f)));
+                    new AcceptableValueRange<float>(50f, 500f),
+                    AdminOnlyTag()));
 
             SeekerBaseStamina = config.Bind(
                 "Stats",
@@ -281,7 +577,8 @@ namespace ValheimPropHunt.Config
                 150f,
                 new ConfigDescription(
                     "Normalized max stamina for Seekers during a Prop Hunt match.",
-                    new AcceptableValueRange<float>(50f, 400f)));
+                    new AcceptableValueRange<float>(50f, 400f),
+                    AdminOnlyTag()));
 
             HiderBaseStamina = config.Bind(
                 "Stats",
@@ -289,7 +586,8 @@ namespace ValheimPropHunt.Config
                 140f,
                 new ConfigDescription(
                     "Normalized max stamina for Hiders during a Prop Hunt match.",
-                    new AcceptableValueRange<float>(50f, 400f)));
+                    new AcceptableValueRange<float>(50f, 400f),
+                    AdminOnlyTag()));
 
             SeekerSpeedMultiplier = config.Bind(
                 "Stats",
@@ -297,44 +595,81 @@ namespace ValheimPropHunt.Config
                 1.07f,
                 new ConfigDescription(
                     "Movement speed multiplier applied to Seekers during Active Hunt.",
-                    new AcceptableValueRange<float>(1.00f, 1.25f)));
+                    new AcceptableValueRange<float>(1.00f, 1.25f),
+                    AdminOnlyTag()));
+
+            OverdriveSeekerSpeedBonus = config.Bind(
+                "Stats",
+                "OverdriveSeekerSpeedBonus",
+                1.08f,
+                new ConfigDescription(
+                    "Additional movement speed multiplier applied to Seekers during Hunt Overdrive.",
+                    new AcceptableValueRange<float>(1.00f, 1.25f),
+                    AdminOnlyTag()));
 
             SmallPropHp = config.Bind(
                 "Stats",
                 "SmallPropHp",
-                50f,
+                60f,
                 new ConfigDescription(
                     "Max HP assigned to Hiders disguised as Small props.",
-                    new AcceptableValueRange<float>(10f, 300f)));
+                    new AcceptableValueRange<float>(10f, 300f),
+                    AdminOnlyTag()));
 
             MediumPropHp = config.Bind(
                 "Stats",
                 "MediumPropHp",
-                85f,
+                100f,
                 new ConfigDescription(
                     "Max HP assigned to Hiders disguised as Medium props.",
-                    new AcceptableValueRange<float>(20f, 400f)));
+                    new AcceptableValueRange<float>(20f, 400f),
+                    AdminOnlyTag()));
 
             LargePropHp = config.Bind(
                 "Stats",
                 "LargePropHp",
-                120f,
+                150f,
                 new ConfigDescription(
                     "Max HP assigned to Hiders disguised as Large props.",
-                    new AcceptableValueRange<float>(30f, 500f)));
+                    new AcceptableValueRange<float>(30f, 500f),
+                    AdminOnlyTag()));
 
-            // Sky Arena
+            DecoyChargesPerRound = config.Bind(
+                "Abilities",
+                "DecoyChargesPerRound",
+                1,
+                new ConfigDescription(
+                    "Number of Decoy Prop Drop charges granted to each Hider per round.",
+                    new AcceptableValueRange<int>(0, 5),
+                    AdminOnlyTag()));
+
+            SmokeChargesPerRound = config.Bind(
+                "Abilities",
+                "SmokeChargesPerRound",
+                1,
+                new ConfigDescription(
+                    "Number of Smoke Puff escape charges granted to each Hider per round.",
+                    new AcceptableValueRange<int>(0, 5),
+                    AdminOnlyTag()));
+
+            // Sky Arena (Server-Authoritative)
             ArenaCenterX = config.Bind(
                 "Arena",
                 "ArenaCenterX",
                 0f,
-                "World X coordinate for sky arena instantiation.");
+                new ConfigDescription(
+                    "World X coordinate for sky arena instantiation.",
+                    null,
+                    AdminOnlyTag()));
 
             ArenaCenterZ = config.Bind(
                 "Arena",
                 "ArenaCenterZ",
                 0f,
-                "World Z coordinate for sky arena instantiation.");
+                new ConfigDescription(
+                    "World Z coordinate for sky arena instantiation.",
+                    null,
+                    AdminOnlyTag()));
 
             ArenaAltitudeY = config.Bind(
                 "Arena",
@@ -342,9 +677,10 @@ namespace ValheimPropHunt.Config
                 5600f,
                 new ConfigDescription(
                     "World Y altitude for sky arenas (must stay safely above Y=5000m vanilla dungeons).",
-                    new AcceptableValueRange<float>(5500f, 6500f)));
+                    new AcceptableValueRange<float>(5500f, 6500f),
+                    AdminOnlyTag()));
 
-            // Keybinds
+            // Keybinds (Client-Local — NOT AdminOnly)
             DisguiseKey = config.Bind(
                 "Controls",
                 "DisguiseKey",
@@ -375,24 +711,1016 @@ namespace ValheimPropHunt.Config
                 KeyCode.T,
                 "Key pressed by Hiders to play a 3D spatial taunt.");
 
+            DecoyDropKey = config.Bind(
+                "Controls",
+                "DecoyDropKey",
+                KeyCode.X,
+                "Key pressed by disguised Hiders to drop a fake prop decoy clone.");
+
+            SmokePuffKey = config.Bind(
+                "Controls",
+                "SmokePuffKey",
+                KeyCode.C,
+                "Key pressed by Hiders to trigger a Smoke Puff escape burst.");
+
             ScoreboardKey = config.Bind(
                 "Controls",
                 "ScoreboardKey",
                 KeyCode.F3,
                 "Key held to view the Prop Hunt match scoreboard.");
 
-            // Custom Whitelist Overrides
+            MenuKey = config.Bind(
+                "Controls",
+                "MenuKey",
+                KeyCode.F4,
+                "Key pressed to toggle the Prop Hunt lobby/match menu.");
+
+            // Custom Whitelist Overrides (Server-Authoritative)
             CustomWhitelistAdditions = config.Bind(
                 "Whitelist",
                 "CustomWhitelistAdditions",
                 string.Empty,
-                "Comma-separated prefab names (or prefab:tier like piece_barrel:Small) added to the prop whitelist.");
+                new ConfigDescription(
+                    "Comma-separated prefab names (or prefab:tier like piece_barrel:Small) added to the prop whitelist.",
+                    null,
+                    AdminOnlyTag()));
 
             CustomWhitelistExclusions = config.Bind(
                 "Whitelist",
                 "CustomWhitelistExclusions",
                 string.Empty,
-                "Comma-separated prefab names excluded from the default prop whitelist.");
+                new ConfigDescription(
+                    "Comma-separated prefab names excluded from the default prop whitelist.",
+                    null,
+                    AdminOnlyTag()));
+
+            PropHuntState.OverdriveWindowSec = EffectiveFinalClimaxPulseSeconds;
+            PropHuntState.AutoChainRounds = EffectiveAutoChainRounds;
+
+            config.SettingChanged += HandleConfigSettingChanged;
+        }
+
+        public static void EnableFileWatcher(ConfigFile config)
+        {
+            DisposeFileWatcher();
+            if (config == null || string.IsNullOrWhiteSpace(config.ConfigFilePath))
+            {
+                return;
+            }
+
+            _boundConfig = config;
+            string configPath = config.ConfigFilePath;
+            string directory = Path.GetDirectoryName(configPath);
+            string fileName = Path.GetFileName(configPath);
+            if (string.IsNullOrWhiteSpace(directory) || string.IsNullOrWhiteSpace(fileName) || !Directory.Exists(directory))
+            {
+                return;
+            }
+
+            try
+            {
+                lock (WatcherLock)
+                {
+                    var watcher = new FileSystemWatcher(directory, fileName)
+                    {
+                        NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.FileName | NotifyFilters.CreationTime,
+                        IncludeSubdirectories = false
+                    };
+                    watcher.Changed += OnConfigFileChanged;
+                    watcher.Created += OnConfigFileChanged;
+                    watcher.Renamed += OnConfigFileRenamed;
+                    watcher.EnableRaisingEvents = true;
+                    _fileWatcher = watcher;
+                }
+            }
+            catch (Exception ex)
+            {
+                Jotunn.Logger.LogWarning($"[PropHuntConfig] Could not enable config FileSystemWatcher: {ex.Message}");
+            }
+        }
+
+        public static void DisposeFileWatcher()
+        {
+            lock (WatcherLock)
+            {
+                if (_fileWatcher != null)
+                {
+                    try
+                    {
+                        _fileWatcher.EnableRaisingEvents = false;
+                        _fileWatcher.Changed -= OnConfigFileChanged;
+                        _fileWatcher.Created -= OnConfigFileChanged;
+                        _fileWatcher.Renamed -= OnConfigFileRenamed;
+                        _fileWatcher.Dispose();
+                    }
+                    catch (Exception ex)
+                    {
+                        Jotunn.Logger.LogWarning($"[PropHuntConfig] Error disposing config FileSystemWatcher: {ex.Message}");
+                    }
+
+                    _fileWatcher = null;
+                }
+
+                _pendingDiskReload = false;
+                _lastDiskEventTicksUtc = 0L;
+            }
+        }
+
+        public static void PollPendingDiskReload()
+        {
+            if (!_pendingDiskReload)
+            {
+                return;
+            }
+
+            long nowTicks = DateTime.UtcNow.Ticks;
+            lock (WatcherLock)
+            {
+                if (!_pendingDiskReload)
+                {
+                    return;
+                }
+
+                long debounceTicks = TimeSpan.FromSeconds(DiskReloadDebounceSeconds).Ticks;
+                if ((nowTicks - _lastDiskEventTicksUtc) < debounceTicks)
+                {
+                    return;
+                }
+
+                _pendingDiskReload = false;
+            }
+
+            if (ZNet.instance != null && !ZNet.instance.IsServer())
+            {
+                return;
+            }
+
+            if (ReloadFromDisk(out string feedback))
+            {
+                Jotunn.Logger.LogInfo($"[PropHuntConfig] Hot-reloaded config from disk: {feedback}");
+            }
+        }
+
+        public static bool ReloadFromDisk(out string feedback)
+        {
+            if (_boundConfig == null)
+            {
+                feedback = "Config is not bound yet.";
+                return false;
+            }
+
+            _suppressSettingChangedEvent = true;
+            MarkSelfDiskWrite();
+            try
+            {
+                _boundConfig.Reload();
+            }
+            catch (Exception ex)
+            {
+                feedback = $"Failed to reload config from disk: {ex.Message}";
+                Jotunn.Logger.LogWarning($"[PropHuntConfig] {feedback}");
+                return false;
+            }
+            finally
+            {
+                _suppressSettingChangedEvent = false;
+            }
+
+            PropHuntState.OverdriveWindowSec = EffectiveFinalClimaxPulseSeconds;
+            PropHuntState.AutoChainRounds = EffectiveAutoChainRounds;
+
+            if (ZNet.instance == null || ZNet.instance.IsServer())
+            {
+                OnServerConfigMutated?.Invoke();
+            }
+
+            string fileName = !string.IsNullOrWhiteSpace(_boundConfig.ConfigFilePath)
+                ? Path.GetFileName(_boundConfig.ConfigFilePath)
+                : "ValheimPropHunt.cfg";
+            feedback = $"Reloaded {fileName} from disk.";
+            return true;
+        }
+
+        public static bool TryApplyRulePreset(string presetArg, out string feedback)
+        {
+            if (!TryParseRulePreset(presetArg, out RulePreset preset))
+            {
+                feedback = $"Unknown preset '{presetArg}'. Supported: classic, partychaos, hardcore, nighthunt, tinyterror.";
+                return false;
+            }
+
+            if (PreHideSeconds == null)
+            {
+                feedback = "Config is not bound yet.";
+                return false;
+            }
+
+            RulePresetValues values = PropCatalog.GetRulePresetValues(preset);
+
+            bool prevSaveOnSet = _boundConfig != null && _boundConfig.SaveOnConfigSet;
+            _suppressSettingChangedEvent = true;
+            MarkSelfDiskWrite();
+            try
+            {
+                if (_boundConfig != null)
+                {
+                    _boundConfig.SaveOnConfigSet = false;
+                }
+
+                PreHideSeconds.Value = values.PreHideSeconds;
+                ActiveHuntSeconds.Value = values.ActiveHuntSeconds;
+                AutoTauntReminderSeconds.Value = values.AutoTauntReminderSeconds;
+                ForceAutoTaunt.Value = values.ForceAutoTaunt;
+                WrongHitPenaltyHp.Value = values.WrongHitPenaltyHp;
+                PenalizeAirSwings.Value = values.PenalizeAirSwings;
+                DisguiseCooldownSeconds.Value = values.DisguiseCooldownSeconds;
+                TauntHealHp.Value = values.TauntHealHp;
+                SeekerSpeedMultiplier.Value = values.SeekerSpeedMultiplier;
+                SmallPropHp.Value = values.SmallPropHp;
+                MediumPropHp.Value = values.MediumPropHp;
+                LargePropHp.Value = values.LargePropHp;
+                DecoyChargesPerRound.Value = values.DecoyChargesPerRound;
+                SmokeChargesPerRound.Value = values.SmokeChargesPerRound;
+                MaxHuntDisguiseSwaps.Value = values.MaxHuntDisguiseSwaps;
+                WeatherPreset.Value = (int)values.WeatherPreset;
+                TierFilter.Value = (int)values.TierFilter;
+                AllowHiderJump.Value = values.AllowHiderJump;
+                AllowHiderSprint.Value = values.AllowHiderSprint;
+            }
+            finally
+            {
+                if (_boundConfig != null)
+                {
+                    _boundConfig.SaveOnConfigSet = prevSaveOnSet;
+                    MarkSelfDiskWrite();
+                    _boundConfig.Save();
+                }
+
+                _suppressSettingChangedEvent = false;
+            }
+
+            PropHuntState.OverdriveWindowSec = EffectiveFinalClimaxPulseSeconds;
+            PropHuntState.AutoChainRounds = EffectiveAutoChainRounds;
+
+            if (ZNet.instance == null || ZNet.instance.IsServer())
+            {
+                OnServerConfigMutated?.Invoke();
+            }
+
+            feedback = $"Applied preset '{values.DisplayName}' (Weather={values.WeatherPreset}, Tiers={values.TierFilter}, Hunt={values.ActiveHuntSeconds:0}s, Whiff={values.WrongHitPenaltyHp:0.#} HP).";
+            return true;
+        }
+
+        public static bool TryApplyRuntimeSetting(string key, string rawValue, out string feedback)
+        {
+            if (string.IsNullOrWhiteSpace(key))
+            {
+                feedback = "Usage: setting <mode|weather|seekers|tierfilter|maxswaps|hiderjump|hidersprint|loadoutmode|roulettesec|mimics|autochain|infected|huntsec|prehidesec|autotaunt|forceautotaunt|whiff|airwhiff|smallhp|mediumhp|largehp|seekerdmg|seekerhp|seekerspeed|decoycharges|smokecharges|disguisecd|tauntcd|tauntheal|climaxsec|overdrivetaunt|overdrivespeed> [value]";
+                return false;
+            }
+
+            string normKey = key.Trim().ToLowerInvariant();
+            string normVal = rawValue?.Trim() ?? string.Empty;
+
+            switch (normKey)
+            {
+                case "mode":
+                    return TryApplyMatchModeSetting(normVal, out feedback);
+
+                case "weather":
+                    return TryApplyWeatherSetting(normVal, out feedback);
+
+                case "seekers":
+                    return TryApplySeekerCountSetting(normVal, out feedback);
+
+                case "tierfilter":
+                    return TryApplyTierFilterSetting(normVal, out feedback);
+
+                case "maxswaps":
+                    return TryApplyMaxSwapsSetting(normVal, out feedback);
+
+                case "hiderjump":
+                    return TryApplyBoolSetting(AllowHiderJump, "AllowHiderJump", normVal, out feedback);
+
+                case "hidersprint":
+                    return TryApplyBoolSetting(AllowHiderSprint, "AllowHiderSprint", normVal, out feedback);
+
+                case "loadoutmode":
+                    return TryApplyLoadoutModeSetting(normVal, out feedback);
+
+                case "roulettesec":
+                    return TryApplyFloatSetting(PropRouletteIntervalSeconds, "PropRouletteIntervalSeconds", normVal, 10f, 120f, "s", out feedback);
+
+                case "mimics":
+                    return TryApplyIntSetting(DoppelgangerMimicCount, "DoppelgangerMimicCount", normVal, 3, 35, string.Empty, out feedback);
+
+                case "autochain":
+                    if (TryApplyBoolSetting(AutoChainRounds, "AutoChainRounds", normVal, out feedback))
+                    {
+                        PropHuntState.AutoChainRounds = EffectiveAutoChainRounds;
+                        return true;
+                    }
+                    return false;
+
+                case "infected":
+                    return TryApplyInfectedSetting(normVal, out feedback);
+
+                case "forceautotaunt":
+                    return TryApplyBoolSetting(ForceAutoTaunt, "ForceAutoTaunt", normVal, out feedback);
+
+                case "airwhiff":
+                    return TryApplyBoolSetting(PenalizeAirSwings, "PenalizeAirSwings", normVal, out feedback);
+
+                case "huntsec":
+                    return TryApplyFloatSetting(ActiveHuntSeconds, "ActiveHuntSeconds", normVal, 30f, 900f, "s", out feedback);
+
+                case "prehidesec":
+                    return TryApplyFloatSetting(PreHideSeconds, "PreHideSeconds", normVal, 5f, 180f, "s", out feedback);
+
+                case "autotaunt":
+                    return TryApplyFloatSetting(AutoTauntReminderSeconds, "AutoTauntReminderSeconds", normVal, 0f, 300f, "s", out feedback);
+
+                case "whiff":
+                    return TryApplyFloatSetting(WrongHitPenaltyHp, "WrongHitPenaltyHp", normVal, 0f, 50f, " HP", out feedback);
+
+                case "smallhp":
+                    return TryApplyFloatSetting(SmallPropHp, "SmallPropHp", normVal, 10f, 300f, " HP", out feedback);
+
+                case "mediumhp":
+                    return TryApplyFloatSetting(MediumPropHp, "MediumPropHp", normVal, 20f, 400f, " HP", out feedback);
+
+                case "largehp":
+                    return TryApplyFloatSetting(LargePropHp, "LargePropHp", normVal, 30f, 500f, " HP", out feedback);
+
+                case "seekerdmg":
+                    return TryApplyFloatSetting(SeekerMeleeDamage, "SeekerMeleeDamage", normVal, 10f, 150f, " dmg", out feedback);
+
+                case "seekerhp":
+                    return TryApplyFloatSetting(SeekerBaseHp, "SeekerBaseHp", normVal, 50f, 500f, " HP", out feedback);
+
+                case "seekerspeed":
+                    return TryApplyFloatSetting(SeekerSpeedMultiplier, "SeekerSpeedMultiplier", normVal, 1.00f, 1.25f, "x", out feedback);
+
+                case "decoycharges":
+                    return TryApplyIntSetting(DecoyChargesPerRound, "DecoyChargesPerRound", normVal, 0, 5, string.Empty, out feedback);
+
+                case "smokecharges":
+                    return TryApplyIntSetting(SmokeChargesPerRound, "SmokeChargesPerRound", normVal, 0, 5, string.Empty, out feedback);
+
+                case "disguisecd":
+                    return TryApplyFloatSetting(DisguiseCooldownSeconds, "DisguiseCooldownSeconds", normVal, 0f, 30f, "s", out feedback);
+
+                case "tauntcd":
+                    return TryApplyFloatSetting(TauntCooldownSeconds, "TauntCooldownSeconds", normVal, 1f, 60f, "s", out feedback);
+
+                case "tauntheal":
+                    return TryApplyFloatSetting(TauntHealHp, "TauntHealHp", normVal, 0f, 50f, " HP", out feedback);
+
+                case "climaxsec":
+                    return TryApplyFloatSetting(FinalClimaxPulseSeconds, "FinalClimaxPulseSeconds", normVal, 0f, 120f, "s", out feedback);
+
+                case "overdrivetaunt":
+                    return TryApplyFloatSetting(OverdriveTauntIntervalSeconds, "OverdriveTauntIntervalSeconds", normVal, 4f, 30f, "s", out feedback);
+
+                case "overdrivespeed":
+                    return TryApplyFloatSetting(OverdriveSeekerSpeedBonus, "OverdriveSeekerSpeedBonus", normVal, 1.00f, 1.25f, "x", out feedback);
+
+                default:
+                    feedback = $"Unknown setting '{key}'. Supported: mode, weather, seekers, tierfilter, maxswaps, hiderjump, hidersprint, loadoutmode, roulettesec, mimics, autochain, infected, huntsec, prehidesec, autotaunt, forceautotaunt, whiff, airwhiff, smallhp, mediumhp, largehp, seekerdmg, seekerhp, seekerspeed, decoycharges, smokecharges, disguisecd, tauntcd, tauntheal, climaxsec, overdrivetaunt, overdrivespeed.";
+                    return false;
+            }
+        }
+
+        private static bool TryApplyMatchModeSetting(string rawValue, out string feedback)
+        {
+            if (SelectedMatchMode == null || InfectedMode == null)
+            {
+                feedback = "SelectedMatchMode config is not bound yet.";
+                return false;
+            }
+
+            if (!TryParseCompetitiveMode(rawValue, out MatchMode parsed))
+            {
+                feedback = $"Invalid mode '{rawValue}'. Supported: standard, infected, proproulette, doppelganger, tagswap, freezetag.";
+                return false;
+            }
+
+            _suppressSettingChangedEvent = true;
+            MarkSelfDiskWrite();
+            try
+            {
+                SelectedMatchMode.Value = (int)parsed;
+                InfectedMode.Value = parsed == MatchMode.Infected;
+            }
+            finally
+            {
+                _suppressSettingChangedEvent = false;
+            }
+
+            if (ZNet.instance == null || ZNet.instance.IsServer())
+            {
+                OnServerConfigMutated?.Invoke();
+            }
+
+            feedback = $"MatchMode = {parsed.ToDisplayName()}";
+            return true;
+        }
+
+        private static bool TryApplyInfectedSetting(string rawValue, out string feedback)
+        {
+            if (InfectedMode == null || SelectedMatchMode == null)
+            {
+                feedback = "InfectedMode config is not bound yet.";
+                return false;
+            }
+
+            if (!TryParseBoolValue(rawValue, InfectedMode.Value, out bool nextValue))
+            {
+                feedback = $"Invalid boolean value '{rawValue}' for InfectedMode. Use on/off, true/false, 1/0, or toggle.";
+                return false;
+            }
+
+            _suppressSettingChangedEvent = true;
+            MarkSelfDiskWrite();
+            try
+            {
+                InfectedMode.Value = nextValue;
+                if (nextValue && SelectedMatchMode.Value == (int)MatchMode.Standard)
+                {
+                    SelectedMatchMode.Value = (int)MatchMode.Infected;
+                }
+                else if (!nextValue && SelectedMatchMode.Value == (int)MatchMode.Infected)
+                {
+                    SelectedMatchMode.Value = (int)MatchMode.Standard;
+                }
+            }
+            finally
+            {
+                _suppressSettingChangedEvent = false;
+            }
+
+            if (ZNet.instance == null || ZNet.instance.IsServer())
+            {
+                OnServerConfigMutated?.Invoke();
+            }
+
+            feedback = $"InfectedMode = {(nextValue ? "ON" : "OFF")}";
+            return true;
+        }
+
+        private static bool TryApplyWeatherSetting(string rawValue, out string feedback)
+        {
+            if (WeatherPreset == null)
+            {
+                feedback = "WeatherPreset config is not bound yet.";
+                return false;
+            }
+
+            if (!TryParseWeatherPreset(rawValue, out ArenaWeatherPreset parsed))
+            {
+                feedback = $"Invalid weather '{rawValue}'. Supported: clearnoon, goldensunset, midnighttorchlight, mistyfog, thunderstorm, blizzard.";
+                return false;
+            }
+
+            MarkSelfDiskWrite();
+            WeatherPreset.Value = (int)parsed;
+            feedback = $"WeatherPreset = {parsed}";
+            return true;
+        }
+
+        private static bool TryApplySeekerCountSetting(string rawValue, out string feedback)
+        {
+            if (SeekerCountOverride == null)
+            {
+                feedback = "SeekerCountOverride config is not bound yet.";
+                return false;
+            }
+
+            if (string.Equals(rawValue, "auto", StringComparison.OrdinalIgnoreCase))
+            {
+                MarkSelfDiskWrite();
+                SeekerCountOverride.Value = 0;
+                feedback = "SeekerCountOverride = Auto (0)";
+                return true;
+            }
+
+            if (TryApplyIntSetting(SeekerCountOverride, "SeekerCountOverride", rawValue, 0, 6, string.Empty, out feedback))
+            {
+                if (SeekerCountOverride.Value == 0)
+                {
+                    feedback = "SeekerCountOverride = Auto (0)";
+                }
+                return true;
+            }
+
+            return false;
+        }
+
+        private static bool TryApplyTierFilterSetting(string rawValue, out string feedback)
+        {
+            if (TierFilter == null)
+            {
+                feedback = "TierFilter config is not bound yet.";
+                return false;
+            }
+
+            if (!TryParseTierFilter(rawValue, out PropTierFilter parsed))
+            {
+                feedback = $"Invalid tierfilter '{rawValue}'. Supported: all, smallonly, mediumonly, largeonly, smallandmedium, mediumandlarge.";
+                return false;
+            }
+
+            MarkSelfDiskWrite();
+            TierFilter.Value = (int)parsed;
+            feedback = $"TierFilter = {parsed}";
+            return true;
+        }
+
+        private static bool TryApplyMaxSwapsSetting(string rawValue, out string feedback)
+        {
+            if (MaxHuntDisguiseSwaps == null)
+            {
+                feedback = "MaxHuntDisguiseSwaps config is not bound yet.";
+                return false;
+            }
+
+            if (string.Equals(rawValue, "unlimited", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(rawValue, "inf", StringComparison.OrdinalIgnoreCase))
+            {
+                MarkSelfDiskWrite();
+                MaxHuntDisguiseSwaps.Value = -1;
+                feedback = "MaxHuntDisguiseSwaps = Unlimited (-1)";
+                return true;
+            }
+
+            if (string.Equals(rawValue, "locked", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(rawValue, "none", StringComparison.OrdinalIgnoreCase))
+            {
+                MarkSelfDiskWrite();
+                MaxHuntDisguiseSwaps.Value = 0;
+                feedback = "MaxHuntDisguiseSwaps = Locked (0)";
+                return true;
+            }
+
+            if (TryApplyIntSetting(MaxHuntDisguiseSwaps, "MaxHuntDisguiseSwaps", rawValue, -1, 10, string.Empty, out feedback))
+            {
+                if (MaxHuntDisguiseSwaps.Value < 0)
+                {
+                    feedback = "MaxHuntDisguiseSwaps = Unlimited (-1)";
+                }
+                else if (MaxHuntDisguiseSwaps.Value == 0)
+                {
+                    feedback = "MaxHuntDisguiseSwaps = Locked (0)";
+                }
+                return true;
+            }
+
+            return false;
+        }
+
+        private static bool TryApplyLoadoutModeSetting(string rawValue, out string feedback)
+        {
+            if (LoadoutMode == null)
+            {
+                feedback = "LoadoutMode config is not bound yet.";
+                return false;
+            }
+
+            if (!TryParseLoadoutMode(rawValue, out SeekerLoadoutMode parsed))
+            {
+                feedback = $"Invalid loadoutmode '{rawValue}'. Supported: matchkitselector (kits), survivalgearnormalized (survival).";
+                return false;
+            }
+
+            MarkSelfDiskWrite();
+            LoadoutMode.Value = (int)parsed;
+            feedback = $"LoadoutMode = {parsed}";
+            return true;
+        }
+
+        private static bool TryApplyBoolSetting(
+            ConfigEntry<bool> entry,
+            string label,
+            string rawValue,
+            out string feedback)
+        {
+            if (entry == null)
+            {
+                feedback = $"{label} config is not bound yet.";
+                return false;
+            }
+
+            if (!TryParseBoolValue(rawValue, entry.Value, out bool nextValue))
+            {
+                feedback = $"Invalid boolean value '{rawValue}' for {label}. Use on/off, true/false, 1/0, or toggle.";
+                return false;
+            }
+
+            MarkSelfDiskWrite();
+            entry.Value = nextValue;
+            feedback = $"{label} = {(nextValue ? "ON" : "OFF")}";
+            return true;
+        }
+
+        private static bool TryApplyFloatSetting(
+            ConfigEntry<float> entry,
+            string label,
+            string rawValue,
+            float min,
+            float max,
+            string unitSuffix,
+            out string feedback)
+        {
+            if (entry == null)
+            {
+                feedback = $"{label} config is not bound yet.";
+                return false;
+            }
+
+            if (string.IsNullOrEmpty(rawValue) ||
+                (!float.TryParse(rawValue, NumberStyles.Float, CultureInfo.InvariantCulture, out float parsed) &&
+                 !float.TryParse(rawValue, NumberStyles.Float, CultureInfo.CurrentCulture, out parsed)) ||
+                float.IsNaN(parsed) ||
+                float.IsInfinity(parsed))
+            {
+                feedback = $"Invalid number '{rawValue}' for {label} (expected {min:0.#}..{max:0.#}).";
+                return false;
+            }
+
+            if (parsed < min || parsed > max)
+            {
+                feedback = $"{label} must be between {min:0.#} and {max:0.#}{unitSuffix}.";
+                return false;
+            }
+
+            MarkSelfDiskWrite();
+            entry.Value = parsed;
+            feedback = $"{label} = {parsed:0.##}{unitSuffix}";
+            return true;
+        }
+
+        private static bool TryApplyIntSetting(
+            ConfigEntry<int> entry,
+            string label,
+            string rawValue,
+            int min,
+            int max,
+            string unitSuffix,
+            out string feedback)
+        {
+            if (entry == null)
+            {
+                feedback = $"{label} config is not bound yet.";
+                return false;
+            }
+
+            if (string.IsNullOrEmpty(rawValue) ||
+                !int.TryParse(rawValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed))
+            {
+                feedback = $"Invalid integer '{rawValue}' for {label} (expected {min}..{max}).";
+                return false;
+            }
+
+            if (parsed < min || parsed > max)
+            {
+                feedback = $"{label} must be between {min} and {max}{unitSuffix}.";
+                return false;
+            }
+
+            MarkSelfDiskWrite();
+            entry.Value = parsed;
+            feedback = $"{label} = {parsed}{unitSuffix}";
+            return true;
+        }
+
+        private static bool TryParseBoolValue(string rawValue, bool currentValue, out bool parsed)
+        {
+            if (string.IsNullOrEmpty(rawValue) || string.Equals(rawValue, "toggle", StringComparison.OrdinalIgnoreCase))
+            {
+                parsed = !currentValue;
+                return true;
+            }
+
+            if (string.Equals(rawValue, "true", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(rawValue, "on", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(rawValue, "yes", StringComparison.OrdinalIgnoreCase) ||
+                rawValue == "1")
+            {
+                parsed = true;
+                return true;
+            }
+
+            if (string.Equals(rawValue, "false", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(rawValue, "off", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(rawValue, "no", StringComparison.OrdinalIgnoreCase) ||
+                rawValue == "0")
+            {
+                parsed = false;
+                return true;
+            }
+
+            parsed = currentValue;
+            return false;
+        }
+
+        private static string NormalizeToken(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                return string.Empty;
+            }
+
+            char[] buf = new char[raw.Length];
+            int count = 0;
+            for (int i = 0; i < raw.Length; i++)
+            {
+                char c = raw[i];
+                if (char.IsLetterOrDigit(c))
+                {
+                    buf[count++] = char.ToLowerInvariant(c);
+                }
+            }
+
+            return new string(buf, 0, count);
+        }
+
+        private static bool TryParseCompetitiveMode(string rawValue, out MatchMode mode)
+        {
+            mode = MatchMode.Standard;
+            if (string.IsNullOrWhiteSpace(rawValue))
+            {
+                return false;
+            }
+
+            if (int.TryParse(rawValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out int num) &&
+                Enum.IsDefined(typeof(MatchMode), num))
+            {
+                MatchMode numericMode = (MatchMode)num;
+                if (numericMode.IsCompetitive())
+                {
+                    mode = numericMode;
+                    return true;
+                }
+                return false;
+            }
+
+            switch (NormalizeToken(rawValue))
+            {
+                case "standard":
+                case "classic":
+                    mode = MatchMode.Standard;
+                    return true;
+                case "infected":
+                case "infection":
+                    mode = MatchMode.Infected;
+                    return true;
+                case "proproulette":
+                case "roulette":
+                    mode = MatchMode.PropRoulette;
+                    return true;
+                case "doppelganger":
+                case "mimic":
+                case "mimics":
+                    mode = MatchMode.Doppelganger;
+                    return true;
+                case "tagswap":
+                case "swap":
+                case "tag":
+                    mode = MatchMode.TagSwap;
+                    return true;
+                case "freezetag":
+                case "freeze":
+                    mode = MatchMode.FreezeTag;
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        private static bool TryParseWeatherPreset(string rawValue, out ArenaWeatherPreset preset)
+        {
+            preset = ArenaWeatherPreset.ClearNoon;
+            if (string.IsNullOrWhiteSpace(rawValue))
+            {
+                return false;
+            }
+
+            if (int.TryParse(rawValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out int num) &&
+                Enum.IsDefined(typeof(ArenaWeatherPreset), num))
+            {
+                preset = (ArenaWeatherPreset)num;
+                return true;
+            }
+
+            switch (NormalizeToken(rawValue))
+            {
+                case "clearnoon":
+                case "clear":
+                case "noon":
+                case "day":
+                    preset = ArenaWeatherPreset.ClearNoon;
+                    return true;
+                case "goldensunset":
+                case "sunset":
+                case "dusk":
+                    preset = ArenaWeatherPreset.GoldenSunset;
+                    return true;
+                case "midnighttorchlight":
+                case "midnight":
+                case "night":
+                case "torchlight":
+                    preset = ArenaWeatherPreset.MidnightTorchlight;
+                    return true;
+                case "mistyfog":
+                case "misty":
+                case "fog":
+                    preset = ArenaWeatherPreset.MistyFog;
+                    return true;
+                case "thunderstorm":
+                case "thunder":
+                case "storm":
+                    preset = ArenaWeatherPreset.Thunderstorm;
+                    return true;
+                case "blizzard":
+                case "snow":
+                case "snowstorm":
+                    preset = ArenaWeatherPreset.Blizzard;
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        private static bool TryParseTierFilter(string rawValue, out PropTierFilter filter)
+        {
+            filter = PropTierFilter.All;
+            if (string.IsNullOrWhiteSpace(rawValue))
+            {
+                return false;
+            }
+
+            if (int.TryParse(rawValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out int num) &&
+                Enum.IsDefined(typeof(PropTierFilter), num))
+            {
+                filter = (PropTierFilter)num;
+                return true;
+            }
+
+            switch (NormalizeToken(rawValue))
+            {
+                case "all":
+                    filter = PropTierFilter.All;
+                    return true;
+                case "smallonly":
+                case "small":
+                    filter = PropTierFilter.SmallOnly;
+                    return true;
+                case "mediumonly":
+                case "medium":
+                    filter = PropTierFilter.MediumOnly;
+                    return true;
+                case "largeonly":
+                case "large":
+                    filter = PropTierFilter.LargeOnly;
+                    return true;
+                case "smallandmedium":
+                case "smallmedium":
+                    filter = PropTierFilter.SmallAndMedium;
+                    return true;
+                case "mediumandlarge":
+                case "mediumlarge":
+                    filter = PropTierFilter.MediumAndLarge;
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        private static bool TryParseLoadoutMode(string rawValue, out SeekerLoadoutMode mode)
+        {
+            mode = SeekerLoadoutMode.MatchKitSelector;
+            if (string.IsNullOrWhiteSpace(rawValue))
+            {
+                return false;
+            }
+
+            if (int.TryParse(rawValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out int num) &&
+                Enum.IsDefined(typeof(SeekerLoadoutMode), num))
+            {
+                mode = (SeekerLoadoutMode)num;
+                return true;
+            }
+
+            switch (NormalizeToken(rawValue))
+            {
+                case "matchkitselector":
+                case "matchkits":
+                case "kits":
+                case "kit":
+                    mode = SeekerLoadoutMode.MatchKitSelector;
+                    return true;
+                case "survivalgearnormalized":
+                case "survivalgear":
+                case "survival":
+                case "gear":
+                    mode = SeekerLoadoutMode.SurvivalGearNormalized;
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        private static bool TryParseRulePreset(string rawValue, out RulePreset preset)
+        {
+            preset = RulePreset.Classic;
+            if (string.IsNullOrWhiteSpace(rawValue))
+            {
+                return false;
+            }
+
+            switch (NormalizeToken(rawValue))
+            {
+                case "classic":
+                case "default":
+                    preset = RulePreset.Classic;
+                    return true;
+                case "partychaos":
+                case "party":
+                case "chaos":
+                    preset = RulePreset.PartyChaos;
+                    return true;
+                case "hardcore":
+                case "hc":
+                    preset = RulePreset.Hardcore;
+                    return true;
+                case "nighthunt":
+                case "night":
+                    preset = RulePreset.NightHunt;
+                    return true;
+                case "tinyterror":
+                case "tiny":
+                    preset = RulePreset.TinyTerror;
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        private static void HandleConfigSettingChanged(object sender, SettingChangedEventArgs args)
+        {
+            PropHuntState.OverdriveWindowSec = EffectiveFinalClimaxPulseSeconds;
+            PropHuntState.AutoChainRounds = EffectiveAutoChainRounds;
+
+            if (_suppressSettingChangedEvent)
+            {
+                return;
+            }
+
+            string section = args?.ChangedSetting?.Definition?.Section;
+            if (string.Equals(section, "Controls", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            if (ZNet.instance != null && !ZNet.instance.IsServer())
+            {
+                return;
+            }
+
+            OnServerConfigMutated?.Invoke();
+        }
+
+        private static void MarkSelfDiskWrite()
+        {
+            lock (WatcherLock)
+            {
+                _ignoreDiskEventsUntilTicksUtc = DateTime.UtcNow.AddMilliseconds(SelfWriteIgnoreMilliseconds).Ticks;
+            }
+        }
+
+        private static void OnConfigFileChanged(object sender, FileSystemEventArgs e)
+        {
+            ScheduleDiskReload();
+        }
+
+        private static void OnConfigFileRenamed(object sender, RenamedEventArgs e)
+        {
+            ScheduleDiskReload();
+        }
+
+        private static void ScheduleDiskReload()
+        {
+            long nowTicks = DateTime.UtcNow.Ticks;
+            lock (WatcherLock)
+            {
+                if (nowTicks < _ignoreDiskEventsUntilTicksUtc)
+                {
+                    return;
+                }
+
+                _lastDiskEventTicksUtc = nowTicks;
+                _pendingDiskReload = true;
+            }
         }
 
         public static void WriteSyncedConfig(ZPackage pkg)
@@ -416,9 +1744,9 @@ namespace ValheimPropHunt.Config
             pkg.Write(SeekerBaseStamina?.Value ?? 150f);
             pkg.Write(HiderBaseStamina?.Value ?? 140f);
             pkg.Write(SeekerSpeedMultiplier?.Value ?? 1.07f);
-            pkg.Write(SmallPropHp?.Value ?? 50f);
-            pkg.Write(MediumPropHp?.Value ?? 85f);
-            pkg.Write(LargePropHp?.Value ?? 120f);
+            pkg.Write(SmallPropHp?.Value ?? 60f);
+            pkg.Write(MediumPropHp?.Value ?? 100f);
+            pkg.Write(LargePropHp?.Value ?? 150f);
             pkg.Write(SeekerMeleeDamage?.Value ?? 35f);
             pkg.Write(SeekerHitHealHp?.Value ?? 10f);
             pkg.Write(SeekerKillHealHp?.Value ?? 25f);
@@ -427,6 +1755,21 @@ namespace ValheimPropHunt.Config
             pkg.Write(FinalClimaxPulseSeconds?.Value ?? 30f);
             pkg.Write(CustomWhitelistAdditions?.Value ?? string.Empty);
             pkg.Write(CustomWhitelistExclusions?.Value ?? string.Empty);
+            pkg.Write(OverdriveTauntIntervalSeconds?.Value ?? 10f);
+            pkg.Write(OverdriveSeekerSpeedBonus?.Value ?? 1.08f);
+            pkg.Write(DecoyChargesPerRound?.Value ?? 1);
+            pkg.Write(SmokeChargesPerRound?.Value ?? 1);
+            pkg.Write(AutoChainRounds?.Value ?? false);
+            pkg.Write(SelectedMatchMode?.Value ?? (int)MatchMode.Standard);
+            pkg.Write(WeatherPreset?.Value ?? (int)ArenaWeatherPreset.ClearNoon);
+            pkg.Write(SeekerCountOverride?.Value ?? 0);
+            pkg.Write(TierFilter?.Value ?? (int)PropTierFilter.All);
+            pkg.Write(MaxHuntDisguiseSwaps?.Value ?? -1);
+            pkg.Write(AllowHiderJump?.Value ?? true);
+            pkg.Write(AllowHiderSprint?.Value ?? true);
+            pkg.Write(LoadoutMode?.Value ?? (int)SeekerLoadoutMode.MatchKitSelector);
+            pkg.Write(PropRouletteIntervalSeconds?.Value ?? 30f);
+            pkg.Write(DoppelgangerMimicCount?.Value ?? 15);
         }
 
         public static void ApplySyncedConfig(ZPackage pkg)
@@ -439,6 +1782,18 @@ namespace ValheimPropHunt.Config
             byte version = pkg.ReadByte();
             if (version != SyncProtocolVersion)
             {
+                Jotunn.Logger.LogWarning(
+                    $"[PropHuntConfig] Sync protocol mismatch: server sent v{version}, client expects v{SyncProtocolVersion}. Please update ValheimPropHunt to match the server.");
+                Player local = Player.m_localPlayer;
+                if (local != null)
+                {
+                    local.Message(
+                        MessageHud.MessageType.TopLeft,
+                        $"Prop Hunt config sync mismatch (server v{version}, local v{SyncProtocolVersion})!",
+                        0,
+                        null,
+                        false);
+                }
                 return;
             }
 
@@ -466,7 +1821,24 @@ namespace ValheimPropHunt.Config
             _syncFinalClimaxPulseSeconds = pkg.ReadSingle();
             _syncCustomWhitelistAdditions = pkg.ReadString() ?? string.Empty;
             _syncCustomWhitelistExclusions = pkg.ReadString() ?? string.Empty;
+            _syncOverdriveTauntIntervalSeconds = pkg.ReadSingle();
+            _syncOverdriveSeekerSpeedBonus = pkg.ReadSingle();
+            _syncDecoyChargesPerRound = pkg.ReadInt();
+            _syncSmokeChargesPerRound = pkg.ReadInt();
+            _syncAutoChainRounds = pkg.ReadBool();
+            _syncSelectedMatchMode = pkg.ReadInt();
+            _syncWeatherPreset = pkg.ReadInt();
+            _syncSeekerCountOverride = pkg.ReadInt();
+            _syncTierFilter = pkg.ReadInt();
+            _syncMaxHuntDisguiseSwaps = pkg.ReadInt();
+            _syncAllowHiderJump = pkg.ReadBool();
+            _syncAllowHiderSprint = pkg.ReadBool();
+            _syncLoadoutMode = pkg.ReadInt();
+            _syncPropRouletteIntervalSeconds = pkg.ReadSingle();
+            _syncDoppelgangerMimicCount = pkg.ReadInt();
             _hasSyncedOverrides = true;
+            PropHuntState.OverdriveWindowSec = EffectiveFinalClimaxPulseSeconds;
+            PropHuntState.AutoChainRounds = EffectiveAutoChainRounds;
         }
 
         public static void ClearSyncedOverrides()
@@ -496,6 +1868,23 @@ namespace ValheimPropHunt.Config
             _syncFinalClimaxPulseSeconds = 0f;
             _syncCustomWhitelistAdditions = string.Empty;
             _syncCustomWhitelistExclusions = string.Empty;
+            _syncOverdriveTauntIntervalSeconds = 0f;
+            _syncOverdriveSeekerSpeedBonus = 0f;
+            _syncDecoyChargesPerRound = 0;
+            _syncSmokeChargesPerRound = 0;
+            _syncAutoChainRounds = false;
+            _syncSelectedMatchMode = 0;
+            _syncWeatherPreset = 0;
+            _syncSeekerCountOverride = 0;
+            _syncTierFilter = 0;
+            _syncMaxHuntDisguiseSwaps = -1;
+            _syncAllowHiderJump = true;
+            _syncAllowHiderSprint = true;
+            _syncLoadoutMode = 0;
+            _syncPropRouletteIntervalSeconds = 0f;
+            _syncDoppelgangerMimicCount = 0;
+            PropHuntState.OverdriveWindowSec = EffectiveFinalClimaxPulseSeconds;
+            PropHuntState.AutoChainRounds = EffectiveAutoChainRounds;
         }
     }
 }

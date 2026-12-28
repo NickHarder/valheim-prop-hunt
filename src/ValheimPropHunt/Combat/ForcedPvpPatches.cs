@@ -16,10 +16,25 @@ namespace ValheimPropHunt.Combat
     [HarmonyPatch]
     public static class ForcedPvpPatches
     {
+        private const float UtilityTagDamageHp = SeekerWeaponCatalog.UtilityTagDamageHp;
+        private const float UtilitySlowDurationSec = SeekerWeaponCatalog.UtilitySlowDurationSeconds;
+        private const float HarpoonPullForce = 16f;
+
         private static bool s_bypassSetPvpGuard;
         private static bool s_lockedPvpToggle;
         private static long s_lastKillHealVictimId;
         private static float s_lastKillHealTime = -10f;
+
+        public static float LocalFrostSlowUntil { get; private set; }
+        public static bool IsLocalFrostSlowed => PropHuntState.IsRoundActive && Time.unscaledTime < LocalFrostSlowUntil;
+
+        internal static bool LastAttackWasSecondary { get; private set; }
+        internal static bool LastAttackWasUtility { get; private set; }
+
+        public static void ResetFrostSlow()
+        {
+            LocalFrostSlowUntil = 0f;
+        }
 
         public static void ResetPvpLock()
         {
@@ -31,6 +46,9 @@ namespace ValheimPropHunt.Combat
             s_lockedPvpToggle = false;
             s_lastKillHealVictimId = 0L;
             s_lastKillHealTime = -10f;
+            LocalFrostSlowUntil = 0f;
+            LastAttackWasSecondary = false;
+            LastAttackWasUtility = false;
         }
 
         public static void EnsureSeekerMeleeReady(Player local)
@@ -41,15 +59,22 @@ namespace ValheimPropHunt.Combat
                 return;
             }
 
+            SeekerWeaponStats stats = SeekerLoadoutService.ResolveWeaponStats(local, weapon, out bool isUtility);
+            if (isUtility)
+            {
+                return;
+            }
+
             Attack primary = weapon.m_shared?.m_attack;
             if (primary != null &&
                 (primary.m_attackType == Attack.AttackType.Projectile ||
-                 (primary.m_attackType == Attack.AttackType.Area && primary.m_attackRange > 2.6f)))
+                 primary.m_attackType == Attack.AttackType.TriggerProjectile ||
+                 (primary.m_attackType == Attack.AttackType.Area && primary.m_attackRange > 2.6f && !stats.AllowSecondaryAreaSpin)))
             {
                 local.UnequipItem(weapon, false);
                 local.Message(
                     MessageHud.MessageType.TopLeft,
-                    "Ranged/heavy AoE weapon unequipped — use 1H melee or fists!",
+                    "Ranged/heavy AoE weapon unequipped — use melee, polearm, or fists!",
                     0,
                     null,
                     false);
@@ -163,6 +188,36 @@ namespace ValheimPropHunt.Combat
         // Direct Melee Enforcement
         // -----------------------------------------------------------------
 
+        private static bool IsSecondaryAttackInstance(Attack attack, ItemDrop.ItemData weapon)
+        {
+            if (attack == null || weapon?.m_shared == null)
+            {
+                return false;
+            }
+
+            Attack sec = weapon.m_shared.m_secondaryAttack;
+            if (sec == null || sec.m_attackType == Attack.AttackType.None)
+            {
+                return false;
+            }
+
+            Attack pri = weapon.m_shared.m_attack;
+            if (pri == null)
+            {
+                return true;
+            }
+
+            if (!string.IsNullOrEmpty(sec.m_attackAnimation) &&
+                string.Equals(attack.m_attackAnimation, sec.m_attackAnimation, StringComparison.Ordinal) &&
+                !string.Equals(pri.m_attackAnimation, sec.m_attackAnimation, StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            return attack.m_attackType == sec.m_attackType &&
+                   pri.m_attackType != sec.m_attackType;
+        }
+
         [HarmonyPatch(
             typeof(Attack),
             nameof(Attack.Start),
@@ -179,7 +234,7 @@ namespace ValheimPropHunt.Combat
                 typeof(float)
             })]
         [HarmonyPrefix]
-        private static bool Attack_Start_Prefix(Attack __instance, Humanoid character, ref bool __result)
+        private static bool Attack_Start_Prefix(Attack __instance, Humanoid character, ItemDrop.ItemData weapon, ref bool __result)
         {
             if (__instance == null)
             {
@@ -194,8 +249,46 @@ namespace ValheimPropHunt.Combat
                     return false;
                 }
 
-                if (__instance.m_attackType == Attack.AttackType.Projectile ||
-                    (__instance.m_attackType == Attack.AttackType.Area && __instance.m_attackRange > 2.6f))
+                ItemDrop.ItemData effectiveWeapon = weapon ?? p.GetCurrentWeapon();
+                SeekerWeaponStats stats = SeekerLoadoutService.ResolveWeaponStats(p, effectiveWeapon, out bool isUtility);
+                bool isSecondary = IsSecondaryAttackInstance(__instance, effectiveWeapon);
+
+                if (isUtility)
+                {
+                    if (p == Player.m_localPlayer)
+                    {
+                        float now = Time.unscaledTime;
+                        if (now < PropHuntState.LocalUtilityCooldownUntil)
+                        {
+                            float remaining = PropHuntState.LocalUtilityCooldownUntil - now;
+                            p.Message(
+                                MessageHud.MessageType.TopLeft,
+                                $"Utility recharging: {remaining:0.0}s",
+                                0,
+                                null,
+                                false);
+                            __result = false;
+                            return false;
+                        }
+
+                        SeekerUtilityType utilType = SeekerLoadoutService.TryGetUtilityTypeForWeapon(effectiveWeapon, out SeekerUtilityType detected)
+                            ? detected
+                            : PropHuntState.LocalSeekerUtility;
+                        PropHuntState.LocalUtilityCooldownUntil = now + SeekerWeaponCatalog.GetUtilityCooldownSeconds(utilType);
+                        LastAttackWasSecondary = isSecondary;
+                        LastAttackWasUtility = true;
+                    }
+
+                    return true;
+                }
+
+                bool isDisallowedProjectile = __instance.m_attackType == Attack.AttackType.Projectile ||
+                                              __instance.m_attackType == Attack.AttackType.TriggerProjectile;
+                bool isDisallowedLargeArea = __instance.m_attackType == Attack.AttackType.Area &&
+                                             __instance.m_attackRange > 2.6f &&
+                                             !stats.AllowSecondaryAreaSpin;
+
+                if (isDisallowedProjectile || isDisallowedLargeArea)
                 {
                     if (p == Player.m_localPlayer)
                     {
@@ -214,6 +307,12 @@ namespace ValheimPropHunt.Combat
 
                     __result = false;
                     return false;
+                }
+
+                if (p == Player.m_localPlayer)
+                {
+                    LastAttackWasSecondary = isSecondary;
+                    LastAttackWasUtility = false;
                 }
             }
 
@@ -282,9 +381,61 @@ namespace ValheimPropHunt.Combat
             // Seeker->Hider normalized true damage & local feedback
             if (attackerRole == PlayerRole.Seeker && victimRole == PlayerRole.Hider)
             {
-                float dmg = Mathf.Max(1f, PropHuntConfig.EffectiveSeekerMeleeDamage);
+                if (PropHuntState.IsPlayerPetrified(victim))
+                {
+                    if (attackerPlayer == Player.m_localPlayer)
+                    {
+                        SwingWrongHitDebouncer.RecordValidHiderHitForActiveSwing();
+                        attackerPlayer.Message(
+                            MessageHud.MessageType.TopLeft,
+                            "Already Petrified!",
+                            0,
+                            null,
+                            false);
+                    }
+
+                    return false;
+                }
+
+                ItemDrop.ItemData weapon = attackerPlayer.GetCurrentWeapon();
+                SeekerWeaponStats stats = SeekerLoadoutService.ResolveWeaponStats(attackerPlayer, weapon, out bool weaponIsUtility);
+                bool isUtilityHit = hit.m_skill == Skills.SkillType.Bows ||
+                                    (hit.m_skill == Skills.SkillType.Spears &&
+                                     (hit.m_ranged || weaponIsUtility || (attackerPlayer == Player.m_localPlayer && LastAttackWasUtility)));
+
+                if (isUtilityHit)
+                {
+                    hit.m_damage = default;
+                    hit.m_damage.m_damage = UtilityTagDamageHp;
+                    hit.m_ranged = true;
+                    hit.m_blockable = false;
+                    hit.m_dodgeable = false;
+                    hit.m_statusEffectHash = 0;
+                    hit.m_pushForce = 0f;
+                    hit.m_staggerMultiplier = 0f;
+
+                    if (attackerPlayer == Player.m_localPlayer)
+                    {
+                        TauntAudioManager.PlaySpatialTauntAt(victim.transform.position, 5, 1.32f);
+                        attackerPlayer.Message(
+                            MessageHud.MessageType.TopLeft,
+                            "TAGGED HIDER! (Slowed 2.5s)",
+                            0,
+                            null,
+                            false);
+                    }
+
+                    return true;
+                }
+
+                bool isSecondary = attackerPlayer.m_currentAttackIsSecondary ||
+                                   (attackerPlayer == Player.m_localPlayer && LastAttackWasSecondary);
+                float classDmg = isSecondary ? stats.SecondaryDamage : stats.PrimaryDamage;
+                float dmg = SeekerWeaponCatalog.ScaleDamage(classDmg, PropHuntConfig.EffectiveSeekerMeleeDamage);
+
                 hit.m_damage = default;
                 hit.m_damage.m_damage = dmg;
+                hit.m_ranged = false;
                 hit.m_blockable = false;
                 hit.m_dodgeable = false;
                 hit.m_statusEffectHash = 0;
@@ -395,14 +546,54 @@ namespace ValheimPropHunt.Combat
 
             if (attackerRole == PlayerRole.Seeker && victimRole == PlayerRole.Hider)
             {
-                if (!victim.IsOwner())
+                if (!victim.IsOwner() || PropHuntState.IsPlayerPetrified(victim))
                 {
+                    return false;
+                }
+
+                bool isUtilityHit = hit.m_ranged || hit.m_skill == Skills.SkillType.Bows;
+                if (isUtilityHit)
+                {
+                    float remainingTagHp = Mathf.Max(1f, victim.GetHealth() - UtilityTagDamageHp);
+                    victim.m_hitEffects?.Create(hit.m_point, Quaternion.identity, victim.transform);
+                    DamageText.instance?.ShowText(HitData.DamageModifier.Normal, hit.m_point, UtilityTagDamageHp, true);
+                    victim.SetHealth(remainingTagHp);
+
+                    if (hit.m_skill == Skills.SkillType.Spears && victim.m_body != null)
+                    {
+                        Vector3 pullDir = attackerPlayer.transform.position - victim.transform.position;
+                        pullDir.y = 0f;
+                        if (pullDir.sqrMagnitude > 0.01f)
+                        {
+                            pullDir.Normalize();
+                            victim.ApplyPushback(pullDir, HarpoonPullForce);
+                        }
+                    }
+
+                    if (victim == Player.m_localPlayer)
+                    {
+                        LocalFrostSlowUntil = Time.unscaledTime + UtilitySlowDurationSec;
+                        GameCamera.instance?.AddShake(victim.transform.position, 2.5f, 0.8f, false);
+                        TauntAudioManager.PlaySpatialTauntAt(victim.transform.position, 5, 1.35f);
+                        victim.Message(
+                            MessageHud.MessageType.TopLeft,
+                            "TAGGED & SLOWED!",
+                            0,
+                            null,
+                            false);
+                    }
+
                     return false;
                 }
 
                 SpectatorDeathPatches.RecordLastSeekerAttacker(victim, attackerPlayer.GetPlayerID());
 
-                float dmg = Mathf.Max(1f, PropHuntConfig.EffectiveSeekerMeleeDamage);
+                float maxAllowedMeleeDmg = Mathf.Max(
+                    1f,
+                    SeekerWeaponCatalog.ScaleDamage(60f, PropHuntConfig.EffectiveSeekerMeleeDamage));
+                float dmg = hit.m_damage.m_damage > 0f
+                    ? Mathf.Clamp(hit.m_damage.m_damage, 1f, maxAllowedMeleeDmg)
+                    : Mathf.Max(1f, PropHuntConfig.EffectiveSeekerMeleeDamage);
                 float remaining = victim.GetHealth() - dmg;
 
                 victim.m_hitEffects?.Create(hit.m_point, Quaternion.identity, victim.transform);
@@ -453,24 +644,52 @@ namespace ValheimPropHunt.Combat
             return !PropHuntState.IsParticipant(__instance);
         }
 
+        internal readonly struct AttackTriggerState
+        {
+            public readonly float Durability;
+            public readonly int SelfDamage;
+            public readonly bool RestoreSelfDamage;
+
+            public AttackTriggerState(float durability, int selfDamage, bool restoreSelfDamage)
+            {
+                Durability = durability;
+                SelfDamage = selfDamage;
+                RestoreSelfDamage = restoreSelfDamage;
+            }
+        }
+
         [HarmonyPatch(typeof(Attack), nameof(Attack.OnAttackTrigger), new Type[0])]
         [HarmonyPrefix]
-        private static void Attack_OnAttackTrigger_Prefix(Attack __instance, out float __state)
+        private static void Attack_OnAttackTrigger_Prefix(Attack __instance, out AttackTriggerState __state)
         {
-            __state = (__instance?.m_character is Player p &&
-                       PropHuntState.IsParticipant(p) &&
-                       __instance.m_weapon != null)
-                ? __instance.m_weapon.m_durability
-                : -1f;
+            if (__instance?.m_character is Player p && PropHuntState.IsParticipant(p))
+            {
+                float durability = __instance.m_weapon != null ? __instance.m_weapon.m_durability : -1f;
+                int prevSelfDamage = __instance.m_selfDamage;
+                __instance.m_selfDamage = 0;
+                __state = new AttackTriggerState(durability, prevSelfDamage, true);
+                return;
+            }
+
+            __state = new AttackTriggerState(-1f, 0, false);
         }
 
         [HarmonyPatch(typeof(Attack), nameof(Attack.OnAttackTrigger), new Type[0])]
         [HarmonyFinalizer]
-        private static Exception Attack_OnAttackTrigger_Finalizer(Exception __exception, Attack __instance, float __state)
+        private static Exception Attack_OnAttackTrigger_Finalizer(Exception __exception, Attack __instance, AttackTriggerState __state)
         {
-            if (__state >= 0f && __instance?.m_weapon != null)
+            AttackTriggerState state = __state;
+            if (__instance != null)
             {
-                __instance.m_weapon.m_durability = __state;
+                if (state.Durability >= 0f && __instance.m_weapon != null)
+                {
+                    __instance.m_weapon.m_durability = state.Durability;
+                }
+
+                if (state.RestoreSelfDamage)
+                {
+                    __instance.m_selfDamage = state.SelfDamage;
+                }
             }
 
             return __exception;

@@ -128,6 +128,28 @@ namespace ValheimPropHunt.Disguise
                 return false;
             }
 
+            if (PropHuntState.IsPlayerPetrified(local))
+            {
+                local.Message(MessageHud.MessageType.TopLeft, "Petrified! Wait for a teammate to rescue you!", 0, null, false);
+                return false;
+            }
+
+            if (PropHuntState.CurrentMode == MatchMode.PropRoulette &&
+                PropHuntState.CurrentPhase == PropHuntPhase.ActiveHunt)
+            {
+                local.Message(MessageHud.MessageType.TopLeft, "Prop Roulette active — disguises morph automatically!", 0, null, false);
+                return false;
+            }
+
+            int maxSwaps = PropHuntConfig.EffectiveMaxHuntDisguiseSwaps;
+            if (PropHuntState.CurrentPhase == PropHuntPhase.ActiveHunt &&
+                maxSwaps >= 0 &&
+                PropHuntState.LocalDisguiseSwapsUsed >= maxSwaps)
+            {
+                local.Message(MessageHud.MessageType.TopLeft, "No disguise swaps remaining this round!", 0, null, false);
+                return false;
+            }
+
             if (GameCamera.instance == null)
             {
                 return false;
@@ -205,8 +227,144 @@ namespace ValheimPropHunt.Disguise
             DisguiseVisualController.ApplyPreparedDisguise(local, prefabHash, propFlags, previewHolder);
             _lastDisguiseTime = Time.unscaledTime;
 
+            if (PropHuntState.CurrentPhase == PropHuntPhase.ActiveHunt)
+            {
+                PropHuntState.LocalDisguiseSwapsUsed++;
+            }
+
             local.Message(MessageHud.MessageType.TopLeft, $"Disguised as {toastName}", 0, null, false);
             return true;
+        }
+
+        public static bool TryApplyRandomRouletteDisguise(Player local)
+        {
+            if (local == null ||
+                local.m_nview == null ||
+                !local.m_nview.IsValid() ||
+                !PropHuntState.IsRoundActive ||
+                PropHuntState.GetRole(local) != PlayerRole.Hider ||
+                !PropHuntState.IsAlive(local) ||
+                local.IsDead() ||
+                PropHuntState.IsPlayerPetrified(local) ||
+                ZNetScene.instance == null)
+            {
+                return false;
+            }
+
+            IReadOnlyCollection<PropWhitelistEntry> entries = PropWhitelist.Entries;
+            if (entries == null || entries.Count == 0)
+            {
+                return false;
+            }
+
+            int currentHash = PropHuntState.GetDisguiseHash(local);
+            var primaryCandidates = new List<PropWhitelistEntry>(entries.Count);
+            var smallFallbacks = new List<PropWhitelistEntry>();
+            var sameHashFallbacks = new List<PropWhitelistEntry>();
+
+            foreach (PropWhitelistEntry candidate in entries)
+            {
+                if (candidate == null || candidate.PrefabHash == 0)
+                {
+                    continue;
+                }
+
+                if (candidate.PrefabHash != currentHash)
+                {
+                    primaryCandidates.Add(candidate);
+                    if (candidate.Tier == PropSizeTier.Small)
+                    {
+                        smallFallbacks.Add(candidate);
+                    }
+                }
+                else
+                {
+                    sameHashFallbacks.Add(candidate);
+                }
+            }
+
+            ShuffleEntries(primaryCandidates);
+            ShuffleEntries(smallFallbacks);
+
+            if (TryApplyFirstFittingRouletteEntry(local, primaryCandidates))
+            {
+                return true;
+            }
+
+            if (TryApplyFirstFittingRouletteEntry(local, smallFallbacks))
+            {
+                return true;
+            }
+
+            return TryApplyFirstFittingRouletteEntry(local, sameHashFallbacks);
+        }
+
+        private static bool TryApplyFirstFittingRouletteEntry(Player local, List<PropWhitelistEntry> candidates)
+        {
+            for (int i = 0; i < candidates.Count; i++)
+            {
+                PropWhitelistEntry entry = candidates[i];
+                GameObject prefab = ZNetScene.instance.GetPrefab(entry.PrefabHash);
+                if (prefab == null)
+                {
+                    continue;
+                }
+
+                int propFlags = PropHuntState.PropFlagFireplaceBurning;
+                GameObject holder = PropCloneFactory.CreateVisualPropClone(entry.PrefabHash, local.transform, propFlags);
+                if (holder == null)
+                {
+                    continue;
+                }
+
+                bool canFit = PropColliderController.CanFitPropBounds(local, holder, entry.ColliderHeightHint, out Vector3 safePos);
+                if (!canFit)
+                {
+                    holder.SetActive(false);
+                    holder.transform.SetParent(null, false);
+                    UnityEngine.Object.Destroy(holder);
+                    continue;
+                }
+
+                if ((safePos - local.transform.position).sqrMagnitude > 1e-5f)
+                {
+                    local.transform.position = safePos;
+                }
+
+                string spoofText = ResolvePrefabHoverText(prefab, entry.PrefabName);
+                string toastName = !string.IsNullOrEmpty(spoofText) ? spoofText : FormatFallbackPrefabName(entry.PrefabName);
+                ApplyDisguiseHealth(local, PropWhitelist.GetMaxHp(entry.Tier));
+
+                PropHuntState.SetHoverText(local, spoofText);
+                PropHuntState.SetScaleHint(local, entry.ColliderHeightHint);
+
+                float yaw = Mathf.Repeat(local.transform.eulerAngles.y, 360f);
+                PropHuntState.SetLockedYaw(local, yaw);
+                local.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+
+                PropHuntState.SetPropFlags(local, propFlags);
+                PropHuntState.SetDisguiseHash(local, entry.PrefabHash);
+
+                DisguiseVisualController.ApplyPreparedDisguise(local, entry.PrefabHash, propFlags, holder);
+                _lastDisguiseTime = Time.unscaledTime;
+
+                HiderAbilityController.PlaySmokePuffAt(local.transform.position);
+                local.Message(MessageHud.MessageType.TopLeft, $"PROP ROULETTE! Morphed into {toastName}!", 0, null, false);
+                return true;
+            }
+
+            return false;
+        }
+
+        private static void ShuffleEntries(List<PropWhitelistEntry> list)
+        {
+            for (int i = list.Count - 1; i > 0; i--)
+            {
+                int j = UnityEngine.Random.Range(0, i + 1);
+                PropWhitelistEntry tmp = list[i];
+                list[i] = list[j];
+                list[j] = tmp;
+            }
         }
 
         public static bool TryApplyFallbackDisguise(Player local, string preferredPrefab = "piece_chest_barrel")
@@ -409,6 +567,7 @@ namespace ValheimPropHunt.Disguise
         public static void ResetCooldown()
         {
             _lastDisguiseTime = float.NegativeInfinity;
+            PropHuntState.LocalDisguiseSwapsUsed = 0;
             _cachedColliderId = 0;
             _cachedWhitelistGen = -1;
             _cachedValid = false;

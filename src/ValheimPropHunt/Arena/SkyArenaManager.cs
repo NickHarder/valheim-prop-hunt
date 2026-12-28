@@ -67,6 +67,7 @@ namespace ValheimPropHunt.Arena
         };
 
         private static readonly List<ZDOID> ActiveDecoyZdoIds = new List<ZDOID>();
+        private static readonly List<ZDOID> ActiveMimicZdoIds = new List<ZDOID>();
         private static readonly List<ZDOID> ActiveServerArenaZdoIds = new List<ZDOID>();
         private static readonly List<ZDO> PinnedArenaZdos = new List<ZDO>();
         private static readonly HashSet<ZDO> PinnedArenaZdoSet = new HashSet<ZDO>();
@@ -90,6 +91,36 @@ namespace ValheimPropHunt.Arena
 
         public static string CustomArenasDirectory =>
             Path.Combine(BepInEx.Paths.ConfigPath, "ValheimPropHunt", "Arenas");
+
+        public static void InvalidateCustomBlueprintCache(string arenaName = null)
+        {
+            if (string.IsNullOrWhiteSpace(arenaName))
+            {
+                CustomBlueprintCache.Clear();
+                return;
+            }
+
+            string trimmed = arenaName.Trim();
+            string normalizedKey = MatchSessionEngine.NormalizeArenaKey(trimmed);
+            var keysToRemove = new List<string>();
+
+            foreach (string pathKey in CustomBlueprintCache.Keys)
+            {
+                string fileStem = Path.GetFileNameWithoutExtension(pathKey);
+                if (string.Equals(pathKey, trimmed, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(fileStem, trimmed, StringComparison.OrdinalIgnoreCase) ||
+                    (!string.IsNullOrEmpty(normalizedKey) &&
+                     string.Equals(MatchSessionEngine.NormalizeArenaKey(fileStem), normalizedKey, StringComparison.Ordinal)))
+                {
+                    keysToRemove.Add(pathKey);
+                }
+            }
+
+            for (int i = 0; i < keysToRemove.Count; i++)
+            {
+                CustomBlueprintCache.Remove(keysToRemove[i]);
+            }
+        }
 
         public static List<string> GetAvailableArenas()
         {
@@ -135,6 +166,16 @@ namespace ValheimPropHunt.Arena
                         {
                             arenas.Add(name);
                         }
+                    }
+                }
+
+                List<string> pluginFiles = EnumeratePluginArenaBlueprintFiles();
+                for (int i = 0; i < pluginFiles.Count; i++)
+                {
+                    string name = Path.GetFileNameWithoutExtension(pluginFiles[i]);
+                    if (!string.IsNullOrWhiteSpace(name) && seen.Add(name))
+                    {
+                        arenas.Add(name);
                     }
                 }
             }
@@ -409,78 +450,7 @@ namespace ValheimPropHunt.Arena
             var rng = new System.Random(Environment.TickCount ^ (_activeArenaInstanceId * 919));
             ShuffleList(candidatePositions, rng);
 
-            HashSet<string> blueprintPrefabs = null;
-            if (def != null && def.Pieces.Count > 0)
-            {
-                blueprintPrefabs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                for (int i = 0; i < def.Pieces.Count; i++)
-                {
-                    if (!string.IsNullOrWhiteSpace(def.Pieces[i].Prefab))
-                    {
-                        blueprintPrefabs.Add(def.Pieces[i].Prefab);
-                    }
-                }
-            }
-
-            var validPrefabs = new List<GameObject>();
-            if (blueprintPrefabs != null && blueprintPrefabs.Count > 0)
-            {
-                for (int i = 0; i < PreferredDecoyPrefabs.Length; i++)
-                {
-                    if (!blueprintPrefabs.Contains(PreferredDecoyPrefabs[i]))
-                    {
-                        continue;
-                    }
-
-                    GameObject pf = ZNetScene.instance.GetPrefab(PreferredDecoyPrefabs[i]);
-                    if (pf != null)
-                    {
-                        validPrefabs.Add(pf);
-                    }
-                }
-
-                if (validPrefabs.Count == 0)
-                {
-                    for (int i = 0; i < PropCatalog.DefaultProps.Count; i++)
-                    {
-                        string prefabName = PropCatalog.DefaultProps[i].PrefabName;
-                        if (!blueprintPrefabs.Contains(prefabName))
-                        {
-                            continue;
-                        }
-
-                        GameObject pf = ZNetScene.instance.GetPrefab(prefabName);
-                        if (pf != null)
-                        {
-                            validPrefabs.Add(pf);
-                        }
-                    }
-                }
-            }
-
-            if (validPrefabs.Count == 0)
-            {
-                for (int i = 0; i < PreferredDecoyPrefabs.Length; i++)
-                {
-                    GameObject pf = ZNetScene.instance.GetPrefab(PreferredDecoyPrefabs[i]);
-                    if (pf != null)
-                    {
-                        validPrefabs.Add(pf);
-                    }
-                }
-            }
-
-            if (validPrefabs.Count == 0)
-            {
-                for (int i = 0; i < PropCatalog.DefaultProps.Count; i++)
-                {
-                    GameObject pf = ZNetScene.instance.GetPrefab(PropCatalog.DefaultProps[i].PrefabName);
-                    if (pf != null)
-                    {
-                        validPrefabs.Add(pf);
-                    }
-                }
-            }
+            List<GameObject> validPrefabs = CollectThemedPropPrefabs(def);
 
             if (validPrefabs.Count == 0 || candidatePositions.Count == 0)
             {
@@ -516,6 +486,79 @@ namespace ValheimPropHunt.Arena
             return ActiveDecoyZdoIds.Count;
         }
 
+        public static int SpawnDoppelgangerMimicsServer(Vector3 origin, BlueprintDefinition def, int count)
+        {
+            ActiveMimicZdoIds.Clear();
+
+            if (ZNet.instance == null || !ZNet.instance.IsServer() || ZNetScene.instance == null || count <= 0)
+            {
+                return 0;
+            }
+
+            List<Vector3> candidatePositions = CollectOpenFloorPositions(origin, def, Math.Max(12, count));
+            var rng = new System.Random(Environment.TickCount ^ (_activeArenaInstanceId * 1307));
+            ShuffleList(candidatePositions, rng);
+
+            List<GameObject> validPrefabs = CollectThemedPropPrefabs(def);
+            if (validPrefabs.Count == 0 || candidatePositions.Count == 0)
+            {
+                return 0;
+            }
+
+            int target = Math.Min(count, candidatePositions.Count);
+            for (int i = 0; i < target; i++)
+            {
+                GameObject prefab = validPrefabs[rng.Next(0, validPrefabs.Count)];
+                Vector3 basePos = candidatePositions[i];
+                float jitterX = (float)(rng.NextDouble() * 0.9 - 0.45);
+                float jitterZ = (float)(rng.NextDouble() * 0.9 - 0.45);
+                Vector3 pos = basePos + new Vector3(jitterX, 0f, jitterZ);
+                Quaternion rot = Quaternion.Euler(0f, rng.Next(0, 24) * 15f, 0f);
+
+                GameObject instance = InstantiateNonPersistentArenaPiece(prefab, pos, rot);
+                if (instance == null)
+                {
+                    continue;
+                }
+
+                ZDO zdo = ConfigureSpawnedArenaInstance(instance, _activeArenaInstanceId, isDecoy: false, hasNonUnitScale: false, Vector3.one);
+                if (zdo != null && zdo.IsValid() && !zdo.m_uid.IsNone())
+                {
+                    zdo.Set(PropHuntState.HashDecoyTag, PropHuntState.DecoyTagHiderClone);
+                    zdo.Set(PropHuntState.HashDecoyOwner, 0L);
+                    ActiveMimicZdoIds.Add(zdo.m_uid);
+                }
+            }
+
+            Jotunn.Logger.LogInfo($"[SkyArenaManager] Spawned {ActiveMimicZdoIds.Count} Doppelganger mimic prop(s).");
+            return ActiveMimicZdoIds.Count;
+        }
+
+        public static bool TryGetRandomMimicPosition(out Vector3 pos)
+        {
+            pos = Vector3.zero;
+            if (ZDOMan.instance == null)
+            {
+                return false;
+            }
+
+            PruneInvalidMimics();
+            if (ActiveMimicZdoIds.Count == 0)
+            {
+                return false;
+            }
+
+            int idx = UnityEngine.Random.Range(0, ActiveMimicZdoIds.Count);
+            ZDO zdo = ZDOMan.instance.GetZDO(ActiveMimicZdoIds[idx]);
+            if (zdo == null || !zdo.IsValid())
+            {
+                return false;
+            }
+
+            pos = zdo.GetPosition();
+            return true;
+        }
+
         public static bool TryDestroyDecoyServer(ZDOID zdoId, out int remaining)
         {
             remaining = ActiveDecoyZdoIds.Count;
@@ -526,7 +569,7 @@ namespace ValheimPropHunt.Arena
 
             bool tracked = ActiveDecoyZdoIds.Remove(zdoId);
             ZDO zdo = ZDOMan.instance.GetZDO(zdoId);
-            bool isTaggedDecoy = zdo != null && zdo.IsValid() && zdo.GetInt(PropHuntState.HashDecoyTag, 0) != 0;
+            bool isTaggedDecoy = zdo != null && zdo.IsValid() && zdo.GetInt(PropHuntState.HashDecoyTag, 0) == PropHuntState.DecoyTagPractice;
 
             if (!tracked && !isTaggedDecoy)
             {
@@ -548,6 +591,90 @@ namespace ValheimPropHunt.Arena
             PruneInvalidDecoys();
             remaining = ActiveDecoyZdoIds.Count;
             PropHuntState.DecoysRemaining = remaining;
+            return true;
+        }
+
+        public static ZDOID SpawnHiderCloneDecoyServer(
+            int prefabHash,
+            Vector3 worldPos,
+            float yawDegrees,
+            float scaleHint,
+            long ownerPlayerId)
+        {
+            if (ZNet.instance == null || !ZNet.instance.IsServer() || ZNetScene.instance == null || prefabHash == 0)
+            {
+                return ZDOID.None;
+            }
+
+            GameObject prefab = ZNetScene.instance.GetPrefab(prefabHash);
+            if (prefab == null)
+            {
+                Jotunn.Logger.LogWarning($"[SkyArenaManager] Cannot spawn Hider clone decoy: prefab hash {prefabHash} not found.");
+                return ZDOID.None;
+            }
+
+            GameObject instance = InstantiateNonPersistentArenaPiece(prefab, worldPos, Quaternion.Euler(0f, yawDegrees, 0f));
+            if (instance == null)
+            {
+                return ZDOID.None;
+            }
+
+            float clampedScale = (!float.IsNaN(scaleHint) && !float.IsInfinity(scaleHint) && scaleHint > 0.01f)
+                ? Mathf.Clamp(scaleHint, 0.25f, 3f)
+                : 1f;
+            bool hasNonUnitScale = Mathf.Abs(clampedScale - 1f) > 0.001f;
+            Vector3 scaleVec = hasNonUnitScale
+                ? new Vector3(clampedScale, clampedScale, clampedScale)
+                : Vector3.one;
+
+            if (hasNonUnitScale)
+            {
+                instance.transform.localScale = scaleVec;
+            }
+
+            ZDO zdo = ConfigureSpawnedArenaInstance(instance, _activeArenaInstanceId, isDecoy: false, hasNonUnitScale, scaleVec);
+            if (zdo == null || !zdo.IsValid() || zdo.m_uid.IsNone())
+            {
+                return ZDOID.None;
+            }
+
+            zdo.Set(PropHuntState.HashDecoyTag, PropHuntState.DecoyTagHiderClone);
+            zdo.Set(PropHuntState.HashDecoyOwner, ownerPlayerId);
+            return zdo.m_uid;
+        }
+
+        public static bool TryDestroyHiderCloneDecoyServer(ZDOID zdoId, out long ownerPlayerId)
+        {
+            ownerPlayerId = 0L;
+            if (ZNet.instance == null || !ZNet.instance.IsServer() || ZDOMan.instance == null || zdoId.IsNone())
+            {
+                return false;
+            }
+
+            ZDO zdo = ZDOMan.instance.GetZDO(zdoId);
+            if (zdo == null || !zdo.IsValid())
+            {
+                return false;
+            }
+
+            if (zdo.GetInt(PropHuntState.HashDecoyTag, 0) != PropHuntState.DecoyTagHiderClone)
+            {
+                return false;
+            }
+
+            ownerPlayerId = zdo.GetLong(PropHuntState.HashDecoyOwner, 0L);
+
+            if (!zdo.IsOwner())
+            {
+                zdo.SetOwner(ZDOMan.GetSessionID());
+            }
+
+            zdo.Set(PropHuntState.HashDecoyTag, 0);
+            zdo.Set(PropHuntState.HashDecoyOwner, 0L);
+            zdo.Set(PropHuntState.HashArenaTag, 0);
+            ZDOMan.instance.DestroyZDO(zdo);
+            ActiveServerArenaZdoIds.Remove(zdoId);
+            ActiveMimicZdoIds.Remove(zdoId);
             return true;
         }
 
@@ -579,6 +706,7 @@ namespace ValheimPropHunt.Arena
         public static void CleanupCurrentArena(Vector3 center)
         {
             ActiveDecoyZdoIds.Clear();
+            ActiveMimicZdoIds.Clear();
             PropHuntState.DecoysRemaining = 0;
             PropHuntState.DecoysTotal = 0;
 
@@ -691,7 +819,9 @@ namespace ValheimPropHunt.Arena
             }
 
             if (PropHuntState.CurrentPhase == PropHuntPhase.ActiveHunt &&
-                PropHuntState.CurrentMode == MatchMode.Standard &&
+                PropHuntState.CurrentMode.IsCompetitive() &&
+                PropHuntState.CurrentMode != MatchMode.TagSwap &&
+                PropHuntState.CurrentMode != MatchMode.FreezeTag &&
                 role == PlayerRole.Hider &&
                 PropHuntState.IsAlive(local))
             {
@@ -909,7 +1039,7 @@ namespace ValheimPropHunt.Arena
                     zdo.Set(PropHuntState.HashArenaTag, arenaInstanceId);
                     if (isDecoy)
                     {
-                        zdo.Set(PropHuntState.HashDecoyTag, 1);
+                        zdo.Set(PropHuntState.HashDecoyTag, PropHuntState.DecoyTagPractice);
                     }
 
                     TrackPinnedArenaZdo(zdo);
@@ -933,7 +1063,7 @@ namespace ValheimPropHunt.Arena
             }
         }
 
-        private static List<Vector3> CollectOpenFloorPositions(Vector3 origin, BlueprintDefinition def)
+        private static List<Vector3> CollectOpenFloorPositions(Vector3 origin, BlueprintDefinition def, int minFallbackPositions = 12)
         {
             var results = new List<Vector3>();
             Vector2 seekerXz = Vector2.zero;
@@ -996,9 +1126,10 @@ namespace ValheimPropHunt.Arena
                     }
                 }
 
-                if (results.Count < 6)
+                if (results.Count < Math.Max(6, minFallbackPositions))
                 {
-                    for (int i = 0; i < floors.Count && results.Count < 12; i++)
+                    int targetFallback = Math.Max(12, minFallbackPositions);
+                    for (int i = 0; i < floors.Count && results.Count < targetFallback; i++)
                     {
                         BlueprintPiece f = floors[i];
                         var fxz = new Vector2(f.Position.X, f.Position.Z);
@@ -1074,6 +1205,152 @@ namespace ValheimPropHunt.Arena
             PropHuntState.DecoysRemaining = ActiveDecoyZdoIds.Count;
         }
 
+        private static void PruneInvalidMimics()
+        {
+            if (ZDOMan.instance == null)
+            {
+                return;
+            }
+
+            for (int i = ActiveMimicZdoIds.Count - 1; i >= 0; i--)
+            {
+                ZDO zdo = ZDOMan.instance.GetZDO(ActiveMimicZdoIds[i]);
+                if (zdo == null || !zdo.IsValid())
+                {
+                    ActiveMimicZdoIds.RemoveAt(i);
+                }
+            }
+        }
+
+        private static List<GameObject> CollectThemedPropPrefabs(BlueprintDefinition def)
+        {
+            HashSet<string> blueprintPrefabs = null;
+            if (def != null && def.Pieces.Count > 0)
+            {
+                blueprintPrefabs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < def.Pieces.Count; i++)
+                {
+                    if (!string.IsNullOrWhiteSpace(def.Pieces[i].Prefab))
+                    {
+                        blueprintPrefabs.Add(def.Pieces[i].Prefab);
+                    }
+                }
+            }
+
+            var validPrefabs = new List<GameObject>();
+            if (blueprintPrefabs != null && blueprintPrefabs.Count > 0)
+            {
+                for (int i = 0; i < PreferredDecoyPrefabs.Length; i++)
+                {
+                    if (!blueprintPrefabs.Contains(PreferredDecoyPrefabs[i]))
+                    {
+                        continue;
+                    }
+
+                    GameObject pf = ZNetScene.instance.GetPrefab(PreferredDecoyPrefabs[i]);
+                    if (pf != null)
+                    {
+                        validPrefabs.Add(pf);
+                    }
+                }
+
+                if (validPrefabs.Count == 0)
+                {
+                    for (int i = 0; i < PropCatalog.DefaultProps.Count; i++)
+                    {
+                        string prefabName = PropCatalog.DefaultProps[i].PrefabName;
+                        if (!blueprintPrefabs.Contains(prefabName))
+                        {
+                            continue;
+                        }
+
+                        GameObject pf = ZNetScene.instance.GetPrefab(prefabName);
+                        if (pf != null)
+                        {
+                            validPrefabs.Add(pf);
+                        }
+                    }
+                }
+            }
+
+            if (validPrefabs.Count == 0)
+            {
+                for (int i = 0; i < PreferredDecoyPrefabs.Length; i++)
+                {
+                    GameObject pf = ZNetScene.instance.GetPrefab(PreferredDecoyPrefabs[i]);
+                    if (pf != null)
+                    {
+                        validPrefabs.Add(pf);
+                    }
+                }
+            }
+
+            if (validPrefabs.Count == 0)
+            {
+                for (int i = 0; i < PropCatalog.DefaultProps.Count; i++)
+                {
+                    GameObject pf = ZNetScene.instance.GetPrefab(PropCatalog.DefaultProps[i].PrefabName);
+                    if (pf != null)
+                    {
+                        validPrefabs.Add(pf);
+                    }
+                }
+            }
+
+            return validPrefabs;
+        }
+
+        private static List<string> EnumeratePluginArenaBlueprintFiles()
+        {
+            var results = new List<string>();
+            try
+            {
+                string pluginRoot = BepInEx.Paths.PluginPath;
+                if (string.IsNullOrWhiteSpace(pluginRoot) || !Directory.Exists(pluginRoot))
+                {
+                    return results;
+                }
+
+                string[] arenaDirs = Directory.GetDirectories(pluginRoot, "Arenas", SearchOption.AllDirectories);
+                Array.Sort(arenaDirs, StringComparer.OrdinalIgnoreCase);
+
+                for (int d = 0; d < arenaDirs.Length; d++)
+                {
+                    string[] files = Directory.GetFiles(arenaDirs[d], "*.blueprint", SearchOption.TopDirectoryOnly);
+                    Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+                    for (int f = 0; f < files.Length; f++)
+                    {
+                        results.Add(files[f]);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Jotunn.Logger.LogWarning($"[SkyArenaManager] Error scanning plugin Arenas directories: {ex.Message}");
+            }
+
+            return results;
+        }
+
+        private static BlueprintDefinition LoadCachedFileBlueprint(string path)
+        {
+            DateTime mtime = File.GetLastWriteTimeUtc(path);
+            if (CustomBlueprintCache.TryGetValue(path, out CachedFileBlueprint cached) &&
+                cached.LastWriteUtc == mtime &&
+                cached.Definition != null)
+            {
+                return cached.Definition;
+            }
+
+            BlueprintDefinition parsed = BlueprintParser.ParseFile(path);
+            CustomBlueprintCache[path] = new CachedFileBlueprint
+            {
+                LastWriteUtc = mtime,
+                Definition = parsed
+            };
+            return parsed;
+        }
+
         private static BlueprintDefinition LoadBlueprint(string arenaName)
         {
             string requested = string.IsNullOrWhiteSpace(arenaName) ? DefaultArenaName : arenaName.Trim();
@@ -1100,22 +1377,32 @@ namespace ValheimPropHunt.Arena
 
                     if (File.Exists(customPath))
                     {
-                        DateTime mtime = File.GetLastWriteTimeUtc(customPath);
-                        if (CustomBlueprintCache.TryGetValue(customPath, out CachedFileBlueprint cached) &&
-                            cached.LastWriteUtc == mtime &&
-                            cached.Definition != null)
-                        {
-                            return cached.Definition;
-                        }
-
-                        BlueprintDefinition parsed = BlueprintParser.ParseFile(customPath);
-                        CustomBlueprintCache[customPath] = new CachedFileBlueprint
-                        {
-                            LastWriteUtc = mtime,
-                            Definition = parsed
-                        };
-                        return parsed;
+                        return LoadCachedFileBlueprint(customPath);
                     }
+                }
+
+                List<string> pluginFiles = EnumeratePluginArenaBlueprintFiles();
+                string matchedPluginPath = null;
+                for (int i = 0; i < pluginFiles.Count; i++)
+                {
+                    string baseName = Path.GetFileNameWithoutExtension(pluginFiles[i]);
+                    if (string.Equals(baseName, requested, StringComparison.OrdinalIgnoreCase))
+                    {
+                        matchedPluginPath = pluginFiles[i];
+                        break;
+                    }
+
+                    if (matchedPluginPath == null &&
+                        !string.IsNullOrEmpty(normalizedKey) &&
+                        string.Equals(MatchSessionEngine.NormalizeArenaKey(baseName), normalizedKey, StringComparison.Ordinal))
+                    {
+                        matchedPluginPath = pluginFiles[i];
+                    }
+                }
+
+                if (!string.IsNullOrEmpty(matchedPluginPath) && File.Exists(matchedPluginPath))
+                {
+                    return LoadCachedFileBlueprint(matchedPluginPath);
                 }
 
                 BlueprintDefinition embedded = LoadEmbeddedBlueprintOnly(requested);
@@ -1204,6 +1491,26 @@ namespace ValheimPropHunt.Arena
             }
         }
 
+        private static (string EnvName, float TimeOfDay) ResolveWeatherPreset(ArenaWeatherPreset preset)
+        {
+            switch (preset)
+            {
+                case ArenaWeatherPreset.GoldenSunset:
+                    return ("Clear", 0.73f);
+                case ArenaWeatherPreset.MidnightTorchlight:
+                    return ("Clear", 0.00f);
+                case ArenaWeatherPreset.MistyFog:
+                    return ("Misty", 0.38f);
+                case ArenaWeatherPreset.Thunderstorm:
+                    return ("ThunderStorm", 0.22f);
+                case ArenaWeatherPreset.Blizzard:
+                    return ("SnowStorm", 0.45f);
+                case ArenaWeatherPreset.ClearNoon:
+                default:
+                    return ("Clear", 0.50f);
+            }
+        }
+
         [HarmonyPatch(typeof(EnvMan), nameof(EnvMan.FixedUpdate))]
         private static class EnvManDaylightPatch
         {
@@ -1238,9 +1545,11 @@ namespace ValheimPropHunt.Arena
                         _savedEnvState = true;
                     }
 
-                    __instance.m_debugEnv = "Clear";
+                    (string targetEnv, float targetTime) = ResolveWeatherPreset(PropHuntConfig.EffectiveWeatherPreset);
+                    string resolvedEnv = __instance.GetEnv(targetEnv) != null ? targetEnv : "Clear";
+                    __instance.m_debugEnv = resolvedEnv;
                     __instance.m_debugTimeOfDay = true;
-                    __instance.m_debugTime = 0.5f;
+                    __instance.m_debugTime = targetTime;
                 }
                 else if (_savedEnvState)
                 {

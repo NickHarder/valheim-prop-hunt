@@ -227,6 +227,22 @@ namespace ValheimPropHunt.Camera
             return Mathf.Clamp(PropHuntState.GetScaleHint(player), MinHeight, MaxHeight);
         }
 
+        public static float GetCurrentPropRadius(Player player)
+        {
+            if (player == null)
+            {
+                return 0.35f;
+            }
+
+            CapsuleCollider capsule = player.GetComponent<CapsuleCollider>();
+            if (capsule != null && capsule.radius > 0.01f)
+            {
+                return Mathf.Clamp(capsule.radius, MinRadius, MaxRadius);
+            }
+
+            return 0.35f;
+        }
+
         private static void TrackPlayer(Player player)
         {
             lock (SyncLock)

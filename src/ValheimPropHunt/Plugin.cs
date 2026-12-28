@@ -22,11 +22,12 @@ namespace ValheimPropHunt
     [BepInPlugin(PluginGuid, PluginName, PluginVersion)]
     [BepInDependency(Jotunn.Main.ModGuid)]
     [NetworkCompatibility(CompatibilityLevel.EveryoneMustHaveMod, VersionStrictness.Minor)]
+    [SynchronizationMode(AdminOnlyStrictness.IfOnServer)]
     public sealed class Plugin : BaseUnityPlugin
     {
         public const string PluginGuid = "com.nharder.valheimprophunt";
         public const string PluginName = "ValheimPropHunt";
-        public const string PluginVersion = "1.0.0";
+        public const string PluginVersion = "1.1.0";
 
         public static Plugin Instance { get; private set; }
 
@@ -39,6 +40,8 @@ namespace ValheimPropHunt
             _isHeadless = GUIManager.IsHeadless();
 
             PropHuntConfig.Bind(Config);
+            PropHuntConfig.EnableFileWatcher(Config);
+            PropHuntConfig.OnServerConfigMutated += HandleServerConfigMutated;
             PropWhitelist.Initialize();
             MatchStateMachine.InitializeRpcs();
 
@@ -57,7 +60,12 @@ namespace ValheimPropHunt
         {
             if (ZNet.instance != null && ZNet.instance.IsServer())
             {
+                PropHuntConfig.PollPendingDiskReload();
                 MatchStateMachine.TickServer(Time.deltaTime);
+            }
+            else if (ZNet.instance != null)
+            {
+                MatchStateMachine.TickClient(Time.deltaTime);
             }
 
             if (!_isHeadless)
@@ -67,12 +75,16 @@ namespace ValheimPropHunt
                 SpectatorDeathPatches.SyncAllSpectators();
                 SkyArenaManager.CheckLocalOutOfBounds();
                 TauntAudioManager.UpdateInput();
+                HiderAbilityController.UpdateInput();
                 PropHuntHud.UpdateHud();
             }
         }
 
         private void OnDestroy()
         {
+            PropHuntConfig.OnServerConfigMutated -= HandleServerConfigMutated;
+            PropHuntConfig.DisposeFileWatcher();
+
             if (Player.m_localPlayer != null && CharacterSnapshotService.HasActiveSnapshot)
             {
                 CharacterSnapshotService.RestoreLocalSnapshot(Player.m_localPlayer);
@@ -97,6 +109,15 @@ namespace ValheimPropHunt
             }
         }
 
+        private static void HandleServerConfigMutated()
+        {
+            PropWhitelist.Initialize();
+            if (ZNet.instance != null && ZNet.instance.IsServer())
+            {
+                MatchStateMachine.SyncServerConfigToAll();
+            }
+        }
+
         private static void CleanupRuntimeState(bool resetWorldSession)
         {
             DisguiseVisualController.ClearAllDisguises();
@@ -105,21 +126,26 @@ namespace ValheimPropHunt
             PropOrbitCameraPatches.ResetOrbit();
             PropOrbitCameraPatches.ReleaseAllBodyLocks();
             HoverSpoofPatches.ClearAllSpoofProxies();
+            SeekerLoadoutService.StripTemporaryKitItems(Player.m_localPlayer);
+            ForcedPvpPatches.ResetFrostSlow();
             ForcedPvpPatches.ResetPvpLock();
             SkyArenaManager.ResetDaylightOverride();
             TauntAudioManager.ResetTimers();
+            HiderAbilityController.ResetAll();
             PropSampler.ResetCooldown();
             PropHuntHud.ResetHudState();
+            PropHuntMenuPanel.ResetState();
             SwingWrongHitDebouncer.Reset();
-            PropHuntConfig.ClearSyncedOverrides();
-            PropWhitelist.Initialize();
 
             if (resetWorldSession)
             {
+                PropHuntConfig.ClearSyncedOverrides();
+                PropWhitelist.Initialize();
                 PropHuntState.ResetWorldSession();
             }
             else
             {
+                PropWhitelist.Initialize();
                 PropHuntState.ResetAllState();
             }
         }
@@ -130,7 +156,7 @@ namespace ValheimPropHunt
 
             if (args == null || args.Length == 0)
             {
-                respond("Usage: /ph <start [arena|random] | practice [hider|seeker] [arena] | stop | arenas | status | taunt | audit>");
+                respond("Usage: /ph <start [arena|random] | practice [hider|seeker] [arena] | stop | menu | mode <name> | preset <name> | kit <1-4|name> | vote <1-4> | set <key> <value> | reload | capture [radius] <name> [--save-only] | arenas | status | taunt | audit>");
                 return;
             }
 
@@ -239,6 +265,22 @@ namespace ValheimPropHunt
 
                 case "arenas":
                 {
+                    if (ZNet.instance != null && !ZNet.instance.IsServer())
+                    {
+                        IReadOnlyList<string> synced = PropHuntState.ServerAvailableArenas;
+                        if (synced != null && synced.Count > 0)
+                        {
+                            respond("Server arenas: " + string.Join(", ", synced));
+                        }
+                        else
+                        {
+                            respond("Requesting arena list from dedicated server...");
+                        }
+
+                        MatchStateMachine.RequestAdminCommand("arenas");
+                        return;
+                    }
+
                     List<string> arenas = MatchStateMachine.GetAvailableArenas();
                     respond("Available arenas: " + (arenas.Count > 0 ? string.Join(", ", arenas) : "(none)"));
                     return;
@@ -275,14 +317,210 @@ namespace ValheimPropHunt
                     return;
                 }
 
+                case "menu":
+                {
+                    if (GUIManager.IsHeadless())
+                    {
+                        respond("Prop Hunt menu UI is unavailable on headless servers.");
+                        return;
+                    }
+
+                    PropHuntMenuPanel.ToggleMenu();
+                    return;
+                }
+
+                case "vote":
+                {
+                    if (ZNet.instance == null || PropHuntState.CurrentPhase != PropHuntPhase.RoundEnd)
+                    {
+                        respond("Map voting is only active during the Round End screen.");
+                        return;
+                    }
+
+                    if (args.Length < 2 || !int.TryParse(args[1].Trim(), out int voteSlot) || voteSlot < 1 || voteSlot > 4)
+                    {
+                        respond("Usage: /ph vote <1-4>");
+                        return;
+                    }
+
+                    MatchStateMachine.SendMapVoteSelection(voteSlot - 1);
+                    respond($"Voted for map option #{voteSlot}.");
+                    return;
+                }
+
+                case "mode":
+                {
+                    if (ZNet.instance == null)
+                    {
+                        respond("Must be in a loaded world to change the match mode.");
+                        return;
+                    }
+
+                    if (args.Length < 2)
+                    {
+                        respond($"Current mode: {PropHuntConfig.EffectiveSelectedMatchMode.ToDisplayName()}. Usage: /ph mode <standard|infected|proproulette|doppelganger|tagswap|freezetag>");
+                        return;
+                    }
+
+                    MatchStateMachine.RequestAdminCommand(string.Join(" ", args));
+                    if (!ZNet.instance.IsServer())
+                    {
+                        respond("Sent /ph mode request to server.");
+                    }
+                    return;
+                }
+
+                case "preset":
+                {
+                    if (ZNet.instance == null)
+                    {
+                        respond("Must be in a loaded world to apply a rule preset.");
+                        return;
+                    }
+
+                    if (args.Length < 2)
+                    {
+                        respond("Usage: /ph preset <classic|partychaos|hardcore|nighthunt|tinyterror>");
+                        return;
+                    }
+
+                    MatchStateMachine.RequestAdminCommand(string.Join(" ", args));
+                    if (!ZNet.instance.IsServer())
+                    {
+                        respond("Sent /ph preset request to server.");
+                    }
+                    return;
+                }
+
+                case "kit":
+                {
+                    if (args.Length < 2)
+                    {
+                        SeekerWeaponStats cur = SeekerWeaponCatalog.GetStats(PropHuntState.LocalSeekerLoadout);
+                        string utilName = SeekerWeaponCatalog.GetUtilityDisplayName(PropHuntState.LocalSeekerUtility);
+                        respond($"Current Seeker Kit: {cur.DisplayName} | Utility: {utilName}. Usage: /ph kit <1-4|scout|warden|breaker|sweeper|frost|harpoon>");
+                        return;
+                    }
+
+                    string token = args[1].Trim().ToLowerInvariant();
+                    switch (token)
+                    {
+                        case "1":
+                        case "scout":
+                        case "scoutblade":
+                        case "knife":
+                            SeekerLoadoutService.SelectLoadout(Player.m_localPlayer, SeekerLoadoutClass.ScoutBlade);
+                            respond("Selected Seeker kit: Scout Blade.");
+                            return;
+                        case "2":
+                        case "warden":
+                        case "wardensword":
+                        case "sword":
+                            SeekerLoadoutService.SelectLoadout(Player.m_localPlayer, SeekerLoadoutClass.WardenSword);
+                            respond("Selected Seeker kit: Warden Sword.");
+                            return;
+                        case "3":
+                        case "breaker":
+                        case "breakermace":
+                        case "mace":
+                            SeekerLoadoutService.SelectLoadout(Player.m_localPlayer, SeekerLoadoutClass.BreakerMace);
+                            respond("Selected Seeker kit: Breaker Mace.");
+                            return;
+                        case "4":
+                        case "sweeper":
+                        case "sweeperpolearm":
+                        case "polearm":
+                        case "atgeir":
+                            SeekerLoadoutService.SelectLoadout(Player.m_localPlayer, SeekerLoadoutClass.SweeperPolearm);
+                            respond("Selected Seeker kit: Sweeper Polearm.");
+                            return;
+                        case "frost":
+                        case "bow":
+                        case "frosttagbow":
+                            SeekerLoadoutService.SelectUtility(Player.m_localPlayer, SeekerUtilityType.FrostTagBow);
+                            respond("Selected Seeker utility: Frost Tag Bow.");
+                            return;
+                        case "harpoon":
+                        case "spear":
+                        case "harpoontether":
+                            SeekerLoadoutService.SelectUtility(Player.m_localPlayer, SeekerUtilityType.HarpoonTether);
+                            respond("Selected Seeker utility: Harpoon Tether.");
+                            return;
+                        default:
+                            respond($"Unknown kit '{args[1]}'. Usage: /ph kit <1-4|scout|warden|breaker|sweeper|frost|harpoon>");
+                            return;
+                    }
+                }
+
+                case "reload":
+                {
+                    if (ZNet.instance == null)
+                    {
+                        respond("Must be in a loaded world to reload server config.");
+                        return;
+                    }
+
+                    MatchStateMachine.RequestAdminCommand("reload");
+                    if (!ZNet.instance.IsServer())
+                    {
+                        respond("Sent /ph reload request to server.");
+                    }
+                    return;
+                }
+
+                case "set":
+                {
+                    if (ZNet.instance == null)
+                    {
+                        respond("Must be in a loaded world to change match rules.");
+                        return;
+                    }
+
+                    if (args.Length < 2)
+                    {
+                        respond("Usage: /ph set <mode|weather|seekers|tierfilter|maxswaps|hiderjump|hidersprint|loadoutmode|roulettesec|mimics|infected|huntsec|prehidesec|autotaunt|forceautotaunt|whiff|airwhiff|autochain> [value]");
+                        return;
+                    }
+
+                    MatchStateMachine.RequestAdminCommand(string.Join(" ", args));
+                    if (!ZNet.instance.IsServer())
+                    {
+                        respond("Sent /ph set request to server.");
+                    }
+                    return;
+                }
+
+                case "capture":
+                {
+                    if (ZNet.instance == null)
+                    {
+                        respond("Must be in a loaded world to capture a base arena.");
+                        return;
+                    }
+
+                    MatchStateMachine.RequestAdminCommand(string.Join(" ", args));
+                    if (!ZNet.instance.IsServer())
+                    {
+                        respond("Sent /ph capture request to server.");
+                    }
+                    return;
+                }
+
                 case "audit":
                 {
+                    if (ZNet.instance != null && !ZNet.instance.IsServer())
+                    {
+                        MatchStateMachine.RequestAdminCommand("audit");
+                        respond("Sent /ph audit request to server.");
+                        return;
+                    }
+
                     respond(SkyArenaManager.RunLivePrefabAudit());
                     return;
                 }
 
                 default:
-                    respond("Unknown subcommand. Usage: /ph <start [arena|random] | practice [hider|seeker] [arena] | stop | arenas | status | taunt | audit>");
+                    respond("Unknown subcommand. Usage: /ph <start [arena|random] | practice [hider|seeker] [arena] | stop | menu | mode <name> | preset <name> | kit <1-4|name> | vote <1-4> | set <key> <value> | reload | capture [radius] <name> [--save-only] | arenas | status | taunt | audit>");
                     return;
             }
         }
@@ -290,7 +528,7 @@ namespace ValheimPropHunt
         private sealed class PropHuntConsoleCommand : ConsoleCommand
         {
             public override string Name => "ph";
-            public override string Help => "Valheim Prop Hunt commands: ph <start [arena|random] | practice [hider|seeker] [arena] | stop | arenas | status | taunt | audit>";
+            public override string Help => "Valheim Prop Hunt commands: ph <start [arena|random] | practice [hider|seeker] [arena] | stop | menu | mode <name> | preset <name> | kit <1-4|name> | vote <1-4> | set <key> <value> | reload | capture [radius] <name> [--save-only] | arenas | status | taunt | audit>";
             public override bool IsCheat => false;
 
             public override void Run(string[] args)
@@ -300,8 +538,59 @@ namespace ValheimPropHunt
 
             public override List<string> CommandOptionList()
             {
-                var options = new List<string> { "start", "start random", "practice hider", "practice seeker", "stop", "arenas", "status", "taunt", "audit" };
-                List<string> arenas = MatchStateMachine.GetAvailableArenas();
+                var options = new List<string>
+                {
+                    "start",
+                    "start random",
+                    "practice hider",
+                    "practice seeker",
+                    "stop",
+                    "menu",
+                    "mode standard",
+                    "mode infected",
+                    "mode proproulette",
+                    "mode doppelganger",
+                    "mode tagswap",
+                    "mode freezetag",
+                    "preset classic",
+                    "preset partychaos",
+                    "preset hardcore",
+                    "preset nighthunt",
+                    "preset tinyterror",
+                    "kit scout",
+                    "kit warden",
+                    "kit breaker",
+                    "kit sweeper",
+                    "kit frost",
+                    "kit harpoon",
+                    "reload",
+                    "vote 1",
+                    "vote 2",
+                    "vote 3",
+                    "vote 4",
+                    "set weather clearnoon",
+                    "set weather midnighttorchlight",
+                    "set tierfilter all",
+                    "set tierfilter smallonly",
+                    "set maxswaps -1",
+                    "set seekers 0",
+                    "set loadoutmode matchkits",
+                    "set hiderjump toggle",
+                    "set hidersprint toggle",
+                    "set infected toggle",
+                    "set huntsec 180",
+                    "set autotaunt 45",
+                    "set whiff 5",
+                    "set autochain toggle",
+                    "capture 28 CapturedBase",
+                    "arenas",
+                    "status",
+                    "taunt",
+                    "audit"
+                };
+                IReadOnlyList<string> arenas = (ZNet.instance != null && !ZNet.instance.IsServer() && PropHuntState.ServerAvailableArenas.Count > 0)
+                    ? PropHuntState.ServerAvailableArenas
+                    : MatchStateMachine.GetAvailableArenas();
                 for (int i = 0; i < arenas.Count; i++)
                 {
                     options.Add($"start {arenas[i]}");

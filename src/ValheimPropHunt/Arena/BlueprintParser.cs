@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Text;
 
 namespace ValheimPropHunt.Arena
 {
@@ -162,6 +163,721 @@ namespace ValheimPropHunt.Arena
             }
 
             return Parse(File.ReadAllText(filePath));
+        }
+
+        public static string SanitizeArenaName(string rawName)
+        {
+            const string fallback = "CapturedBase";
+            const int maxLength = 40;
+
+            if (string.IsNullOrWhiteSpace(rawName))
+            {
+                return fallback;
+            }
+
+            string trimmed = rawName.Trim();
+            var sb = new StringBuilder(Math.Min(trimmed.Length, maxLength));
+
+            for (int i = 0; i < trimmed.Length && sb.Length < maxLength; i++)
+            {
+                char c = trimmed[i];
+                bool isAsciiAlphaNum =
+                    (c >= 'a' && c <= 'z') ||
+                    (c >= 'A' && c <= 'Z') ||
+                    (c >= '0' && c <= '9');
+
+                if (isAsciiAlphaNum)
+                {
+                    sb.Append(c);
+                }
+                else if (c == '_' || c == '-')
+                {
+                    if (sb.Length > 0 && sb[sb.Length - 1] != c)
+                    {
+                        sb.Append(c);
+                    }
+                }
+                else if (char.IsWhiteSpace(c))
+                {
+                    if (sb.Length > 0 && sb[sb.Length - 1] != '_' && sb[sb.Length - 1] != '-')
+                    {
+                        sb.Append('_');
+                    }
+                }
+            }
+
+            int end = sb.Length;
+            while (end > 0 && (sb[end - 1] == '_' || sb[end - 1] == '-'))
+            {
+                end--;
+            }
+
+            if (end <= 0)
+            {
+                return fallback;
+            }
+
+            return sb.ToString(0, end);
+        }
+
+        public static string Serialize(BlueprintDefinition definition)
+        {
+            if (definition == null)
+            {
+                throw new ArgumentNullException(nameof(definition));
+            }
+
+            var sb = new StringBuilder(1024);
+            sb.Append("#Name:").Append(SanitizeHeaderValue(definition.Name)).Append('\n');
+            sb.Append("#Creator:").Append(SanitizeHeaderValue(definition.Creator)).Append('\n');
+            sb.Append("#Description:").Append(SanitizeHeaderValue(definition.Description)).Append('\n');
+            sb.Append("#Category:").Append(SanitizeHeaderValue(definition.Category)).Append('\n');
+
+            if (!string.IsNullOrWhiteSpace(definition.CenterPiece))
+            {
+                sb.Append("#CenterPiece:").Append(SanitizeHeaderValue(definition.CenterPiece)).Append('\n');
+            }
+
+            if (definition.SnapPoints.Count > 0)
+            {
+                sb.Append("#SnapPoints\n");
+                for (int i = 0; i < definition.SnapPoints.Count; i++)
+                {
+                    BlueprintSnapPoint snap = definition.SnapPoints[i];
+                    if (snap == null)
+                    {
+                        continue;
+                    }
+
+                    BlueprintQuaternion rot = NormalizeOrIdentity(snap.Rotation);
+                    sb.Append(FormatFloat(SanitizeFinite(snap.Position.X, 0f))).Append(';')
+                      .Append(FormatFloat(SanitizeFinite(snap.Position.Y, 0f))).Append(';')
+                      .Append(FormatFloat(SanitizeFinite(snap.Position.Z, 0f))).Append(';')
+                      .Append(FormatFloat(rot.X)).Append(';')
+                      .Append(FormatFloat(rot.Y)).Append(';')
+                      .Append(FormatFloat(rot.Z)).Append(';')
+                      .Append(FormatFloat(rot.W)).Append(';')
+                      .Append(SanitizeCellValue(snap.Name)).Append('\n');
+                }
+            }
+
+            sb.Append("#Pieces\n");
+            for (int i = 0; i < definition.Pieces.Count; i++)
+            {
+                BlueprintPiece piece = definition.Pieces[i];
+                if (piece == null || string.IsNullOrWhiteSpace(piece.Prefab))
+                {
+                    continue;
+                }
+
+                string prefab = SanitizeCellValue(piece.Prefab);
+                if (string.IsNullOrEmpty(prefab))
+                {
+                    continue;
+                }
+
+                string category = SanitizeCellValue(piece.Category);
+                string info = SanitizeCellValue(piece.AdditionalInfo);
+                BlueprintQuaternion rot = NormalizeOrIdentity(piece.Rotation);
+
+                float sx = SanitizeFinite(piece.Scale.X, 1f);
+                float sy = SanitizeFinite(piece.Scale.Y, 1f);
+                float sz = SanitizeFinite(piece.Scale.Z, 1f);
+                if (sx == 0f && sy == 0f && sz == 0f)
+                {
+                    sx = 1f;
+                    sy = 1f;
+                    sz = 1f;
+                }
+
+                float chance = Clamp01(SanitizeFinite(piece.Chance, 1f));
+                string group = SanitizeCellValue(piece.ChanceGroup);
+                string chanceToken = string.IsNullOrEmpty(group)
+                    ? FormatFloat(chance)
+                    : (FormatFloat(chance) + "_" + group);
+
+                sb.Append(prefab).Append(';')
+                  .Append(category).Append(';')
+                  .Append(FormatFloat(SanitizeFinite(piece.Position.X, 0f))).Append(';')
+                  .Append(FormatFloat(SanitizeFinite(piece.Position.Y, 0f))).Append(';')
+                  .Append(FormatFloat(SanitizeFinite(piece.Position.Z, 0f))).Append(';')
+                  .Append(FormatFloat(rot.X)).Append(';')
+                  .Append(FormatFloat(rot.Y)).Append(';')
+                  .Append(FormatFloat(rot.Z)).Append(';')
+                  .Append(FormatFloat(rot.W)).Append(';')
+                  .Append(info).Append(';')
+                  .Append(FormatFloat(sx)).Append(';')
+                  .Append(FormatFloat(sy)).Append(';')
+                  .Append(FormatFloat(sz)).Append(';')
+                  .Append(chanceToken).Append(';')
+                  .Append(group).Append('\n');
+            }
+
+            return sb.ToString();
+        }
+
+        public static bool IsFloorLikePrefab(string prefab)
+        {
+            if (string.IsNullOrWhiteSpace(prefab))
+            {
+                return false;
+            }
+
+            return prefab.IndexOf("floor", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        public static BlueprintDefinition BuildCapturedArenaDefinition(
+            string arenaName,
+            string creatorName,
+            IReadOnlyList<BlueprintPiece> relativeCapturedPieces)
+        {
+            const float paddingMeters = 4f;
+            const int minHalfExtent = 10;
+            const int maxHalfExtent = 46;
+            const float interiorMargin = 1.5f;
+            const float baseplateY = -0.05f;
+            const float floorCoverageRadiusSq = 1.6f * 1.6f;
+            const float minSpawnSeparation = 12f;
+
+            string cleanName = SanitizeArenaName(arenaName);
+            string cleanCreator = string.IsNullOrWhiteSpace(creatorName)
+                ? "ValheimPropHunt"
+                : SanitizeHeaderValue(creatorName);
+
+            var validInputs = new List<BlueprintPiece>();
+            if (relativeCapturedPieces != null)
+            {
+                for (int i = 0; i < relativeCapturedPieces.Count; i++)
+                {
+                    BlueprintPiece p = relativeCapturedPieces[i];
+                    if (p == null || string.IsNullOrWhiteSpace(p.Prefab))
+                    {
+                        continue;
+                    }
+
+                    if (!IsFinite(p.Position.X) || !IsFinite(p.Position.Y) || !IsFinite(p.Position.Z))
+                    {
+                        continue;
+                    }
+
+                    validInputs.Add(p);
+                }
+            }
+
+            int minX = -minHalfExtent;
+            int maxX = minHalfExtent;
+            int minZ = -minHalfExtent;
+            int maxZ = minHalfExtent;
+
+            if (validInputs.Count > 0)
+            {
+                float rawMinX = float.MaxValue;
+                float rawMaxX = float.MinValue;
+                float rawMinZ = float.MaxValue;
+                float rawMaxZ = float.MinValue;
+
+                for (int i = 0; i < validInputs.Count; i++)
+                {
+                    BlueprintVector3 pos = validInputs[i].Position;
+                    if (pos.X < rawMinX) rawMinX = pos.X;
+                    if (pos.X > rawMaxX) rawMaxX = pos.X;
+                    if (pos.Z < rawMinZ) rawMinZ = pos.Z;
+                    if (pos.Z > rawMaxZ) rawMaxZ = pos.Z;
+                }
+
+                minX = ClampInt(FloorToEven(rawMinX - paddingMeters), -maxHalfExtent, -minHalfExtent);
+                maxX = ClampInt(CeilToEven(rawMaxX + paddingMeters), minHalfExtent, maxHalfExtent);
+                minZ = ClampInt(FloorToEven(rawMinZ - paddingMeters), -maxHalfExtent, -minHalfExtent);
+                maxZ = ClampInt(CeilToEven(rawMaxZ + paddingMeters), minHalfExtent, maxHalfExtent);
+            }
+
+            float innerMinX = minX + interiorMargin;
+            float innerMaxX = maxX - interiorMargin;
+            float innerMinZ = minZ + interiorMargin;
+            float innerMaxZ = maxZ - interiorMargin;
+
+            var preservedPieces = new List<BlueprintPiece>(validInputs.Count);
+            var capturedFloors = new List<BlueprintPiece>();
+            var capturedObstacles = new List<BlueprintPiece>();
+
+            for (int i = 0; i < validInputs.Count; i++)
+            {
+                BlueprintPiece src = validInputs[i];
+                float px = ClampFloat(src.Position.X, innerMinX, innerMaxX);
+                float py = src.Position.Y;
+                float pz = ClampFloat(src.Position.Z, innerMinZ, innerMaxZ);
+
+                float sx = SanitizeFinite(src.Scale.X, 1f);
+                float sy = SanitizeFinite(src.Scale.Y, 1f);
+                float sz = SanitizeFinite(src.Scale.Z, 1f);
+                if (sx <= 0f || sy <= 0f || sz <= 0f)
+                {
+                    sx = 1f;
+                    sy = 1f;
+                    sz = 1f;
+                }
+
+                var clone = new BlueprintPiece
+                {
+                    Prefab = src.Prefab.Trim(),
+                    Category = string.IsNullOrWhiteSpace(src.Category) ? "Captured" : src.Category.Trim(),
+                    Position = new BlueprintVector3(px, py, pz),
+                    Rotation = NormalizeOrIdentity(src.Rotation),
+                    AdditionalInfo = src.AdditionalInfo ?? string.Empty,
+                    Scale = new BlueprintVector3(sx, sy, sz),
+                    Chance = src.Chance > 0f ? Clamp01(SanitizeFinite(src.Chance, 1f)) : 1f,
+                    ChanceGroup = src.ChanceGroup ?? string.Empty,
+                    ColumnCount = 15
+                };
+
+                preservedPieces.Add(clone);
+                if (IsFloorLikePrefab(clone.Prefab))
+                {
+                    capturedFloors.Add(clone);
+                }
+                else
+                {
+                    capturedObstacles.Add(clone);
+                }
+            }
+
+            var definition = new BlueprintDefinition
+            {
+                Name = cleanName,
+                Creator = cleanCreator,
+                Description = $"Captured base arena ({maxX - minX}x{maxZ - minZ}m, {preservedPieces.Count} captured pieces) with solid sky baseplate and 8m anti-escape perimeter.",
+                Category = "PropHuntArena",
+                CenterPiece = "stone_floor_2x2"
+            };
+
+            // 1. Full continuous stone_floor_2x2 courtyard baseplate at Y = -0.05f so non-grid-aligned
+            //    buildings, rotated floors, and 1x1 tiles can never leave sky-void gaps at Y = 5600m.
+            for (int gx = minX + 1; gx <= maxX - 1; gx += 2)
+            {
+                for (int gz = minZ + 1; gz <= maxZ - 1; gz += 2)
+                {
+                    definition.Pieces.Add(new BlueprintPiece
+                    {
+                        Prefab = "stone_floor_2x2",
+                        Category = "Building",
+                        Position = new BlueprintVector3(gx, baseplateY, gz),
+                        Rotation = BlueprintQuaternion.Identity,
+                        Scale = BlueprintVector3.One,
+                        Chance = 1f,
+                        ColumnCount = 15
+                    });
+                }
+            }
+
+            // 2. Gap-free 8m anti-escape perimeter walls (Y = 1, 3, 5, 7) + corner stone pillars.
+            var rotNS = BlueprintQuaternion.Identity;
+            var rotWE = new BlueprintQuaternion(0f, 0.7071068f, 0f, 0.7071068f);
+
+            for (int rowY = 1; rowY <= 7; rowY += 2)
+            {
+                // South (z = minZ) and North (z = maxZ) walls along X
+                EmitPerimeterEdge(definition.Pieces, minX, maxX, minZ, rowY, alongX: true, rotNS);
+                EmitPerimeterEdge(definition.Pieces, minX, maxX, maxZ, rowY, alongX: true, rotNS);
+
+                // West (x = minX) and East (x = maxX) walls along Z
+                EmitPerimeterEdge(definition.Pieces, minZ, maxZ, minX, rowY, alongX: false, rotWE);
+                EmitPerimeterEdge(definition.Pieces, minZ, maxZ, maxX, rowY, alongX: false, rotWE);
+            }
+
+            // Corner pillars sealing the four wall intersections across all 8m height.
+            float[] cornerXs = { minX + 0.5f, maxX - 0.5f };
+            float[] cornerZs = { minZ + 0.5f, maxZ - 0.5f };
+            for (int ix = 0; ix < cornerXs.Length; ix++)
+            {
+                for (int iz = 0; iz < cornerZs.Length; iz++)
+                {
+                    for (int rowY = 1; rowY <= 7; rowY += 2)
+                    {
+                        definition.Pieces.Add(new BlueprintPiece
+                        {
+                            Prefab = "stone_pillar",
+                            Category = "Building",
+                            Position = new BlueprintVector3(cornerXs[ix], rowY, cornerZs[iz]),
+                            Rotation = BlueprintQuaternion.Identity,
+                            Scale = BlueprintVector3.One,
+                            Chance = 1f,
+                            ColumnCount = 15
+                        });
+                    }
+                }
+            }
+
+            // 3. Preserve all valid captured pieces inside the enclosed interior.
+            for (int i = 0; i < preservedPieces.Count; i++)
+            {
+                definition.Pieces.Add(preservedPieces[i]);
+            }
+
+            // 4. Choose HiderSpawn & SeekerSpawn >= 12m apart on clear floor tiles facing (0, 0, 0).
+            AddCapturedArenaSpawns(
+                definition,
+                minX,
+                maxX,
+                minZ,
+                maxZ,
+                capturedFloors,
+                capturedObstacles,
+                floorCoverageRadiusSq,
+                minSpawnSeparation);
+
+            return definition;
+        }
+
+        private static bool HasGroundFloorCoverage(
+            List<BlueprintPiece> capturedFloors,
+            float gx,
+            float gz,
+            float radiusSq,
+            out float floorY)
+        {
+            floorY = 0f;
+            bool found = false;
+            float bestDistSq = float.MaxValue;
+
+            for (int i = 0; i < capturedFloors.Count; i++)
+            {
+                BlueprintVector3 pos = capturedFloors[i].Position;
+                if (pos.Y < -0.6f || pos.Y > 0.6f)
+                {
+                    continue;
+                }
+
+                float dx = pos.X - gx;
+                float dz = pos.Z - gz;
+                float distSq = dx * dx + dz * dz;
+                if (distSq <= radiusSq && distSq < bestDistSq)
+                {
+                    bestDistSq = distSq;
+                    floorY = pos.Y;
+                    found = true;
+                }
+            }
+
+            return found;
+        }
+
+        private static void EmitPerimeterEdge(
+            List<BlueprintPiece> pieces,
+            int start,
+            int end,
+            float fixedCoord,
+            int rowY,
+            bool alongX,
+            BlueprintQuaternion rotation)
+        {
+            int cursor = start;
+            while (cursor + 4 <= end)
+            {
+                float center = cursor + 2f;
+                pieces.Add(new BlueprintPiece
+                {
+                    Prefab = "stone_wall_4x2",
+                    Category = "Building",
+                    Position = alongX
+                        ? new BlueprintVector3(center, rowY, fixedCoord)
+                        : new BlueprintVector3(fixedCoord, rowY, center),
+                    Rotation = rotation,
+                    Scale = BlueprintVector3.One,
+                    Chance = 1f,
+                    ColumnCount = 15
+                });
+                cursor += 4;
+            }
+
+            // If edge length is an odd multiple of 2m (remainder == 2m), seal cleanly with stacked stone_wall_2x1.
+            if (cursor < end)
+            {
+                float center = cursor + 1f;
+                float[] subRows = { rowY - 0.5f, rowY + 0.5f };
+                for (int r = 0; r < subRows.Length; r++)
+                {
+                    pieces.Add(new BlueprintPiece
+                    {
+                        Prefab = "stone_wall_2x1",
+                        Category = "Building",
+                        Position = alongX
+                            ? new BlueprintVector3(center, subRows[r], fixedCoord)
+                            : new BlueprintVector3(fixedCoord, subRows[r], center),
+                        Rotation = rotation,
+                        Scale = BlueprintVector3.One,
+                        Chance = 1f,
+                        ColumnCount = 15
+                    });
+                }
+            }
+        }
+
+        private struct SpawnTileCandidate
+        {
+            public float X;
+            public float Y;
+            public float Z;
+            public float Clearance;
+        }
+
+        private static void AddCapturedArenaSpawns(
+            BlueprintDefinition definition,
+            int minX,
+            int maxX,
+            int minZ,
+            int maxZ,
+            List<BlueprintPiece> capturedFloors,
+            List<BlueprintPiece> capturedObstacles,
+            float floorCoverageRadiusSq,
+            float minSeparation)
+        {
+            var allCandidates = new List<SpawnTileCandidate>();
+            int spawnMinX = minX + 3;
+            int spawnMaxX = maxX - 3;
+            int spawnMinZ = minZ + 3;
+            int spawnMaxZ = maxZ - 3;
+
+            for (int gx = spawnMinX; gx <= spawnMaxX; gx += 2)
+            {
+                for (int gz = spawnMinZ; gz <= spawnMaxZ; gz += 2)
+                {
+                    float floorY = HasGroundFloorCoverage(capturedFloors, gx, gz, floorCoverageRadiusSq, out float capY)
+                        ? capY
+                        : 0f;
+
+                    float minObsDistSq = 36f; // cap clearance at 6m
+                    for (int i = 0; i < capturedObstacles.Count; i++)
+                    {
+                        BlueprintVector3 obs = capturedObstacles[i].Position;
+                        if (obs.Y < floorY - 0.35f || obs.Y > floorY + 2.5f)
+                        {
+                            continue;
+                        }
+
+                        float dx = obs.X - gx;
+                        float dz = obs.Z - gz;
+                        float dSq = dx * dx + dz * dz;
+                        if (dSq < minObsDistSq)
+                        {
+                            minObsDistSq = dSq;
+                        }
+                    }
+
+                    allCandidates.Add(new SpawnTileCandidate
+                    {
+                        X = gx,
+                        Y = Math.Max(0.25f, floorY + 0.25f),
+                        Z = gz,
+                        Clearance = (float)Math.Sqrt(minObsDistSq)
+                    });
+                }
+            }
+
+            List<SpawnTileCandidate> pool = SelectBoundedSpawnPool(allCandidates);
+
+            float minSepSq = minSeparation * minSeparation;
+            bool foundPair = false;
+            float bestScore = float.NegativeInfinity;
+            SpawnTileCandidate bestSeeker = default;
+            SpawnTileCandidate bestHider = default;
+
+            for (int i = 0; i < pool.Count; i++)
+            {
+                SpawnTileCandidate a = pool[i];
+                for (int j = i + 1; j < pool.Count; j++)
+                {
+                    SpawnTileCandidate b = pool[j];
+                    float dx = b.X - a.X;
+                    float dz = b.Z - a.Z;
+                    float distSq = dx * dx + dz * dz;
+                    if (distSq < minSepSq)
+                    {
+                        continue;
+                    }
+
+                    float dist = (float)Math.Sqrt(distSq);
+                    float clearA = Math.Min(a.Clearance, 3.0f);
+                    float clearB = Math.Min(b.Clearance, 3.0f);
+                    float bothClearBonus = (a.Clearance >= 1.5f && b.Clearance >= 1.5f) ? 20f : 0f;
+                    float score = bothClearBonus + (clearA + clearB) * 10f - Math.Abs(dist - 22f) * 0.15f;
+
+                    if (score > bestScore)
+                    {
+                        bestScore = score;
+                        foundPair = true;
+                        if (a.X <= b.X)
+                        {
+                            bestSeeker = a;
+                            bestHider = b;
+                        }
+                        else
+                        {
+                            bestSeeker = b;
+                            bestHider = a;
+                        }
+                    }
+                }
+            }
+
+            if (!foundPair)
+            {
+                bestSeeker = new SpawnTileCandidate { X = Math.Max(spawnMinX, -7f), Y = 0.25f, Z = 0f, Clearance = 2f };
+                bestHider = new SpawnTileCandidate { X = Math.Min(spawnMaxX, 7f), Y = 0.25f, Z = 0f, Clearance = 2f };
+            }
+
+            definition.SnapPoints.Add(new BlueprintSnapPoint
+            {
+                Name = "HiderSpawn",
+                Position = new BlueprintVector3(bestHider.X, bestHider.Y, bestHider.Z),
+                Rotation = CreateLookTowardOriginRotation(bestHider.X, bestHider.Z)
+            });
+
+            definition.SnapPoints.Add(new BlueprintSnapPoint
+            {
+                Name = "SeekerSpawn",
+                Position = new BlueprintVector3(bestSeeker.X, bestSeeker.Y, bestSeeker.Z),
+                Rotation = CreateLookTowardOriginRotation(bestSeeker.X, bestSeeker.Z)
+            });
+        }
+
+        private static List<SpawnTileCandidate> SelectBoundedSpawnPool(List<SpawnTileCandidate> allCandidates)
+        {
+            const int maxPerQuadrant = 40;
+            if (allCandidates.Count <= maxPerQuadrant * 4)
+            {
+                return allCandidates;
+            }
+
+            var quadrants = new List<SpawnTileCandidate>[4];
+            for (int q = 0; q < 4; q++)
+            {
+                quadrants[q] = new List<SpawnTileCandidate>();
+            }
+
+            for (int i = 0; i < allCandidates.Count; i++)
+            {
+                SpawnTileCandidate c = allCandidates[i];
+                int q = (c.X >= 0f ? 1 : 0) + (c.Z >= 0f ? 2 : 0);
+                quadrants[q].Add(c);
+            }
+
+            var pool = new List<SpawnTileCandidate>(maxPerQuadrant * 4);
+            for (int q = 0; q < 4; q++)
+            {
+                List<SpawnTileCandidate> list = quadrants[q];
+                list.Sort((a, b) =>
+                {
+                    int cmp = b.Clearance.CompareTo(a.Clearance);
+                    if (cmp != 0) return cmp;
+                    float distA = a.X * a.X + a.Z * a.Z;
+                    float distB = b.X * b.X + b.Z * b.Z;
+                    return distB.CompareTo(distA);
+                });
+
+                int take = Math.Min(list.Count, maxPerQuadrant);
+                for (int i = 0; i < take; i++)
+                {
+                    pool.Add(list[i]);
+                }
+            }
+
+            return pool;
+        }
+
+        private static BlueprintQuaternion CreateLookTowardOriginRotation(float x, float z)
+        {
+            float distSq = x * x + z * z;
+            if (distSq < 0.0001f)
+            {
+                return BlueprintQuaternion.Identity;
+            }
+
+            double yaw = Math.Atan2(-x, -z);
+            double half = yaw * 0.5;
+            return new BlueprintQuaternion(0f, (float)Math.Sin(half), 0f, (float)Math.Cos(half));
+        }
+
+        private static string SanitizeHeaderValue(string value)
+        {
+            if (string.IsNullOrEmpty(value))
+            {
+                return string.Empty;
+            }
+
+            return value.Replace('\r', ' ').Replace('\n', ' ').Trim();
+        }
+
+        private static string SanitizeCellValue(string value)
+        {
+            if (string.IsNullOrEmpty(value))
+            {
+                return string.Empty;
+            }
+
+            return value.Replace(';', ',').Replace('\r', ' ').Replace('\n', ' ').Trim();
+        }
+
+        private static BlueprintQuaternion NormalizeOrIdentity(BlueprintQuaternion q)
+        {
+            float qx = SanitizeFinite(q.X, 0f);
+            float qy = SanitizeFinite(q.Y, 0f);
+            float qz = SanitizeFinite(q.Z, 0f);
+            float qw = SanitizeFinite(q.W, 1f);
+            if (qx == 0f && qy == 0f && qz == 0f && qw == 0f)
+            {
+                return BlueprintQuaternion.Identity;
+            }
+
+            return new BlueprintQuaternion(qx, qy, qz, qw);
+        }
+
+        private static bool IsFinite(float v)
+        {
+            return !float.IsNaN(v) && !float.IsInfinity(v);
+        }
+
+        private static float SanitizeFinite(float v, float fallback)
+        {
+            if (!IsFinite(v))
+            {
+                return fallback;
+            }
+
+            return v == 0f ? 0f : v;
+        }
+
+        private static string FormatFloat(float v)
+        {
+            if (v == 0f)
+            {
+                return "0";
+            }
+
+            return v.ToString("R", CultureInfo.InvariantCulture);
+        }
+
+        private static int FloorToEven(float v)
+        {
+            return (int)Math.Floor(v / 2.0) * 2;
+        }
+
+        private static int CeilToEven(float v)
+        {
+            return (int)Math.Ceiling(v / 2.0) * 2;
+        }
+
+        private static int ClampInt(int value, int min, int max)
+        {
+            if (value < min) return min;
+            if (value > max) return max;
+            return value;
+        }
+
+        private static float ClampFloat(float value, float min, float max)
+        {
+            if (value < min) return min;
+            if (value > max) return max;
+            return value;
         }
 
         public static List<BlueprintPiece> ResolvePieces(BlueprintDefinition definition, Random rng = null)

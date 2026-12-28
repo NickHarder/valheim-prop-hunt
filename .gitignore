@@ -9,8 +9,9 @@ TestResults/
 .nuget/
 .tools/
 
-# Valheim server managed assemblies (downloaded locally / in CI)
+# Valheim server managed assemblies & local macOS modded profile
 .valheim-server/
+.valheim-macos-profile/
 Environment.props
 
 # OS & IDE files
@@ -18,3 +19,5 @@ Environment.props
 *.user
 .vs/
 .idea/
+__pycache__/
+*.pyc

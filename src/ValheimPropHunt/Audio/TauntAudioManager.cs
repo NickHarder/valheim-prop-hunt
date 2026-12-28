@@ -4,6 +4,7 @@ using UnityEngine;
 using ValheimPropHunt.Config;
 using ValheimPropHunt.Core;
 using ValheimPropHunt.Match;
+using ValheimPropHunt.UI;
 
 namespace ValheimPropHunt.Audio
 {
@@ -11,8 +12,17 @@ namespace ValheimPropHunt.Audio
     {
         private static readonly IReadOnlyList<string> TauntPrefabs = PropCatalog.VerifiedTauntPrefabs;
         private static readonly int[] TauntPrefabHashes = BuildTauntPrefabHashes();
+        private static readonly AnimationCurve SpatialRolloffCurve = new AnimationCurve(
+            new Keyframe(0f, 1f),
+            new Keyframe(3.5f, 0.90f),
+            new Keyframe(12f, 0.52f),
+            new Keyframe(25f, 0.22f),
+            new Keyframe(38f, 0.06f),
+            new Keyframe(48f, 0f));
 
         public static IReadOnlyList<string> RegisteredTauntPrefabs => PropCatalog.VerifiedTauntPrefabs;
+
+        public static event Action<long> OnServerTauntAccepted;
 
         private static readonly Dictionary<long, float> ServerLastTauntByPeer = new Dictionary<long, float>();
 
@@ -47,7 +57,8 @@ namespace ValheimPropHunt.Audio
             if (local == null ||
                 !PropHuntState.IsRoundActive ||
                 PropHuntState.GetRole(local) != PlayerRole.Hider ||
-                !PropHuntState.IsAlive(local))
+                !PropHuntState.IsAlive(local) ||
+                PropHuntState.IsPlayerPetrified(local))
             {
                 return false;
             }
@@ -109,26 +120,51 @@ namespace ValheimPropHunt.Audio
                 return;
             }
 
-            if (PropHuntState.GetRole(local) != PlayerRole.Hider || !PropHuntState.IsAlive(local))
+            if (PropHuntState.GetRole(local) != PlayerRole.Hider ||
+                !PropHuntState.IsAlive(local) ||
+                PropHuntState.IsPlayerPetrified(local))
             {
                 return;
             }
 
-            if (PropHuntState.IsActiveHunt && PropHuntConfig.EffectiveAutoTauntReminderSeconds > 0f)
+            bool inOverdrive = PropHuntState.IsHuntOverdrive;
+            float effectiveAutoInterval = inOverdrive
+                ? PropHuntConfig.EffectiveOverdriveTauntIntervalSeconds
+                : PropHuntConfig.EffectiveAutoTauntReminderSeconds;
+
+            if (!_climaxPulseTriggered &&
+                PropHuntState.IsActiveHunt &&
+                PropHuntConfig.EffectiveFinalClimaxPulseSeconds > 0f &&
+                PropHuntState.PhaseRemainingSec > 0.1f &&
+                PropHuntState.PhaseRemainingSec <= PropHuntConfig.EffectiveFinalClimaxPulseSeconds)
+            {
+                _climaxPulseTriggered = true;
+                _lastAutoTauntTime = Time.unscaledTime;
+                int idx = UnityEngine.Random.Range(0, TauntPrefabs.Count);
+                float pitch = UnityEngine.Random.Range(0.92f, 1.12f);
+                MatchStateMachine.SendTauntRequest(local.transform.position, idx, pitch);
+                local.Message(
+                    MessageHud.MessageType.Center,
+                    "HUNT OVERDRIVE! Sound pulse emitted!",
+                    0,
+                    null,
+                    false);
+            }
+            else if (PropHuntState.IsActiveHunt && effectiveAutoInterval > 0f)
             {
                 float now = Time.unscaledTime;
                 float lastActivity = Mathf.Max(Mathf.Max(_lastLocalTauntTime, _lastAutoTauntTime), _hiderRoundStartTime);
-                if (now - lastActivity >= PropHuntConfig.EffectiveAutoTauntReminderSeconds)
+                if (now - lastActivity >= effectiveAutoInterval)
                 {
                     _lastAutoTauntTime = now;
-                    if (PropHuntConfig.EffectiveForceAutoTaunt)
+                    if (PropHuntConfig.EffectiveForceAutoTaunt || inOverdrive)
                     {
                         int idx = UnityEngine.Random.Range(0, TauntPrefabs.Count);
                         float pitch = UnityEngine.Random.Range(0.92f, 1.12f);
                         MatchStateMachine.SendTauntRequest(local.transform.position, idx, pitch);
                         local.Message(
                             MessageHud.MessageType.TopLeft,
-                            "Auto-Taunt triggered!",
+                            inOverdrive ? "Overdrive pulse emitted!" : "Auto-Taunt triggered!",
                             0,
                             null,
                             false);
@@ -143,24 +179,6 @@ namespace ValheimPropHunt.Audio
                             true);
                     }
                 }
-            }
-
-            if (!_climaxPulseTriggered &&
-                PropHuntState.IsActiveHunt &&
-                PropHuntConfig.EffectiveFinalClimaxPulseSeconds > 0f &&
-                PropHuntState.PhaseRemainingSec > 0.1f &&
-                PropHuntState.PhaseRemainingSec <= PropHuntConfig.EffectiveFinalClimaxPulseSeconds)
-            {
-                _climaxPulseTriggered = true;
-                int idx = UnityEngine.Random.Range(0, TauntPrefabs.Count);
-                float pitch = UnityEngine.Random.Range(0.92f, 1.12f);
-                MatchStateMachine.SendTauntRequest(local.transform.position, idx, pitch);
-                local.Message(
-                    MessageHud.MessageType.Center,
-                    "Final 30s! Sound pulse emitted!",
-                    0,
-                    null,
-                    false);
             }
 
             if (IsUiBlockingInput())
@@ -188,7 +206,13 @@ namespace ValheimPropHunt.Audio
             float pitch = Mathf.Clamp(pkg.ReadSingle(), 0.75f, 1.35f);
 
             float now = Time.realtimeSinceStartup;
-            float minInterval = Mathf.Max(0.5f, PropHuntConfig.EffectiveTauntCooldownSeconds * 0.8f);
+            float baseInterval = PropHuntConfig.EffectiveTauntCooldownSeconds;
+            if (PropHuntState.IsHuntOverdrive)
+            {
+                baseInterval = Mathf.Min(baseInterval, PropHuntConfig.EffectiveOverdriveTauntIntervalSeconds);
+            }
+
+            float minInterval = Mathf.Max(0.5f, baseInterval * 0.8f);
             if (ServerLastTauntByPeer.TryGetValue(sender, out float prevTime) && now - prevTime < minInterval)
             {
                 return;
@@ -208,9 +232,10 @@ namespace ValheimPropHunt.Audio
                     if (zdo != null)
                     {
                         bool isAlive = zdo.GetBool(PropHuntState.HashAlive, true);
-                        bool invalidRole = PropHuntState.CurrentMode == MatchMode.Standard &&
+                        bool isPetrified = (zdo.GetInt(PropHuntState.HashPropFlags, 0) & PropHuntState.PropFlagPetrified) != 0;
+                        bool invalidRole = PropHuntState.CurrentMode.IsCompetitive() &&
                                            zdo.GetInt(PropHuntState.HashRole, 0) != (int)PlayerRole.Hider;
-                        if (!isAlive || invalidRole)
+                        if (!isAlive || isPetrified || invalidRole)
                         {
                             return;
                         }
@@ -225,6 +250,7 @@ namespace ValheimPropHunt.Audio
             }
 
             ServerLastTauntByPeer[sender] = now;
+            OnServerTauntAccepted?.Invoke(sender);
 
             int count = TauntPrefabs.Count;
             int safeIndex = count > 0 ? ((tauntIndex % count) + count) % count : 0;
@@ -247,6 +273,11 @@ namespace ValheimPropHunt.Audio
         }
 
         public static void PlaySpatialTauntAt(Vector3 worldPos, int tauntIndex, float pitch)
+        {
+            PlaySpatialTauntAt(worldPos, tauntIndex, pitch, 0.95f);
+        }
+
+        public static void PlaySpatialTauntAt(Vector3 worldPos, int tauntIndex, float pitch, float volume)
         {
             if (ZNetScene.instance == null)
             {
@@ -283,15 +314,16 @@ namespace ValheimPropHunt.Audio
                 source = instance.AddComponent<AudioSource>();
             }
 
-            ConfigureSpatialAudioSource(source, pitch);
+            float safeVolume = Mathf.Clamp01(volume);
+            ConfigureSpatialAudioSource(source, pitch, safeVolume);
 
             if (zsfx != null)
             {
                 zsfx.m_playOnAwake = false;
                 zsfx.m_minPitch = pitch;
                 zsfx.m_maxPitch = pitch;
-                zsfx.m_minVol = 0.95f;
-                zsfx.m_maxVol = 0.95f;
+                zsfx.m_minVol = safeVolume;
+                zsfx.m_maxVol = safeVolume;
                 if (zsfx.m_audioSource == null)
                 {
                     zsfx.m_audioSource = source;
@@ -342,7 +374,7 @@ namespace ValheimPropHunt.Audio
             return hashes;
         }
 
-        private static void ConfigureSpatialAudioSource(AudioSource source, float pitch)
+        private static void ConfigureSpatialAudioSource(AudioSource source, float pitch, float volume)
         {
             if (source == null)
             {
@@ -355,16 +387,20 @@ namespace ValheimPropHunt.Audio
             }
 
             source.spatialBlend = 1.0f;
-            source.rolloffMode = AudioRolloffMode.Linear;
-            source.minDistance = 4f;
-            source.maxDistance = 45f;
+            source.rolloffMode = AudioRolloffMode.Custom;
+            source.minDistance = 3.5f;
+            source.maxDistance = 48f;
+            source.dopplerLevel = 0f;
+            source.spread = 22f;
+            source.SetCustomCurve(AudioSourceCurveType.CustomRolloff, SpatialRolloffCurve);
             source.pitch = pitch;
-            source.volume = 0.95f;
+            source.volume = volume;
         }
 
         private static bool IsUiBlockingInput()
         {
-            return global::Console.IsVisible() ||
+            return PropHuntMenuPanel.IsMenuOpen ||
+                   global::Console.IsVisible() ||
                    TextInput.IsVisible() ||
                    Menu.IsVisible() ||
                    InventoryGui.IsVisible() ||

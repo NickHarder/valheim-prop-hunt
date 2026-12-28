@@ -295,8 +295,15 @@ namespace ValheimPropHunt.Combat
 
             PropColliderController.RestoreOriginalCollider(player);
 
+            if (player == Player.m_localPlayer)
+            {
+                SeekerLoadoutService.StripTemporaryKitItems(player);
+                ForcedPvpPatches.ResetFrostSlow();
+            }
+
             PropHuntState.SetDisguiseHash(player, 0);
             PropHuntState.SetPositionLocked(player, false);
+            PropHuntState.SetPlayerPetrified(player, false);
             PropHuntState.SetHoverText(player, string.Empty);
             PropHuntState.SetRole(player, PlayerRole.Spectator);
             PropHuntState.SetAlive(player, false);
@@ -421,6 +428,7 @@ namespace ValheimPropHunt.Combat
 
             PropHuntState.SetRole(player, PlayerRole.Seeker);
             PropHuntState.SetAlive(player, true);
+            PropHuntState.SetPlayerPetrified(player, false);
             ExitSpectatorMode(player, cancelInfected: false);
 
             float seekerHp = PropHuntConfig.EffectiveSeekerBaseHp;
@@ -433,10 +441,15 @@ namespace ValheimPropHunt.Combat
                 : (PropHuntState.ArenaOrigin + Vector3.up * 2f);
             CharacterSnapshotService.WarpPlayerImmediate(player, spawnPos, player.transform.rotation);
 
+            SeekerLoadoutService.ApplySeekerLoadout(player);
+            ForcedPvpPatches.ResetFrostSlow();
             ForcedPvpPatches.EnsureLocalPvp(true);
+            string convertedMsg = PropHuntState.CurrentMode == MatchMode.TagSwap
+                ? "Tag Swap! You are now the SEEKER!"
+                : "Infected! You are now a Seeker!";
             player.Message(
                 MessageHud.MessageType.Center,
-                "Infected! You are now a Seeker!",
+                convertedMsg,
                 0,
                 null,
                 true);
@@ -493,6 +506,52 @@ namespace ValheimPropHunt.Combat
                 return true;
             }
 
+            PlayerRole role = PropHuntState.GetRole(__instance);
+            MatchMode mode = PropHuntState.CurrentMode;
+            bool isFreezeTagHider = PropHuntState.IsActiveHunt &&
+                                    mode == MatchMode.FreezeTag &&
+                                    role == PlayerRole.Hider;
+
+            if (isFreezeTagHider)
+            {
+                __instance.GetSEMan()?.RemoveAllStatusEffects(true);
+
+                if (__instance != Player.m_localPlayer)
+                {
+                    return false;
+                }
+
+                string frozenDisguiseLabel = ResolveDisguiseLabel(__instance);
+                long frozenKillerId = s_lastSeekerAttackerId;
+                s_lastSeekerAttackerId = 0L;
+
+                __instance.SetHealth(1f);
+                PropHuntState.SetAlive(__instance, true);
+                PropHuntState.SetPlayerPetrified(__instance, true);
+                PropHuntState.SetPositionLocked(__instance, true);
+                PropOrbitCameraPatches.ApplyBodyLockConstraints(__instance, true);
+
+                if (__instance.m_body != null && !__instance.m_body.isKinematic)
+                {
+                    Vector3 vel = __instance.m_body.linearVelocity;
+                    __instance.m_body.linearVelocity = new Vector3(0f, vel.y, 0f);
+                }
+
+                MatchStateMachine.NotifyPlayerEliminated(
+                    __instance.GetPlayerID(),
+                    __instance.GetPlayerName(),
+                    frozenKillerId,
+                    frozenDisguiseLabel);
+
+                __instance.Message(
+                    MessageHud.MessageType.Center,
+                    "PETRIFIED! Stay put — a Hider standing near you for 2s will rescue you!",
+                    0,
+                    null,
+                    true);
+                return false;
+            }
+
             string disguiseLabel = ResolveDisguiseLabel(__instance);
 
             DisguiseVisualController.ClearDisguise(__instance);
@@ -506,9 +565,9 @@ namespace ValheimPropHunt.Combat
 
             PropHuntState.SetDisguiseHash(__instance, 0);
             PropHuntState.SetPositionLocked(__instance, false);
+            PropHuntState.SetPlayerPetrified(__instance, false);
             PropHuntState.SetHoverText(__instance, string.Empty);
 
-            PlayerRole role = PropHuntState.GetRole(__instance);
             if (role == PlayerRole.Hider)
             {
                 long killerId = s_lastSeekerAttackerId;
@@ -516,7 +575,11 @@ namespace ValheimPropHunt.Combat
                 PropHuntState.SetAlive(__instance, false);
                 MatchStateMachine.NotifyPlayerEliminated(__instance.GetPlayerID(), __instance.GetPlayerName(), killerId, disguiseLabel);
 
-                if (PropHuntConfig.EffectiveInfectedMode && PropHuntState.IsActiveHunt)
+                bool convertToSeeker = PropHuntState.IsActiveHunt &&
+                                       (mode == MatchMode.TagSwap ||
+                                        mode == MatchMode.Infected ||
+                                        PropHuntConfig.EffectiveInfectedMode);
+                if (convertToSeeker)
                 {
                     EnterSpectatorMode(__instance);
                     if (s_infectedCoroutine != null)
@@ -525,9 +588,12 @@ namespace ValheimPropHunt.Combat
                     }
 
                     s_infectedCoroutine = __instance.StartCoroutine(InfectedConversionRoutine(__instance));
+                    string convertNotice = mode == MatchMode.TagSwap
+                        ? "Tagged! Swapping to Seeker in 3s..."
+                        : "Eliminated! Converting to Seeker in 3s...";
                     __instance.Message(
                         MessageHud.MessageType.Center,
-                        "Eliminated! Converting to Seeker in 3s...",
+                        convertNotice,
                         0,
                         null,
                         true);
