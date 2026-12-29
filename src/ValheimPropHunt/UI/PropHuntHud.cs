@@ -88,14 +88,20 @@ namespace ValheimPropHunt.UI
         private static string _cachedForsakenKeyLabel;
         private static KeyCode _lastLateJoinMenuKey = KeyCode.None;
 
-        // Dirty-state caches for HUD status pill (Forsaken Surge / Mead Buff / Wisplight Shroud / Portal CD)
+        // Dirty-state caches for HUD status pill (Forsaken Surge / Mead Buff / Wisplight Shroud / Portal CD / Guess Who)
         private static bool _lastPillWisp;
+        private static PlayerRole _lastPillRole = (PlayerRole)(-1);
         private static int _lastPillForsakenMode = -1; // 0=none, 1=charging, 2=ready, 3=active
         private static int _lastPillForsakenValue = -1;
         private static KeyCode _lastPillForsakenKey = KeyCode.None;
         private static int _lastPillMeadTenths = -1;
         private static bool _lastPillMeadIsLightfoot;
         private static int _lastPillPortalSec = -1;
+        private static bool _lastPillGuessWho;
+        private static int _lastPillGwCompleted = -1;
+        private static int _lastPillGwTotal = -1;
+        private static int _lastPillGwSwapTenths = -1;
+        private static KeyCode _lastPillGwKey = KeyCode.None;
 
         // Dirty-state caches for HUD texts
         private static int _lastBlindfoldSec = -1;
@@ -680,7 +686,13 @@ namespace ValheimPropHunt.UI
                             string menuStr = GetCachedKeyLabel(ref _cachedMenuKey, ref _cachedMenuKeyLabel, menuKey);
 
                             ControlsHintSb.Clear();
-                            if (mode == MatchMode.PropRoulette && phase == PropHuntPhase.ActiveHunt)
+                            if (mode == MatchMode.GuessWho)
+                            {
+                                ControlsHintSb.Append('[');
+                                ControlsHintSb.Append(disguiseStr);
+                                ControlsHintSb.Append("] Body-Swap  [E] Rune Task");
+                            }
+                            else if (mode == MatchMode.PropRoulette && phase == PropHuntPhase.ActiveHunt)
                             {
                                 ControlsHintSb.Append("Morph in ");
                                 ControlsHintSb.Append(morphSec);
@@ -1026,7 +1038,7 @@ namespace ValheimPropHunt.UI
                 string menuKeyLabel = GetCachedKeyLabel(ref _cachedMenuKey, ref _cachedMenuKeyLabel, menuKey);
                 local.Message(
                     MessageHud.MessageType.TopLeft,
-                    $"Valheim Prop Hunt v1.4 ready! Press [{menuKeyLabel}] for Quick Start, Bots, Loadouts & Rules",
+                    $"Valheim Prop Hunt v1.5 ready! Press [{menuKeyLabel}] for Quick Start, Bots, Loadouts & Rules",
                     0,
                     null,
                     false);
@@ -1164,6 +1176,7 @@ namespace ValheimPropHunt.UI
             }
 
             bool isActiveHunt = phase == PropHuntPhase.ActiveHunt;
+            bool isRoundActive = phase == PropHuntPhase.PreHide || isActiveHunt;
             bool isAliveCombatant = local != null &&
                                     (localRole == PlayerRole.Hider || localRole == PlayerRole.Seeker) &&
                                     PropHuntState.IsAlive(local);
@@ -1180,7 +1193,7 @@ namespace ValheimPropHunt.UI
                     forsakenMode = 3;
                     forsakenVal = Mathf.Max(1, Mathf.RoundToInt(PropHuntState.LocalForsakenActiveRemaining * 10f));
                 }
-                else if (PropHuntState.LocalForsakenCharge >= 99.5f)
+                else if (PropHuntState.LocalForsakenCharge >= PropHuntState.ForsakenReadyThreshold)
                 {
                     forsakenMode = 2;
                     forsakenVal = 100;
@@ -1201,14 +1214,31 @@ namespace ValheimPropHunt.UI
                 ? Mathf.CeilToInt(PropHuntState.LocalPortalCooldownRemaining)
                 : 0;
 
-            bool anyVisible = showWisp || forsakenMode != 0 || meadTenths > 0 || portalSec > 0;
+            bool showGuessWho = isRoundActive &&
+                                isAliveCombatant &&
+                                mode == MatchMode.GuessWho &&
+                                localRole == PlayerRole.Hider;
+            int gwTotal = 0;
+            int gwCompleted = 0;
+            int gwSwapTenths = 0;
+            KeyCode gwKey = PropHuntConfig.DisguiseKey != null ? PropHuntConfig.DisguiseKey.Value : KeyCode.G;
+            if (showGuessWho)
+            {
+                gwTotal = PropHuntState.LocalGuessWhoTasksTotal > 0 ? PropHuntState.LocalGuessWhoTasksTotal : 3;
+                gwCompleted = Mathf.Clamp(PropHuntState.LocalGuessWhoTasksCompleted, 0, gwTotal);
+                gwSwapTenths = PropHuntState.LocalGuessWhoSwapCooldownRemaining > 0.05f
+                    ? Mathf.Max(1, Mathf.RoundToInt(PropHuntState.LocalGuessWhoSwapCooldownRemaining * 10f))
+                    : 0;
+            }
+
+            bool anyVisible = showWisp || forsakenMode != 0 || meadTenths > 0 || portalSec > 0 || showGuessWho;
             SetActiveSafe(_statusPillObj, anyVisible);
             if (!anyVisible)
             {
                 return;
             }
 
-            Color targetColor = (forsakenMode == 2 || forsakenMode == 3)
+            Color targetColor = (forsakenMode == 2 || forsakenMode == 3 || (showGuessWho && gwCompleted >= gwTotal))
                 ? StatusPillGoldColor
                 : StatusPillCyanColor;
             if (_statusPillText.color != targetColor)
@@ -1217,32 +1247,74 @@ namespace ValheimPropHunt.UI
             }
 
             if (_lastPillWisp == showWisp &&
+                _lastPillRole == localRole &&
                 _lastPillForsakenMode == forsakenMode &&
                 _lastPillForsakenValue == forsakenVal &&
                 _lastPillForsakenKey == forsakenKey &&
                 _lastPillMeadTenths == meadTenths &&
                 _lastPillMeadIsLightfoot == meadIsLightfoot &&
-                _lastPillPortalSec == portalSec)
+                _lastPillPortalSec == portalSec &&
+                _lastPillGuessWho == showGuessWho &&
+                _lastPillGwCompleted == gwCompleted &&
+                _lastPillGwTotal == gwTotal &&
+                _lastPillGwSwapTenths == gwSwapTenths &&
+                _lastPillGwKey == gwKey)
             {
                 return;
             }
 
             _lastPillWisp = showWisp;
+            _lastPillRole = localRole;
             _lastPillForsakenMode = forsakenMode;
             _lastPillForsakenValue = forsakenVal;
             _lastPillForsakenKey = forsakenKey;
             _lastPillMeadTenths = meadTenths;
             _lastPillMeadIsLightfoot = meadIsLightfoot;
             _lastPillPortalSec = portalSec;
+            _lastPillGuessWho = showGuessWho;
+            _lastPillGwCompleted = gwCompleted;
+            _lastPillGwTotal = gwTotal;
+            _lastPillGwSwapTenths = gwSwapTenths;
+            _lastPillGwKey = gwKey;
 
             StatusPillSb.Clear();
             bool hasSegment = false;
 
+            if (showGuessWho)
+            {
+                StatusPillSb.Append("Tasks: ");
+                StatusPillSb.Append(gwCompleted);
+                StatusPillSb.Append('/');
+                StatusPillSb.Append(gwTotal);
+                StatusPillSb.Append(" | ");
+                if (gwSwapTenths > 0)
+                {
+                    StatusPillSb.Append("Swap CD: ");
+                    AppendTenthsSeconds(StatusPillSb, gwSwapTenths);
+                }
+                else
+                {
+                    string gwKeyStr = GetCachedKeyLabel(ref _cachedDisguiseKey, ref _cachedDisguiseKeyLabel, gwKey);
+                    StatusPillSb.Append('[');
+                    StatusPillSb.Append(gwKeyStr);
+                    StatusPillSb.Append("] Body-Swap READY");
+                }
+
+                hasSegment = true;
+            }
+
             if (forsakenMode != 0)
             {
+                if (hasSegment)
+                {
+                    StatusPillSb.Append("   |   ");
+                }
+
+                string surgeName = localRole == PlayerRole.Seeker ? "BONEMASS" : "EIKTHYR";
                 if (forsakenMode == 3)
                 {
-                    StatusPillSb.Append("EIKTHYR ");
+                    StatusPillSb.Append(surgeName);
+                    StatusPillSb.Append(' ');
                     AppendTenthsSeconds(StatusPillSb, forsakenVal);
                 }
                 else if (forsakenMode == 2)
@@ -1250,7 +1322,9 @@ namespace ValheimPropHunt.UI
                     string keyStr = GetCachedKeyLabel(ref _cachedForsakenKey, ref _cachedForsakenKeyLabel, forsakenKey);
                     StatusPillSb.Append('[');
                     StatusPillSb.Append(keyStr);
-                    StatusPillSb.Append("] EIKTHYR READY!");
+                    StatusPillSb.Append("] ");
+                    StatusPillSb.Append(surgeName);
+                    StatusPillSb.Append(" READY!");
                 }
                 else
                 {
@@ -1393,12 +1467,18 @@ namespace ValheimPropHunt.UI
             _lastBannerSec = -1;
 
             _lastPillWisp = false;
+            _lastPillRole = (PlayerRole)(-1);
             _lastPillForsakenMode = -1;
             _lastPillForsakenValue = -1;
             _lastPillForsakenKey = KeyCode.None;
             _lastPillMeadTenths = -1;
             _lastPillMeadIsLightfoot = false;
             _lastPillPortalSec = -1;
+            _lastPillGuessWho = false;
+            _lastPillGwCompleted = -1;
+            _lastPillGwTotal = -1;
+            _lastPillGwSwapTenths = -1;
+            _lastPillGwKey = KeyCode.None;
         }
 
         private static void ResetCountdownTrackers()

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text;
 using Jotunn.Managers;
 using TMPro;
@@ -17,6 +18,7 @@ namespace ValheimPropHunt.UI
     {
         private const int MaxVoteSlots = 4;
         private const int KitCount = 4;
+        private const string DefaultCustomProfileName = "PartyCustom";
 
         private static readonly SeekerLoadoutClass[] AllLoadoutClasses =
         {
@@ -36,7 +38,8 @@ namespace ValheimPropHunt.UI
             MatchMode.FreezeTag,
             MatchMode.HunterRevenge,
             MatchMode.StormRoyale,
-            MatchMode.WispHunt
+            MatchMode.WispHunt,
+            MatchMode.GuessWho
         };
 
         private static readonly RulePreset[] RulePresetCycle =
@@ -68,15 +71,22 @@ namespace ValheimPropHunt.UI
             PropTierFilter.MediumAndLarge
         };
 
-        private static readonly int[] DisguiseSwapPresets = { -1, 0, 1, 2, 3, 5 };
-        private static readonly int[] SeekerCountPresets = { 0, 1, 2, 3, 4 };
+        private static readonly int[] DisguiseSwapPresets = { -1, 0, 1, 2, 3, 5, 10 };
+        private static readonly int[] SeekerCountPresets = { 0, 1, 2, 3, 4, 5, 6 };
         private static readonly int[] BotSeekerCountPresets = { 0, 1, 2, 3, 4 };
         private static readonly int[] BotHiderCountPresets = { 0, 1, 2, 3, 4, 5, 6 };
-        private static readonly int[] HuntTimerPresets = { 120, 180, 240, 300, 360 };
-        private static readonly int[] AutoTauntPresets = { 0, 30, 45, 60, 90 };
-        private static readonly int[] WhiffPenaltyPresets = { 0, 3, 5, 8, 10 };
+        private static readonly int[] PreHideSecPresets = { 10, 15, 20, 25, 30, 35, 45, 60, 90 };
+        private static readonly int[] HuntTimerPresets = { 120, 180, 240, 300, 360, 480 };
+        private static readonly int[] SmallHpPresets = { 30, 40, 50, 60, 75, 90, 100 };
+        private static readonly int[] MediumHpPresets = { 60, 80, 100, 120, 140, 160 };
+        private static readonly int[] LargeHpPresets = { 100, 125, 150, 175, 200, 250 };
+        private static readonly int[] SeekerDmgPresets = { 20, 25, 30, 35, 45, 60, 75 };
+        private static readonly float[] MaxHiderSpeedPresets = { 1.05f, 1.20f, 1.35f, 1.55f, 1.75f, 2.00f, 2.25f, 2.50f };
+        private static readonly int[] AutoTauntPresets = { 0, 30, 45, 60, 90, 120 };
+        private static readonly int[] WhiffPenaltyPresets = { 0, 3, 5, 8, 10, 15 };
         private static readonly int[] RouletteSecPresets = { 15, 20, 30, 45, 60 };
         private static readonly int[] MimicCountPresets = { 6, 10, 15, 20, 25, 30 };
+        private static readonly int[] GuessWhoNpcPresets = { 24, 26, 28, 30, 32, 34, 36 };
         private static readonly int[] ChargeCountPresets = { 0, 1, 2, 3, 4, 5 };
         private static readonly int[] EchoCooldownPresets = { 0, 15, 20, 25, 30, 45, 60 };
 
@@ -90,6 +100,8 @@ namespace ValheimPropHunt.UI
         private static readonly Color ActiveRuleTextColor = new Color(1.0f, 0.84f, 0.38f, 1f);
         private static readonly Color EnabledToggleTextColor = new Color(0.62f, 0.95f, 0.56f, 1f);
         private static readonly Color AdminNoteColor = new Color(0.95f, 0.76f, 0.48f, 0.95f);
+        private static readonly Color StepperBgColor = new Color(0.08f, 0.07f, 0.06f, 0.74f);
+        private static readonly Color ScrollBgColor = new Color(0.04f, 0.04f, 0.06f, 0.34f);
 
         public static event Action<int> OnLocalMapVoteSelected;
         public static event Action<string> OnLocalHostCommandRequested;
@@ -134,10 +146,20 @@ namespace ValheimPropHunt.UI
             }
         }
 
+        private struct StepperControl
+        {
+            public Button MinusButton;
+            public Button PlusButton;
+            public LabelRef ValueLabel;
+            public LabelRef MinusLabel;
+            public LabelRef PlusLabel;
+        }
+
         private static GameObject _panelObj;
         private static GameObject _tab0Obj;
         private static GameObject _tab1Obj;
         private static GameObject _tab2Obj;
+        private static ScrollRect _tab1ScrollRect;
 
         private static LabelRef _statusSubtitleText;
         private static LabelRef _tab0ButtonText;
@@ -157,38 +179,54 @@ namespace ValheimPropHunt.UI
         private static readonly LabelRef[] VoteButtonTexts = new LabelRef[MaxVoteSlots];
 
         // Tab 0 — Admin Match Setup & Actions + Late-Join Spectate
-        private static LabelRef _lobbyModeText;
-        private static LabelRef _lobbyPresetText;
-        private static LabelRef _lobbyArenaText;
-        private static LabelRef _lobbyBotsText;
-        private static LabelRef _lobbyHiderBotsText;
+        private static StepperControl _lobbyModeStepper;
+        private static StepperControl _lobbyPresetStepper;
+        private static StepperControl _lobbyArenaStepper;
+        private static StepperControl _lobbyBotsStepper;
+        private static StepperControl _lobbyHiderBotsStepper;
         private static LabelRef _lobbyDescriptionText;
         private static Button _spectateButton;
         private static LabelRef _spectateButtonText;
         private static readonly List<Button> AdminButtons = new List<Button>(32);
-        private static readonly List<LabelRef> AdminActionStaticLabels = new List<LabelRef>(10);
+        private static readonly List<LabelRef> AdminActionStaticLabels = new List<LabelRef>(16);
 
-        // Tab 1 — Admin Rules & Mutators
-        private static LabelRef _weatherRuleText;
-        private static LabelRef _tierFilterRuleText;
-        private static LabelRef _maxSwapsRuleText;
-        private static LabelRef _seekersRuleText;
+        // Tab 1 — Profile Bar & Admin Rules / Live Balance Studio
+        private static StepperControl _profileStepper;
+        private static readonly List<string> DiscoveredProfiles = new List<string>(16);
+        private static int _selectedProfileIndex;
+        private static int _profileListVersion;
+
+        // Tab 1 — Numeric & Enum Steppers (non-wrapping [-]/[+])
+        private static StepperControl _weatherStepper;
+        private static StepperControl _tierFilterStepper;
+        private static StepperControl _seekersStepper;
+        private static StepperControl _maxSwapsStepper;
+        private static StepperControl _preHideSecStepper;
+        private static StepperControl _huntTimerStepper;
+        private static StepperControl _smallHpStepper;
+        private static StepperControl _mediumHpStepper;
+        private static StepperControl _largeHpStepper;
+        private static StepperControl _seekerDmgStepper;
+        private static StepperControl _whiffPenaltyStepper;
+        private static StepperControl _maxHiderSpeedStepper;
+        private static StepperControl _autoTauntStepper;
+        private static StepperControl _echoCdStepper;
+        private static StepperControl _decoyChargesStepper;
+        private static StepperControl _smokeChargesStepper;
+        private static StepperControl _rouletteSecStepper;
+        private static StepperControl _mimicsStepper;
+        private static StepperControl _guessWhoNpcsStepper;
+
+        // Tab 1 — Boolean / 2-State Toggles
         private static LabelRef _loadoutModeRuleText;
         private static LabelRef _hiderJumpRuleText;
         private static LabelRef _hiderSprintRuleText;
-        private static LabelRef _huntTimerRuleText;
-        private static LabelRef _autoTauntRuleText;
-        private static LabelRef _whiffPenaltyRuleText;
         private static LabelRef _autoChainRuleText;
-        private static LabelRef _rouletteSecRuleText;
-        private static LabelRef _mimicsRuleText;
-        private static LabelRef _decoyChargesRuleText;
-        private static LabelRef _smokeChargesRuleText;
         private static LabelRef _possessPropRuleText;
         private static LabelRef _boobyTrapRuleText;
-        private static LabelRef _echoCdRuleText;
         private static LabelRef _ankleBiterRuleText;
         private static LabelRef _stormRingRuleText;
+        private static LabelRef _wisplightRuleText;
         private static LabelRef _odinRavensRuleText;
         private static LabelRef _forsakenSurgesRuleText;
         private static LabelRef _portalsMeadRuleText;
@@ -235,6 +273,8 @@ namespace ValheimPropHunt.UI
         private static bool _lastRenderedShowSpectate;
 
         private static bool _hasRenderedRules;
+        private static int _lastRenderedProfileVersion = -1;
+        private static int _lastRenderedProfileIndex = -1;
         private static ArenaWeatherPreset _lastRenderedWeather = (ArenaWeatherPreset)(-1);
         private static PropTierFilter _lastRenderedTierFilter = (PropTierFilter)(-1);
         private static int _lastRenderedMaxSwaps = int.MinValue;
@@ -242,12 +282,19 @@ namespace ValheimPropHunt.UI
         private static SeekerLoadoutMode _lastRenderedLoadoutMode = (SeekerLoadoutMode)(-1);
         private static bool _lastRenderedHiderJump;
         private static bool _lastRenderedHiderSprint;
+        private static int _lastRenderedPreHideSec = -1;
         private static int _lastRenderedHuntSec = -1;
+        private static int _lastRenderedSmallHp = -1;
+        private static int _lastRenderedMediumHp = -1;
+        private static int _lastRenderedLargeHp = -1;
+        private static int _lastRenderedSeekerDmg = -1;
+        private static int _lastRenderedMaxHiderSpeedHundredths = -1;
         private static int _lastRenderedAutoTauntSec = -1;
         private static int _lastRenderedWhiffHp = -1;
         private static bool _lastRenderedAutoChain;
         private static int _lastRenderedRouletteSec = -1;
         private static int _lastRenderedMimicCount = -1;
+        private static int _lastRenderedGuessWhoNpcs = -1;
         private static int _lastRenderedDecoyCharges = -1;
         private static int _lastRenderedSmokeCharges = -1;
         private static bool _lastRenderedPossessProp;
@@ -255,6 +302,7 @@ namespace ValheimPropHunt.UI
         private static int _lastRenderedEchoCdSec = -1;
         private static bool _lastRenderedAnkleBiter;
         private static bool _lastRenderedStormRing;
+        private static bool _lastRenderedWisplightOverlay;
         private static bool _lastRenderedOdinRavens;
         private static bool _lastRenderedForsakenSurges;
         private static bool _lastRenderedPortalsMead;
@@ -322,6 +370,10 @@ namespace ValheimPropHunt.UI
             _localSelectedVoteIndex = -1;
             _voteStateVersion++;
             _lastObservedPhase = PropHuntPhase.Lobby;
+
+            DiscoveredProfiles.Clear();
+            _selectedProfileIndex = 0;
+            _profileListVersion++;
 
             _cachedInlineBannerVersion = -1;
             _cachedInlineBannerLine = string.Empty;
@@ -593,6 +645,7 @@ namespace ValheimPropHunt.UI
                 _panelObj.SetActive(true);
             }
 
+            RefreshDiscoveredProfiles();
             SetInputBlocked(true);
             RefreshDynamicLabels(force: true);
         }
@@ -612,6 +665,11 @@ namespace ValheimPropHunt.UI
         {
             int clamped = Mathf.Clamp(tabIndex, 0, 2);
             _activeTab = clamped;
+            if (clamped == 1)
+            {
+                RefreshDiscoveredProfiles();
+            }
+
             ApplyActiveTabVisibility(force: true);
             if (_isOpen && _panelObj != null && _panelObj.activeSelf)
             {
@@ -956,65 +1014,68 @@ namespace ValheimPropHunt.UI
                 SectionGoldColor,
                 TextAnchor.MiddleLeft);
 
-            Button modeBtn = CreateAdminButton(
-                "LobbyModeButton",
+            _lobbyModeStepper = CreateStepperControl(
+                "LobbyMode",
                 "Mode: Standard",
                 root,
                 new Vector2(-230f, -72f),
                 220f,
                 28f,
-                12,
-                OnCycleMatchModeClicked,
-                trackStaticLabel: false);
-            _lobbyModeText = ExtractLabelRef(modeBtn != null ? modeBtn.gameObject : null);
+                font,
+                11,
+                () => OnStepMatchModeClicked(-1),
+                () => OnStepMatchModeClicked(1),
+                buttonWidth: 26f);
 
-            Button presetBtn = CreateAdminButton(
-                "LobbyPresetButton",
+            _lobbyPresetStepper = CreateStepperControl(
+                "LobbyPreset",
                 "Preset: Classic",
                 root,
                 new Vector2(0f, -72f),
                 220f,
                 28f,
-                12,
-                OnCycleRulePresetClicked,
-                trackStaticLabel: false);
-            _lobbyPresetText = ExtractLabelRef(presetBtn != null ? presetBtn.gameObject : null);
+                font,
+                11,
+                () => OnStepRulePresetClicked(-1),
+                () => OnStepRulePresetClicked(1),
+                buttonWidth: 26f);
 
-            Button arenaBtn = CreateAdminButton(
-                "LobbyArenaButton",
+            _lobbyArenaStepper = CreateStepperControl(
+                "LobbyArena",
                 "Arena: Auto-Rotation",
                 root,
                 new Vector2(230f, -72f),
                 220f,
                 28f,
-                12,
-                OnCycleLobbyArenaClicked,
-                trackStaticLabel: false);
-            _lobbyArenaText = ExtractLabelRef(arenaBtn != null ? arenaBtn.gameObject : null);
+                font,
+                11,
+                () => OnStepLobbyArenaClicked(-1),
+                () => OnStepLobbyArenaClicked(1),
+                buttonWidth: 26f);
 
-            Button botsBtn = CreateAdminButton(
-                "LobbyBotsButton",
+            _lobbyBotsStepper = CreateStepperControl(
+                "LobbyBots",
                 "Bots (Seekers): 0",
                 root,
                 new Vector2(-173f, -104f),
                 334f,
                 28f,
+                font,
                 12,
-                OnCycleBotSeekersClicked,
-                trackStaticLabel: false);
-            _lobbyBotsText = ExtractLabelRef(botsBtn != null ? botsBtn.gameObject : null);
+                () => OnStepBotSeekersClicked(-1),
+                () => OnStepBotSeekersClicked(1));
 
-            Button hiderBotsBtn = CreateAdminButton(
-                "LobbyHiderBotsButton",
+            _lobbyHiderBotsStepper = CreateStepperControl(
+                "LobbyHiderBots",
                 "Hider Bots: 0",
                 root,
                 new Vector2(173f, -104f),
                 334f,
                 28f,
+                font,
                 12,
-                OnCycleBotHidersClicked,
-                trackStaticLabel: false);
-            _lobbyHiderBotsText = ExtractLabelRef(hiderBotsBtn != null ? hiderBotsBtn.gameObject : null);
+                () => OnStepBotHidersClicked(-1),
+                () => OnStepBotHidersClicked(1));
 
             _lobbyDescriptionText = CreateMenuLabel(
                 "LobbyModePresetDescription",
@@ -1111,322 +1172,594 @@ namespace ValheimPropHunt.UI
 
             _tab1RulesHeaderText = CreateMenuLabel(
                 "RulesTabSectionHeader",
-                "SERVER RULES & MUTATORS  (Click to cycle & sync)",
+                "LIVE BALANCE STUDIO  (Use [-] / [+] steppers & toggles — Scroll for all rules)",
                 root,
-                new Vector2(0f, 202f),
+                new Vector2(0f, 206f),
                 680f,
-                20f,
+                18f,
                 font,
-                13,
+                12,
                 SectionGoldColor,
                 TextAnchor.MiddleLeft);
 
-            // Row 1
-            Button weatherBtn = CreateAdminButton(
-                "RuleWeatherButton",
+            // Pinned Profile Save / Load / Reset / Reload Bar (y = +176)
+            _profileStepper = CreateStepperControl(
+                "ProfileSelect",
+                "Profile: PartyCustom",
+                root,
+                new Vector2(-218f, 176f),
+                244f,
+                28f,
+                font,
+                11,
+                () => OnStepProfileClicked(-1),
+                () => OnStepProfileClicked(1),
+                buttonWidth: 26f);
+
+            CreateAdminButton(
+                "ProfileLoadButton",
+                "Load",
+                root,
+                new Vector2(-47f, 176f),
+                86f,
+                28f,
+                12,
+                OnLoadProfileClicked,
+                trackStaticLabel: true);
+
+            CreateAdminButton(
+                "ProfileSaveButton",
+                "Save Custom",
+                root,
+                new Vector2(63f, 176f),
+                122f,
+                28f,
+                12,
+                OnSaveProfileClicked,
+                trackStaticLabel: true);
+
+            CreateAdminButton(
+                "ProfileResetButton",
+                "Reset",
+                root,
+                new Vector2(171f, 176f),
+                82f,
+                28f,
+                12,
+                OnResetProfileClicked,
+                trackStaticLabel: true);
+
+            CreateAdminButton(
+                "RuleReloadCfgButton",
+                "Reload .cfg",
+                root,
+                new Vector2(278f, 176f),
+                120f,
+                28f,
+                12,
+                OnReloadCfgClicked,
+                trackStaticLabel: true);
+
+            // Scrollable Live Balance Studio viewport (zero Object.Instantiate)
+            var scrollGo = new GameObject(
+                "RulesScrollView",
+                typeof(RectTransform),
+                typeof(ScrollRect),
+                typeof(RectMask2D),
+                typeof(Image));
+            scrollGo.transform.SetParent(root, false);
+
+            RectTransform scrollRt = scrollGo.GetComponent<RectTransform>();
+            scrollRt.anchorMin = new Vector2(0.5f, 0.5f);
+            scrollRt.anchorMax = new Vector2(0.5f, 0.5f);
+            scrollRt.pivot = new Vector2(0.5f, 0.5f);
+            scrollRt.anchoredPosition = new Vector2(0f, -60f);
+            scrollRt.sizeDelta = new Vector2(692f, 428f);
+
+            Image scrollBg = scrollGo.GetComponent<Image>();
+            scrollBg.color = ScrollBgColor;
+            scrollBg.raycastTarget = true;
+
+            ScrollRect scrollRect = scrollGo.GetComponent<ScrollRect>();
+            scrollRect.horizontal = false;
+            scrollRect.vertical = true;
+            scrollRect.movementType = ScrollRect.MovementType.Clamped;
+            scrollRect.scrollSensitivity = 32f;
+            scrollRect.viewport = scrollRt;
+            _tab1ScrollRect = scrollRect;
+
+            var contentGo = new GameObject("RulesScrollContent", typeof(RectTransform));
+            contentGo.transform.SetParent(scrollGo.transform, false);
+            RectTransform contentRt = contentGo.GetComponent<RectTransform>();
+            contentRt.anchorMin = new Vector2(0.5f, 1f);
+            contentRt.anchorMax = new Vector2(0.5f, 1f);
+            contentRt.pivot = new Vector2(0.5f, 1f);
+            contentRt.anchoredPosition = Vector2.zero;
+            scrollRect.content = contentRt;
+
+            Transform content = contentGo.transform;
+            Vector2 topAnchor = new Vector2(0.5f, 1f);
+            float y = 14f;
+
+            // Section 1 — Match & Timers
+            CreateMenuLabel(
+                "StudioMatchSectionHeader",
+                "MATCH & TIMERS",
+                content,
+                new Vector2(0f, -y),
+                664f,
+                18f,
+                font,
+                12,
+                SectionGoldColor,
+                TextAnchor.MiddleLeft,
+                anchor: topAnchor);
+            y += 24f;
+
+            _weatherStepper = CreateStepperControl(
+                "RuleWeather",
                 "Weather: ClearNoon",
-                root,
-                new Vector2(-230f, 160f),
-                220f,
-                34f,
+                content,
+                new Vector2(-168f, -y),
+                328f,
+                28f,
+                font,
                 12,
-                OnCycleWeatherClicked,
-                trackStaticLabel: false);
-            _weatherRuleText = ExtractLabelRef(weatherBtn != null ? weatherBtn.gameObject : null);
+                () => OnStepWeatherClicked(-1),
+                () => OnStepWeatherClicked(1),
+                anchor: topAnchor);
 
-            Button tierFilterBtn = CreateAdminButton(
-                "RuleTierFilterButton",
+            _tierFilterStepper = CreateStepperControl(
+                "RuleTierFilter",
                 "Prop Tiers: All",
-                root,
-                new Vector2(0f, 160f),
-                220f,
-                34f,
+                content,
+                new Vector2(168f, -y),
+                328f,
+                28f,
+                font,
                 12,
-                OnCycleTierFilterClicked,
-                trackStaticLabel: false);
-            _tierFilterRuleText = ExtractLabelRef(tierFilterBtn != null ? tierFilterBtn.gameObject : null);
+                () => OnStepTierFilterClicked(-1),
+                () => OnStepTierFilterClicked(1),
+                anchor: topAnchor);
+            y += 34f;
 
-            Button maxSwapsBtn = CreateAdminButton(
-                "RuleMaxSwapsButton",
-                "Disguise Swaps: Unlimited",
-                root,
-                new Vector2(230f, 160f),
-                220f,
-                34f,
-                12,
-                OnCycleDisguiseSwapsClicked,
-                trackStaticLabel: false);
-            _maxSwapsRuleText = ExtractLabelRef(maxSwapsBtn != null ? maxSwapsBtn.gameObject : null);
-
-            // Row 2
-            Button seekersBtn = CreateAdminButton(
-                "RuleSeekersButton",
+            _seekersStepper = CreateStepperControl(
+                "RuleSeekers",
                 "Seekers: Auto",
-                root,
-                new Vector2(-230f, 116f),
-                220f,
-                34f,
+                content,
+                new Vector2(-168f, -y),
+                328f,
+                28f,
+                font,
                 12,
-                OnCycleSeekersOverrideClicked,
-                trackStaticLabel: false);
-            _seekersRuleText = ExtractLabelRef(seekersBtn != null ? seekersBtn.gameObject : null);
+                () => OnStepSeekersOverrideClicked(-1),
+                () => OnStepSeekersOverrideClicked(1),
+                anchor: topAnchor);
+
+            _maxSwapsStepper = CreateStepperControl(
+                "RuleMaxSwaps",
+                "Disguise Swaps: Unlimited",
+                content,
+                new Vector2(168f, -y),
+                328f,
+                28f,
+                font,
+                12,
+                () => OnStepDisguiseSwapsClicked(-1),
+                () => OnStepDisguiseSwapsClicked(1),
+                anchor: topAnchor);
+            y += 34f;
+
+            _preHideSecStepper = CreateStepperControl(
+                "RulePreHideSec",
+                "Pre-Hide Sec: 35s",
+                content,
+                new Vector2(-168f, -y),
+                328f,
+                28f,
+                font,
+                12,
+                () => OnStepPreHideSecClicked(-1),
+                () => OnStepPreHideSecClicked(1),
+                anchor: topAnchor);
+
+            _huntTimerStepper = CreateStepperControl(
+                "RuleHuntTimer",
+                "Hunt Timer: 240s",
+                content,
+                new Vector2(168f, -y),
+                328f,
+                28f,
+                font,
+                12,
+                () => OnStepHuntTimerClicked(-1),
+                () => OnStepHuntTimerClicked(1),
+                anchor: topAnchor);
+            y += 40f;
+
+            // Section 2 — Combat, HP & Speed
+            CreateMenuLabel(
+                "StudioCombatSectionHeader",
+                "COMBAT, PROP HP & SPEED",
+                content,
+                new Vector2(0f, -y),
+                664f,
+                18f,
+                font,
+                12,
+                SectionGoldColor,
+                TextAnchor.MiddleLeft,
+                anchor: topAnchor);
+            y += 24f;
+
+            _smallHpStepper = CreateStepperControl(
+                "RuleSmallHp",
+                "Small Prop HP: 60",
+                content,
+                new Vector2(-168f, -y),
+                328f,
+                28f,
+                font,
+                12,
+                () => OnStepSmallHpClicked(-1),
+                () => OnStepSmallHpClicked(1),
+                anchor: topAnchor);
+
+            _mediumHpStepper = CreateStepperControl(
+                "RuleMediumHp",
+                "Medium Prop HP: 100",
+                content,
+                new Vector2(168f, -y),
+                328f,
+                28f,
+                font,
+                12,
+                () => OnStepMediumHpClicked(-1),
+                () => OnStepMediumHpClicked(1),
+                anchor: topAnchor);
+            y += 34f;
+
+            _largeHpStepper = CreateStepperControl(
+                "RuleLargeHp",
+                "Large Prop HP: 150",
+                content,
+                new Vector2(-168f, -y),
+                328f,
+                28f,
+                font,
+                12,
+                () => OnStepLargeHpClicked(-1),
+                () => OnStepLargeHpClicked(1),
+                anchor: topAnchor);
+
+            _seekerDmgStepper = CreateStepperControl(
+                "RuleSeekerDmg",
+                "Seeker Melee Dmg: 35",
+                content,
+                new Vector2(168f, -y),
+                328f,
+                28f,
+                font,
+                12,
+                () => OnStepSeekerDmgClicked(-1),
+                () => OnStepSeekerDmgClicked(1),
+                anchor: topAnchor);
+            y += 34f;
+
+            _whiffPenaltyStepper = CreateStepperControl(
+                "RuleWhiffPenalty",
+                "Whiff Penalty: 5 HP",
+                content,
+                new Vector2(-168f, -y),
+                328f,
+                28f,
+                font,
+                12,
+                () => OnStepWhiffPenaltyClicked(-1),
+                () => OnStepWhiffPenaltyClicked(1),
+                anchor: topAnchor);
+
+            _maxHiderSpeedStepper = CreateStepperControl(
+                "RuleMaxHiderSpeed",
+                "Max Hider Speed: 1.55x",
+                content,
+                new Vector2(168f, -y),
+                328f,
+                28f,
+                font,
+                12,
+                () => OnStepMaxHiderSpeedClicked(-1),
+                () => OnStepMaxHiderSpeedClicked(1),
+                anchor: topAnchor);
+            y += 40f;
+
+            // Section 3 — Abilities & Mode Tuning
+            CreateMenuLabel(
+                "StudioAbilitiesSectionHeader",
+                "ABILITIES & MODE TUNING",
+                content,
+                new Vector2(0f, -y),
+                664f,
+                18f,
+                font,
+                12,
+                SectionGoldColor,
+                TextAnchor.MiddleLeft,
+                anchor: topAnchor);
+            y += 24f;
+
+            _autoTauntStepper = CreateStepperControl(
+                "RuleAutoTaunt",
+                "Auto-Taunt: 60s",
+                content,
+                new Vector2(-168f, -y),
+                328f,
+                28f,
+                font,
+                12,
+                () => OnStepAutoTauntClicked(-1),
+                () => OnStepAutoTauntClicked(1),
+                anchor: topAnchor);
+
+            _echoCdStepper = CreateStepperControl(
+                "RuleEchoPulseCd",
+                "Echo Pulse CD: 20s",
+                content,
+                new Vector2(168f, -y),
+                328f,
+                28f,
+                font,
+                12,
+                () => OnStepEchoCooldownClicked(-1),
+                () => OnStepEchoCooldownClicked(1),
+                anchor: topAnchor);
+            y += 34f;
+
+            _decoyChargesStepper = CreateStepperControl(
+                "RuleDecoyCharges",
+                "Decoy Charges: 1",
+                content,
+                new Vector2(-168f, -y),
+                328f,
+                28f,
+                font,
+                12,
+                () => OnStepDecoyChargesClicked(-1),
+                () => OnStepDecoyChargesClicked(1),
+                anchor: topAnchor);
+
+            _smokeChargesStepper = CreateStepperControl(
+                "RuleSmokeCharges",
+                "Smoke Charges: 1",
+                content,
+                new Vector2(168f, -y),
+                328f,
+                28f,
+                font,
+                12,
+                () => OnStepSmokeChargesClicked(-1),
+                () => OnStepSmokeChargesClicked(1),
+                anchor: topAnchor);
+            y += 34f;
+
+            _rouletteSecStepper = CreateStepperControl(
+                "RuleRouletteSec",
+                "Roulette Sec: 30s",
+                content,
+                new Vector2(-168f, -y),
+                328f,
+                28f,
+                font,
+                12,
+                () => OnStepRouletteSecClicked(-1),
+                () => OnStepRouletteSecClicked(1),
+                anchor: topAnchor);
+
+            _mimicsStepper = CreateStepperControl(
+                "RuleMimics",
+                "Doppelganger Mimics: 15",
+                content,
+                new Vector2(168f, -y),
+                328f,
+                28f,
+                font,
+                12,
+                () => OnStepMimicCountClicked(-1),
+                () => OnStepMimicCountClicked(1),
+                anchor: topAnchor);
+            y += 34f;
+
+            _guessWhoNpcsStepper = CreateStepperControl(
+                "RuleGuessWhoNpcs",
+                "Guess Who NPCs: 30",
+                content,
+                new Vector2(-168f, -y),
+                328f,
+                28f,
+                font,
+                12,
+                () => OnStepGuessWhoNpcsClicked(-1),
+                () => OnStepGuessWhoNpcsClicked(1),
+                anchor: topAnchor);
+            y += 40f;
+
+            // Section 4 — Rules & Valheim Mutators (Click to toggle)
+            CreateMenuLabel(
+                "StudioMutatorsSectionHeader",
+                "RULES & VALHEIM MUTATORS  (Click to toggle)",
+                content,
+                new Vector2(0f, -y),
+                664f,
+                18f,
+                font,
+                12,
+                SectionGoldColor,
+                TextAnchor.MiddleLeft,
+                anchor: topAnchor);
+            y += 24f;
 
             Button loadoutModeBtn = CreateAdminButton(
                 "RuleLoadoutModeButton",
                 "Seeker Kits: Match Kits",
-                root,
-                new Vector2(0f, 116f),
-                220f,
-                34f,
+                content,
+                new Vector2(-222f, -y),
+                216f,
+                28f,
                 12,
                 OnToggleLoadoutModeClicked,
-                trackStaticLabel: false);
+                trackStaticLabel: false,
+                anchor: topAnchor);
             _loadoutModeRuleText = ExtractLabelRef(loadoutModeBtn != null ? loadoutModeBtn.gameObject : null);
 
-            Button huntBtn = CreateAdminButton(
-                "RuleHuntTimerButton",
-                "Hunt Timer: 240s",
-                root,
-                new Vector2(230f, 116f),
-                220f,
-                34f,
-                12,
-                OnCycleHuntTimerClicked,
-                trackStaticLabel: false);
-            _huntTimerRuleText = ExtractLabelRef(huntBtn != null ? huntBtn.gameObject : null);
-
-            // Row 3
             Button hiderJumpBtn = CreateAdminButton(
                 "RuleHiderJumpButton",
                 "Hider Jump: ON",
-                root,
-                new Vector2(-230f, 72f),
-                220f,
-                34f,
+                content,
+                new Vector2(0f, -y),
+                216f,
+                28f,
                 12,
                 () => RequestHostCommand("set hiderjump toggle", closeAfter: false),
-                trackStaticLabel: false);
+                trackStaticLabel: false,
+                anchor: topAnchor);
             _hiderJumpRuleText = ExtractLabelRef(hiderJumpBtn != null ? hiderJumpBtn.gameObject : null);
 
             Button hiderSprintBtn = CreateAdminButton(
                 "RuleHiderSprintButton",
                 "Hider Sprint: ON",
-                root,
-                new Vector2(0f, 72f),
-                220f,
-                34f,
+                content,
+                new Vector2(222f, -y),
+                216f,
+                28f,
                 12,
                 () => RequestHostCommand("set hidersprint toggle", closeAfter: false),
-                trackStaticLabel: false);
+                trackStaticLabel: false,
+                anchor: topAnchor);
             _hiderSprintRuleText = ExtractLabelRef(hiderSprintBtn != null ? hiderSprintBtn.gameObject : null);
-
-            Button autoTauntBtn = CreateAdminButton(
-                "RuleAutoTauntButton",
-                "Auto-Taunt: 60s",
-                root,
-                new Vector2(230f, 72f),
-                220f,
-                34f,
-                12,
-                OnCycleAutoTauntClicked,
-                trackStaticLabel: false);
-            _autoTauntRuleText = ExtractLabelRef(autoTauntBtn != null ? autoTauntBtn.gameObject : null);
-
-            // Row 4
-            Button whiffBtn = CreateAdminButton(
-                "RuleWhiffPenaltyButton",
-                "Whiff Penalty: 5 HP",
-                root,
-                new Vector2(-230f, 28f),
-                220f,
-                34f,
-                12,
-                OnCycleWhiffPenaltyClicked,
-                trackStaticLabel: false);
-            _whiffPenaltyRuleText = ExtractLabelRef(whiffBtn != null ? whiffBtn.gameObject : null);
+            y += 34f;
 
             Button autoChainBtn = CreateAdminButton(
                 "RuleAutoChainButton",
                 "Auto-Chain: OFF",
-                root,
-                new Vector2(0f, 28f),
-                220f,
-                34f,
+                content,
+                new Vector2(-222f, -y),
+                216f,
+                28f,
                 12,
                 () => RequestHostCommand("set autochain toggle", closeAfter: false),
-                trackStaticLabel: false);
+                trackStaticLabel: false,
+                anchor: topAnchor);
             _autoChainRuleText = ExtractLabelRef(autoChainBtn != null ? autoChainBtn.gameObject : null);
 
-            Button rouletteSecBtn = CreateAdminButton(
-                "RuleRouletteSecButton",
-                "Roulette Sec: 30s",
-                root,
-                new Vector2(230f, 28f),
-                220f,
-                34f,
-                12,
-                OnCycleRouletteSecClicked,
-                trackStaticLabel: false);
-            _rouletteSecRuleText = ExtractLabelRef(rouletteSecBtn != null ? rouletteSecBtn.gameObject : null);
-
-            // Row 5
-            Button mimicsBtn = CreateAdminButton(
-                "RuleMimicsButton",
-                "Doppelganger Mimics: 15",
-                root,
-                new Vector2(-230f, -16f),
-                220f,
-                34f,
-                12,
-                OnCycleMimicCountClicked,
-                trackStaticLabel: false);
-            _mimicsRuleText = ExtractLabelRef(mimicsBtn != null ? mimicsBtn.gameObject : null);
-
-            Button decoyChargesBtn = CreateAdminButton(
-                "RuleDecoyChargesButton",
-                "Decoy Charges: 1",
-                root,
-                new Vector2(0f, -16f),
-                220f,
-                34f,
-                12,
-                OnCycleDecoyChargesClicked,
-                trackStaticLabel: false);
-            _decoyChargesRuleText = ExtractLabelRef(decoyChargesBtn != null ? decoyChargesBtn.gameObject : null);
-
-            Button smokeChargesBtn = CreateAdminButton(
-                "RuleSmokeChargesButton",
-                "Smoke Charges: 1",
-                root,
-                new Vector2(230f, -16f),
-                220f,
-                34f,
-                12,
-                OnCycleSmokeChargesClicked,
-                trackStaticLabel: false);
-            _smokeChargesRuleText = ExtractLabelRef(smokeChargesBtn != null ? smokeChargesBtn.gameObject : null);
-
-            // Row 6
             Button possessPropBtn = CreateAdminButton(
                 "RulePossessPropButton",
                 "Possess Prop: OFF",
-                root,
-                new Vector2(-230f, -60f),
-                220f,
-                34f,
+                content,
+                new Vector2(0f, -y),
+                216f,
+                28f,
                 12,
                 () => RequestHostCommand("set possessprop toggle", closeAfter: false),
-                trackStaticLabel: false);
+                trackStaticLabel: false,
+                anchor: topAnchor);
             _possessPropRuleText = ExtractLabelRef(possessPropBtn != null ? possessPropBtn.gameObject : null);
 
             Button boobyTrapBtn = CreateAdminButton(
                 "RuleBoobyTrapButton",
                 "Booby-Trap Decoys: OFF",
-                root,
-                new Vector2(0f, -60f),
-                220f,
-                34f,
+                content,
+                new Vector2(222f, -y),
+                216f,
+                28f,
                 12,
                 () => RequestHostCommand("set boobytrap toggle", closeAfter: false),
-                trackStaticLabel: false);
+                trackStaticLabel: false,
+                anchor: topAnchor);
             _boobyTrapRuleText = ExtractLabelRef(boobyTrapBtn != null ? boobyTrapBtn.gameObject : null);
+            y += 34f;
 
-            Button echoCdBtn = CreateAdminButton(
-                "RuleEchoPulseCdButton",
-                "Echo Pulse CD: 25s",
-                root,
-                new Vector2(230f, -60f),
-                220f,
-                34f,
-                12,
-                OnCycleEchoCooldownClicked,
-                trackStaticLabel: false);
-            _echoCdRuleText = ExtractLabelRef(echoCdBtn != null ? echoCdBtn.gameObject : null);
-
-            // Row 7
             Button ankleBiterBtn = CreateAdminButton(
                 "RuleAnkleBiterButton",
                 "Ankle-Biter: OFF",
-                root,
-                new Vector2(-230f, -104f),
-                220f,
-                34f,
+                content,
+                new Vector2(-222f, -y),
+                216f,
+                28f,
                 12,
                 () => RequestHostCommand("set anklebiter toggle", closeAfter: false),
-                trackStaticLabel: false);
+                trackStaticLabel: false,
+                anchor: topAnchor);
             _ankleBiterRuleText = ExtractLabelRef(ankleBiterBtn != null ? ankleBiterBtn.gameObject : null);
 
             Button stormRingBtn = CreateAdminButton(
                 "RuleOdinStormRingButton",
                 "Odin Storm Ring: OFF",
-                root,
-                new Vector2(0f, -104f),
-                220f,
-                34f,
+                content,
+                new Vector2(0f, -y),
+                216f,
+                28f,
                 12,
                 () => RequestHostCommand("set stormring toggle", closeAfter: false),
-                trackStaticLabel: false);
+                trackStaticLabel: false,
+                anchor: topAnchor);
             _stormRingRuleText = ExtractLabelRef(stormRingBtn != null ? stormRingBtn.gameObject : null);
 
-            CreateAdminButton(
-                "RuleReloadCfgButton",
-                "Reload .cfg from Disk",
-                root,
-                new Vector2(230f, -104f),
-                220f,
-                34f,
+            Button wisplightBtn = CreateAdminButton(
+                "RuleWisplightOverlayButton",
+                "Wisplight Shroud: OFF",
+                content,
+                new Vector2(222f, -y),
+                216f,
+                28f,
                 12,
-                () => RequestHostCommand("reload", closeAfter: false),
-                trackStaticLabel: true);
+                () => RequestHostCommand("set wisphunt toggle", closeAfter: false),
+                trackStaticLabel: false,
+                anchor: topAnchor);
+            _wisplightRuleText = ExtractLabelRef(wisplightBtn != null ? wisplightBtn.gameObject : null);
+            y += 34f;
 
-            // Row 8 — v1.4 Valheim Twists
             Button odinRavensBtn = CreateAdminButton(
                 "RuleOdinRavensButton",
                 "Odin Ravens: OFF",
-                root,
-                new Vector2(-230f, -148f),
-                220f,
-                34f,
+                content,
+                new Vector2(-222f, -y),
+                216f,
+                28f,
                 12,
                 () => RequestHostCommand("set odinravens toggle", closeAfter: false),
-                trackStaticLabel: false);
+                trackStaticLabel: false,
+                anchor: topAnchor);
             _odinRavensRuleText = ExtractLabelRef(odinRavensBtn != null ? odinRavensBtn.gameObject : null);
 
             Button forsakenSurgesBtn = CreateAdminButton(
                 "RuleForsakenSurgesButton",
                 "Forsaken Surges: OFF",
-                root,
-                new Vector2(0f, -148f),
-                220f,
-                34f,
+                content,
+                new Vector2(0f, -y),
+                216f,
+                28f,
                 12,
                 () => RequestHostCommand("set forsakensurge toggle", closeAfter: false),
-                trackStaticLabel: false);
+                trackStaticLabel: false,
+                anchor: topAnchor);
             _forsakenSurgesRuleText = ExtractLabelRef(forsakenSurgesBtn != null ? forsakenSurgesBtn.gameObject : null);
 
             Button portalsMeadBtn = CreateAdminButton(
                 "RulePortalsMeadButton",
                 "Portals & Mead: OFF",
-                root,
-                new Vector2(230f, -148f),
-                220f,
-                34f,
+                content,
+                new Vector2(222f, -y),
+                216f,
+                28f,
                 12,
                 () => RequestHostCommand("set portalsmead toggle", closeAfter: false),
-                trackStaticLabel: false);
+                trackStaticLabel: false,
+                anchor: topAnchor);
             _portalsMeadRuleText = ExtractLabelRef(portalsMeadBtn != null ? portalsMeadBtn.gameObject : null);
+            y += 34f;
 
-            CreateMenuLabel(
-                "RulesTabInfoNote",
-                "Live rule changes sync immediately to all connected players.\nClient keybinds and Seeker Weapon Kits remain customizable per player.",
-                root,
-                new Vector2(0f, -210f),
-                680f,
-                40f,
-                font,
-                12,
-                FooterColor,
-                TextAnchor.MiddleCenter);
+            contentRt.sizeDelta = new Vector2(680f, y + 10f);
+            scrollRect.verticalNormalizedPosition = 1f;
         }
 
         private static void BuildTab2Gui(Font font)
@@ -1450,18 +1783,18 @@ namespace ValheimPropHunt.UI
                 "• Standard / Infected / Prop Roulette / Doppelganger: Classic hunt, respawn-as-Seeker, timed auto-morphs, or decoy-recharging mimic chaos.\n" +
                 "• Tag Swap / Freeze Tag: Swap roles on tag before 0:00, or petrify Hiders while teammates stand near for 2s to rescue.\n" +
                 "• Hunter Revenge / Odin's Storm / Wisplight Hunt: Small-prop Ankle-Biter tackles, shrinking lightning ring, or Mistlands shroud + Wisplight lanterns!\n" +
-                "• Odin's Ravens, Forsaken Surges & Bifrost Portals/Mead: Toggleable Valheim twists in [2] Rules & Mutators.\n" +
-                "• Hider Bots & Seeker Bots: Spawn AI Hider Bots (1-6) that hide, taunt, and smoke-flee for solo/co-op hunts, or AI Seeker Bots (1-4)!",
+                "• Guess Who: Blend into wandering Viking NPCs! Press [G] to Body-Swap with an NPC, complete [E] Rune-Touch Tasks; Seekers suffer 1.5x Innocent NPC Whiff penalty!\n" +
+                "• Odin's Ravens, Forsaken Surges, Portals/Mead & Bots: Toggle Valheim twists & tune profiles in [2] Live Balance Studio; spawn 1-6 Hider Bots or 1-4 Seeker Bots!",
                 root,
-                new Vector2(0f, 116f),
+                new Vector2(0f, 114f),
                 680f,
-                142f,
+                148f,
                 font,
                 12,
                 SubtitleColor,
                 TextAnchor.UpperLeft,
                 bestFit: true,
-                minFontSize: 10);
+                minFontSize: 9);
 
             CreateMenuLabel(
                 "GuideTipsHeader",
@@ -1526,9 +1859,10 @@ namespace ValheimPropHunt.UI
             float height,
             int fontSize,
             Action onClick,
-            bool trackStaticLabel)
+            bool trackStaticLabel,
+            Vector2? anchor = null)
         {
-            Button btn = CreateMenuButton(name, label, parent, position, width, height, fontSize, onClick);
+            Button btn = CreateMenuButton(name, label, parent, position, width, height, fontSize, onClick, anchor);
             if (btn != null)
             {
                 AdminButtons.Add(btn);
@@ -1545,6 +1879,122 @@ namespace ValheimPropHunt.UI
             return btn;
         }
 
+        private static StepperControl CreateStepperControl(
+            string namePrefix,
+            string initialLabel,
+            Transform parent,
+            Vector2 centerPosition,
+            float totalWidth,
+            float height,
+            Font font,
+            int fontSize,
+            Action onMinus,
+            Action onPlus,
+            Vector2? anchor = null,
+            float buttonWidth = 30f)
+        {
+            Vector2 resolvedAnchor = anchor ?? new Vector2(0.5f, 0.5f);
+            float gap = 3f;
+            float valueWidth = Mathf.Max(60f, totalWidth - (buttonWidth * 2f) - (gap * 2f));
+            float sideOffset = (valueWidth * 0.5f) + gap + (buttonWidth * 0.5f);
+
+            Button minusBtn = CreateMenuButton(
+                namePrefix + "_MinusButton",
+                "-",
+                parent,
+                new Vector2(centerPosition.x - sideOffset, centerPosition.y),
+                buttonWidth,
+                height,
+                14,
+                onMinus,
+                resolvedAnchor);
+
+            var bgGo = new GameObject(namePrefix + "_ValueBg", typeof(RectTransform), typeof(Image));
+            bgGo.transform.SetParent(parent, false);
+            RectTransform bgRt = bgGo.GetComponent<RectTransform>();
+            bgRt.anchorMin = resolvedAnchor;
+            bgRt.anchorMax = resolvedAnchor;
+            bgRt.pivot = new Vector2(0.5f, 0.5f);
+            bgRt.anchoredPosition = centerPosition;
+            bgRt.sizeDelta = new Vector2(valueWidth, height);
+
+            Image bgImg = bgGo.GetComponent<Image>();
+            bgImg.color = StepperBgColor;
+            bgImg.raycastTarget = false;
+
+            LabelRef valueLabel = CreateMenuLabel(
+                namePrefix + "_ValueLabel",
+                initialLabel,
+                bgGo.transform,
+                Vector2.zero,
+                valueWidth - 8f,
+                height - 2f,
+                font,
+                fontSize,
+                DefaultButtonTextColor,
+                TextAnchor.MiddleCenter,
+                bestFit: true,
+                minFontSize: 8);
+
+            Button plusBtn = CreateMenuButton(
+                namePrefix + "_PlusButton",
+                "+",
+                parent,
+                new Vector2(centerPosition.x + sideOffset, centerPosition.y),
+                buttonWidth,
+                height,
+                14,
+                onPlus,
+                resolvedAnchor);
+
+            return new StepperControl
+            {
+                MinusButton = minusBtn,
+                PlusButton = plusBtn,
+                ValueLabel = valueLabel,
+                MinusLabel = ExtractLabelRef(minusBtn != null ? minusBtn.gameObject : null),
+                PlusLabel = ExtractLabelRef(plusBtn != null ? plusBtn.gameObject : null)
+            };
+        }
+
+        private static void UpdateStepperVisual(
+            StepperControl stepper,
+            string label,
+            bool isAdmin,
+            bool canStepDown,
+            bool canStepUp,
+            Color activeColor)
+        {
+            if (stepper.ValueLabel.IsValid)
+            {
+                stepper.ValueLabel.SetText(label);
+                stepper.ValueLabel.SetColor(isAdmin ? activeColor : DisabledButtonTextColor);
+            }
+
+            bool minusEnabled = isAdmin && canStepDown;
+            bool plusEnabled = isAdmin && canStepUp;
+
+            if (stepper.MinusButton != null)
+            {
+                stepper.MinusButton.interactable = minusEnabled;
+            }
+
+            if (stepper.PlusButton != null)
+            {
+                stepper.PlusButton.interactable = plusEnabled;
+            }
+
+            if (stepper.MinusLabel.IsValid)
+            {
+                stepper.MinusLabel.SetColor(minusEnabled ? DefaultButtonTextColor : DisabledButtonTextColor);
+            }
+
+            if (stepper.PlusLabel.IsValid)
+            {
+                stepper.PlusLabel.SetColor(plusEnabled ? DefaultButtonTextColor : DisabledButtonTextColor);
+            }
+        }
+
         private static void DestroyGui()
         {
             SetInputBlocked(false);
@@ -1559,6 +2009,7 @@ namespace ValheimPropHunt.UI
             _tab0Obj = null;
             _tab1Obj = null;
             _tab2Obj = null;
+            _tab1ScrollRect = null;
             _statusSubtitleText = default;
             _tab0ButtonText = default;
             _tab1ButtonText = default;
@@ -1584,35 +2035,45 @@ namespace ValheimPropHunt.UI
             AdminButtons.Clear();
             AdminActionStaticLabels.Clear();
 
-            _lobbyModeText = default;
-            _lobbyPresetText = default;
-            _lobbyArenaText = default;
-            _lobbyBotsText = default;
-            _lobbyHiderBotsText = default;
+            _lobbyModeStepper = default;
+            _lobbyPresetStepper = default;
+            _lobbyArenaStepper = default;
+            _lobbyBotsStepper = default;
+            _lobbyHiderBotsStepper = default;
             _lobbyDescriptionText = default;
             _spectateButton = null;
             _spectateButtonText = default;
 
-            _weatherRuleText = default;
-            _tierFilterRuleText = default;
-            _maxSwapsRuleText = default;
-            _seekersRuleText = default;
+            _profileStepper = default;
+            _weatherStepper = default;
+            _tierFilterStepper = default;
+            _seekersStepper = default;
+            _maxSwapsStepper = default;
+            _preHideSecStepper = default;
+            _huntTimerStepper = default;
+            _smallHpStepper = default;
+            _mediumHpStepper = default;
+            _largeHpStepper = default;
+            _seekerDmgStepper = default;
+            _whiffPenaltyStepper = default;
+            _maxHiderSpeedStepper = default;
+            _autoTauntStepper = default;
+            _echoCdStepper = default;
+            _decoyChargesStepper = default;
+            _smokeChargesStepper = default;
+            _rouletteSecStepper = default;
+            _mimicsStepper = default;
+            _guessWhoNpcsStepper = default;
+
             _loadoutModeRuleText = default;
             _hiderJumpRuleText = default;
             _hiderSprintRuleText = default;
-            _huntTimerRuleText = default;
-            _autoTauntRuleText = default;
-            _whiffPenaltyRuleText = default;
             _autoChainRuleText = default;
-            _rouletteSecRuleText = default;
-            _mimicsRuleText = default;
-            _decoyChargesRuleText = default;
-            _smokeChargesRuleText = default;
             _possessPropRuleText = default;
             _boobyTrapRuleText = default;
-            _echoCdRuleText = default;
             _ankleBiterRuleText = default;
             _stormRingRuleText = default;
+            _wisplightRuleText = default;
             _odinRavensRuleText = default;
             _forsakenSurgesRuleText = default;
             _portalsMeadRuleText = default;
@@ -1685,50 +2146,49 @@ namespace ValheimPropHunt.UI
             MatchStateMachine.RequestJoinSpectatorClient();
         }
 
-        private static void OnCycleBotSeekersClicked()
+        private static void OnStepBotSeekersClicked(int delta)
         {
             int current = PropHuntConfig.EffectiveBotSeekerCount;
-            int next = GetNextPreset(BotSeekerCountPresets, current);
-            RequestHostCommand($"set bots {next}", closeAfter: false);
+            if (TryStepIntPreset(BotSeekerCountPresets, current, delta, out int next))
+            {
+                RequestHostCommand($"set bots {next}", closeAfter: false);
+            }
         }
 
-        private static void OnCycleBotHidersClicked()
+        private static void OnStepBotHidersClicked(int delta)
         {
             int current = PropHuntConfig.EffectiveBotHiderCount;
-            int next = GetNextPreset(BotHiderCountPresets, current);
-            RequestHostCommand($"set hiderbots {next}", closeAfter: false);
+            if (TryStepIntPreset(BotHiderCountPresets, current, delta, out int next))
+            {
+                RequestHostCommand($"set hiderbots {next}", closeAfter: false);
+            }
         }
 
-        private static void OnCycleMatchModeClicked()
+        private static void OnStepMatchModeClicked(int delta)
         {
             MatchMode current = PropHuntConfig.EffectiveSelectedMatchMode;
-            MatchMode next = CompetitiveModeCycle[0];
-            for (int i = 0; i < CompetitiveModeCycle.Length; i++)
+            if (TryStepEnumPreset(CompetitiveModeCycle, current, delta, out MatchMode next))
             {
-                if (CompetitiveModeCycle[i] == current)
-                {
-                    next = CompetitiveModeCycle[(i + 1) % CompetitiveModeCycle.Length];
-                    break;
-                }
+                RequestHostCommand($"mode {GetModeCommandToken(next)}", closeAfter: false);
             }
-
-            RequestHostCommand($"mode {GetModeCommandToken(next)}", closeAfter: false);
         }
 
-        private static void OnCycleRulePresetClicked()
+        private static void OnStepRulePresetClicked(int delta)
         {
             RulePreset currentPreset = PropHuntConfig.ActiveRulePreset;
-            RulePreset next = RulePresetCycle[0];
-            if (currentPreset != RulePreset.Custom)
+            RulePreset next;
+            if (currentPreset == RulePreset.Custom)
             {
-                for (int i = 0; i < RulePresetCycle.Length; i++)
+                if (delta <= 0)
                 {
-                    if (RulePresetCycle[i] == currentPreset)
-                    {
-                        next = RulePresetCycle[(i + 1) % RulePresetCycle.Length];
-                        break;
-                    }
+                    return;
                 }
+
+                next = RulePresetCycle[0];
+            }
+            else if (!TryStepEnumPreset(RulePresetCycle, currentPreset, delta, out next))
+            {
+                return;
             }
 
             RequestHostCommand($"preset {GetPresetCommandToken(next)}", closeAfter: false);
@@ -1738,46 +2198,23 @@ namespace ValheimPropHunt.UI
             }
         }
 
-        private static void OnCycleLobbyArenaClicked()
+        private static void OnStepLobbyArenaClicked(int delta)
         {
-            IReadOnlyList<string> arenas = PropHuntState.ServerAvailableArenas;
-            if ((arenas == null || arenas.Count == 0) && (ZNet.instance == null || ZNet.instance.IsServer()))
-            {
-                arenas = SkyArenaManager.GetAvailableArenas();
-            }
-
+            IReadOnlyList<string> arenas = GetAvailableLobbyArenas();
             if (arenas == null || arenas.Count == 0)
             {
                 PropHuntState.LobbySelectedArena = string.Empty;
             }
             else
             {
-                string current = PropHuntState.LobbySelectedArena ?? string.Empty;
-                if (string.IsNullOrEmpty(current))
+                int currentIndex = GetLobbyArenaIndex(arenas, PropHuntState.LobbySelectedArena);
+                int targetIndex = currentIndex + (delta > 0 ? 1 : -1);
+                if (targetIndex < -1 || targetIndex >= arenas.Count)
                 {
-                    PropHuntState.LobbySelectedArena = arenas[0] ?? string.Empty;
+                    return;
                 }
-                else
-                {
-                    int foundIndex = -1;
-                    for (int i = 0; i < arenas.Count; i++)
-                    {
-                        if (string.Equals(arenas[i], current, StringComparison.OrdinalIgnoreCase))
-                        {
-                            foundIndex = i;
-                            break;
-                        }
-                    }
 
-                    if (foundIndex < 0 || foundIndex + 1 >= arenas.Count)
-                    {
-                        PropHuntState.LobbySelectedArena = string.Empty;
-                    }
-                    else
-                    {
-                        PropHuntState.LobbySelectedArena = arenas[foundIndex + 1] ?? string.Empty;
-                    }
-                }
+                PropHuntState.LobbySelectedArena = targetIndex < 0 ? string.Empty : (arenas[targetIndex] ?? string.Empty);
             }
 
             if (_isOpen && _panelObj != null && _panelObj.activeSelf)
@@ -1786,50 +2223,179 @@ namespace ValheimPropHunt.UI
             }
         }
 
-        private static void OnCycleWeatherClicked()
+        private static IReadOnlyList<string> GetAvailableLobbyArenas()
+        {
+            IReadOnlyList<string> arenas = PropHuntState.ServerAvailableArenas;
+            if ((arenas == null || arenas.Count == 0) && (ZNet.instance == null || ZNet.instance.IsServer()))
+            {
+                arenas = SkyArenaManager.GetAvailableArenas();
+            }
+
+            return arenas;
+        }
+
+        private static int GetLobbyArenaIndex(IReadOnlyList<string> arenas, string selectedArena)
+        {
+            if (arenas == null || arenas.Count == 0 || string.IsNullOrEmpty(selectedArena))
+            {
+                return -1;
+            }
+
+            for (int i = 0; i < arenas.Count; i++)
+            {
+                if (string.Equals(arenas[i], selectedArena, StringComparison.OrdinalIgnoreCase))
+                {
+                    return i;
+                }
+            }
+
+            return -1;
+        }
+
+        private static void RefreshDiscoveredProfiles(string preferredSelection = null)
+        {
+            string prevSelected = !string.IsNullOrEmpty(preferredSelection)
+                ? preferredSelection
+                : GetSelectedProfileName();
+
+            DiscoveredProfiles.Clear();
+            try
+            {
+                IReadOnlyList<string> found = PropHuntProfileManager.ListProfiles();
+                if (found != null)
+                {
+                    for (int i = 0; i < found.Count; i++)
+                    {
+                        string name = found[i];
+                        if (!string.IsNullOrWhiteSpace(name))
+                        {
+                            DiscoveredProfiles.Add(name.Trim());
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Jotunn.Logger.LogDebug($"[PropHuntMenuPanel] Could not list profiles: {ex.Message}");
+            }
+
+            if (DiscoveredProfiles.Count == 0)
+            {
+                DiscoveredProfiles.Add(DefaultCustomProfileName);
+            }
+
+            int matchIdx = 0;
+            if (!string.IsNullOrEmpty(prevSelected))
+            {
+                for (int i = 0; i < DiscoveredProfiles.Count; i++)
+                {
+                    if (string.Equals(DiscoveredProfiles[i], prevSelected, StringComparison.OrdinalIgnoreCase))
+                    {
+                        matchIdx = i;
+                        break;
+                    }
+                }
+            }
+
+            _selectedProfileIndex = Mathf.Clamp(matchIdx, 0, DiscoveredProfiles.Count - 1);
+            _profileListVersion++;
+        }
+
+        private static string GetSelectedProfileName()
+        {
+            if (DiscoveredProfiles.Count == 0)
+            {
+                return DefaultCustomProfileName;
+            }
+
+            int idx = Mathf.Clamp(_selectedProfileIndex, 0, DiscoveredProfiles.Count - 1);
+            return DiscoveredProfiles[idx];
+        }
+
+        private static void OnStepProfileClicked(int delta)
+        {
+            if (DiscoveredProfiles.Count <= 1)
+            {
+                RefreshDiscoveredProfiles();
+            }
+
+            int target = _selectedProfileIndex + (delta > 0 ? 1 : -1);
+            if (target < 0 || target >= DiscoveredProfiles.Count)
+            {
+                return;
+            }
+
+            _selectedProfileIndex = target;
+            if (_isOpen && _panelObj != null && _panelObj.activeSelf)
+            {
+                RefreshTab1RuleButtons(IsLocalPlayerAdmin());
+            }
+        }
+
+        private static void OnLoadProfileClicked()
+        {
+            string selected = GetSelectedProfileName();
+            if (string.IsNullOrWhiteSpace(selected))
+            {
+                return;
+            }
+
+            RequestHostCommand($"profile load {selected}", closeAfter: false);
+            RefreshDiscoveredProfiles(selected);
+        }
+
+        private static void OnSaveProfileClicked()
+        {
+            RequestHostCommand($"profile save {DefaultCustomProfileName}", closeAfter: false);
+            RefreshDiscoveredProfiles(DefaultCustomProfileName);
+        }
+
+        private static void OnResetProfileClicked()
+        {
+            RequestHostCommand("profile reset", closeAfter: false);
+            RefreshDiscoveredProfiles();
+        }
+
+        private static void OnReloadCfgClicked()
+        {
+            RequestHostCommand("reload", closeAfter: false);
+            RefreshDiscoveredProfiles();
+        }
+
+        private static void OnStepWeatherClicked(int delta)
         {
             ArenaWeatherPreset current = PropHuntConfig.EffectiveWeatherPreset;
-            ArenaWeatherPreset next = WeatherCycle[0];
-            for (int i = 0; i < WeatherCycle.Length; i++)
+            if (TryStepEnumPreset(WeatherCycle, current, delta, out ArenaWeatherPreset next))
             {
-                if (WeatherCycle[i] == current)
-                {
-                    next = WeatherCycle[(i + 1) % WeatherCycle.Length];
-                    break;
-                }
+                RequestHostCommand($"set weather {GetWeatherName(next)}", closeAfter: false);
             }
-
-            RequestHostCommand($"set weather {GetWeatherName(next)}", closeAfter: false);
         }
 
-        private static void OnCycleTierFilterClicked()
+        private static void OnStepTierFilterClicked(int delta)
         {
             PropTierFilter current = PropHuntConfig.EffectivePropTierFilter;
-            PropTierFilter next = TierFilterCycle[0];
-            for (int i = 0; i < TierFilterCycle.Length; i++)
+            if (TryStepEnumPreset(TierFilterCycle, current, delta, out PropTierFilter next))
             {
-                if (TierFilterCycle[i] == current)
-                {
-                    next = TierFilterCycle[(i + 1) % TierFilterCycle.Length];
-                    break;
-                }
+                RequestHostCommand($"set tierfilter {GetTierFilterName(next)}", closeAfter: false);
             }
-
-            RequestHostCommand($"set tierfilter {GetTierFilterName(next)}", closeAfter: false);
         }
 
-        private static void OnCycleDisguiseSwapsClicked()
+        private static void OnStepDisguiseSwapsClicked(int delta)
         {
             int current = PropHuntConfig.EffectiveMaxHuntDisguiseSwaps;
-            int next = GetNextPreset(DisguiseSwapPresets, current);
-            RequestHostCommand($"set maxswaps {next}", closeAfter: false);
+            if (TryStepIntPreset(DisguiseSwapPresets, current, delta, out int next))
+            {
+                RequestHostCommand($"set maxswaps {next}", closeAfter: false);
+            }
         }
 
-        private static void OnCycleSeekersOverrideClicked()
+        private static void OnStepSeekersOverrideClicked(int delta)
         {
             int current = PropHuntConfig.EffectiveSeekerCountOverride;
-            int next = GetNextPreset(SeekerCountPresets, current);
-            RequestHostCommand($"set seekers {next}", closeAfter: false);
+            if (TryStepIntPreset(SeekerCountPresets, current, delta, out int next))
+            {
+                RequestHostCommand($"set seekers {next}", closeAfter: false);
+            }
         }
 
         private static void OnToggleLoadoutModeClicked()
@@ -1843,73 +2409,251 @@ namespace ValheimPropHunt.UI
             RequestHostCommand($"set loadoutmode {token}", closeAfter: false);
         }
 
-        private static void OnCycleHuntTimerClicked()
+        private static void OnStepPreHideSecClicked(int delta)
+        {
+            int current = Mathf.RoundToInt(PropHuntConfig.EffectivePreHideSeconds);
+            if (TryStepIntPreset(PreHideSecPresets, current, delta, out int next))
+            {
+                RequestHostCommand($"set prehidesec {next}", closeAfter: false);
+            }
+        }
+
+        private static void OnStepHuntTimerClicked(int delta)
         {
             int current = Mathf.RoundToInt(PropHuntConfig.EffectiveActiveHuntSeconds);
-            int next = GetNextPreset(HuntTimerPresets, current);
-            RequestHostCommand($"set huntsec {next}", closeAfter: false);
+            if (TryStepIntPreset(HuntTimerPresets, current, delta, out int next))
+            {
+                RequestHostCommand($"set huntsec {next}", closeAfter: false);
+            }
         }
 
-        private static void OnCycleAutoTauntClicked()
+        private static void OnStepSmallHpClicked(int delta)
+        {
+            int current = Mathf.RoundToInt(PropHuntConfig.EffectiveSmallPropHp);
+            if (TryStepIntPreset(SmallHpPresets, current, delta, out int next))
+            {
+                RequestHostCommand($"set smallhp {next}", closeAfter: false);
+            }
+        }
+
+        private static void OnStepMediumHpClicked(int delta)
+        {
+            int current = Mathf.RoundToInt(PropHuntConfig.EffectiveMediumPropHp);
+            if (TryStepIntPreset(MediumHpPresets, current, delta, out int next))
+            {
+                RequestHostCommand($"set mediumhp {next}", closeAfter: false);
+            }
+        }
+
+        private static void OnStepLargeHpClicked(int delta)
+        {
+            int current = Mathf.RoundToInt(PropHuntConfig.EffectiveLargePropHp);
+            if (TryStepIntPreset(LargeHpPresets, current, delta, out int next))
+            {
+                RequestHostCommand($"set largehp {next}", closeAfter: false);
+            }
+        }
+
+        private static void OnStepSeekerDmgClicked(int delta)
+        {
+            int current = Mathf.RoundToInt(PropHuntConfig.EffectiveSeekerMeleeDamage);
+            if (TryStepIntPreset(SeekerDmgPresets, current, delta, out int next))
+            {
+                RequestHostCommand($"set seekerdmg {next}", closeAfter: false);
+            }
+        }
+
+        private static void OnStepMaxHiderSpeedClicked(int delta)
+        {
+            float current = PropHuntConfig.EffectiveMaxHiderSpeedMultiplier;
+            if (TryStepFloatPreset(MaxHiderSpeedPresets, current, delta, out float next))
+            {
+                RequestHostCommand($"set maxhiderspeed {next.ToString("0.00", CultureInfo.InvariantCulture)}", closeAfter: false);
+            }
+        }
+
+        private static void OnStepAutoTauntClicked(int delta)
         {
             int current = Mathf.RoundToInt(PropHuntConfig.EffectiveAutoTauntReminderSeconds);
-            int next = GetNextPreset(AutoTauntPresets, current);
-            RequestHostCommand($"set autotaunt {next}", closeAfter: false);
+            if (TryStepIntPreset(AutoTauntPresets, current, delta, out int next))
+            {
+                RequestHostCommand($"set autotaunt {next}", closeAfter: false);
+            }
         }
 
-        private static void OnCycleWhiffPenaltyClicked()
+        private static void OnStepWhiffPenaltyClicked(int delta)
         {
             int current = Mathf.RoundToInt(PropHuntConfig.EffectiveWrongHitPenaltyHp);
-            int next = GetNextPreset(WhiffPenaltyPresets, current);
-            RequestHostCommand($"set whiff {next}", closeAfter: false);
+            if (TryStepIntPreset(WhiffPenaltyPresets, current, delta, out int next))
+            {
+                RequestHostCommand($"set whiff {next}", closeAfter: false);
+            }
         }
 
-        private static void OnCycleRouletteSecClicked()
+        private static void OnStepRouletteSecClicked(int delta)
         {
             int current = Mathf.RoundToInt(PropHuntConfig.EffectivePropRouletteIntervalSeconds);
-            int next = GetNextPreset(RouletteSecPresets, current);
-            RequestHostCommand($"set roulettesec {next}", closeAfter: false);
+            if (TryStepIntPreset(RouletteSecPresets, current, delta, out int next))
+            {
+                RequestHostCommand($"set roulettesec {next}", closeAfter: false);
+            }
         }
 
-        private static void OnCycleMimicCountClicked()
+        private static void OnStepMimicCountClicked(int delta)
         {
             int current = PropHuntConfig.EffectiveDoppelgangerMimicCount;
-            int next = GetNextPreset(MimicCountPresets, current);
-            RequestHostCommand($"set mimics {next}", closeAfter: false);
+            if (TryStepIntPreset(MimicCountPresets, current, delta, out int next))
+            {
+                RequestHostCommand($"set mimics {next}", closeAfter: false);
+            }
         }
 
-        private static void OnCycleDecoyChargesClicked()
+        private static void OnStepGuessWhoNpcsClicked(int delta)
+        {
+            int current = PropHuntConfig.EffectiveGuessWhoNpcCount;
+            if (TryStepIntPreset(GuessWhoNpcPresets, current, delta, out int next))
+            {
+                RequestHostCommand($"set guesswhonpcs {next}", closeAfter: false);
+            }
+        }
+
+        private static void OnStepDecoyChargesClicked(int delta)
         {
             int current = PropHuntConfig.EffectiveDecoyChargesPerRound;
-            int next = GetNextPreset(ChargeCountPresets, current);
-            RequestHostCommand($"set decoycharges {next}", closeAfter: false);
+            if (TryStepIntPreset(ChargeCountPresets, current, delta, out int next))
+            {
+                RequestHostCommand($"set decoycharges {next}", closeAfter: false);
+            }
         }
 
-        private static void OnCycleSmokeChargesClicked()
+        private static void OnStepSmokeChargesClicked(int delta)
         {
             int current = PropHuntConfig.EffectiveSmokeChargesPerRound;
-            int next = GetNextPreset(ChargeCountPresets, current);
-            RequestHostCommand($"set smokecharges {next}", closeAfter: false);
+            if (TryStepIntPreset(ChargeCountPresets, current, delta, out int next))
+            {
+                RequestHostCommand($"set smokecharges {next}", closeAfter: false);
+            }
         }
 
-        private static void OnCycleEchoCooldownClicked()
+        private static void OnStepEchoCooldownClicked(int delta)
         {
             int current = Mathf.RoundToInt(PropHuntConfig.EffectiveSeekerEchoCooldownSeconds);
-            int next = GetNextPreset(EchoCooldownPresets, current);
-            RequestHostCommand($"set echocd {next}", closeAfter: false);
+            if (TryStepIntPreset(EchoCooldownPresets, current, delta, out int next))
+            {
+                RequestHostCommand($"set echocd {next}", closeAfter: false);
+            }
         }
 
-        private static int GetNextPreset(int[] presets, int currentValue)
+        private static bool TryStepIntPreset(int[] presets, int currentValue, int delta, out int nextValue)
         {
-            for (int i = 0; i < presets.Length; i++)
+            nextValue = currentValue;
+            if (presets == null || presets.Length == 0 || delta == 0)
             {
-                if (presets[i] > currentValue)
+                return false;
+            }
+
+            if (delta > 0)
+            {
+                for (int i = 0; i < presets.Length; i++)
                 {
-                    return presets[i];
+                    if (presets[i] > currentValue)
+                    {
+                        nextValue = presets[i];
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+
+            for (int i = presets.Length - 1; i >= 0; i--)
+            {
+                if (presets[i] < currentValue)
+                {
+                    nextValue = presets[i];
+                    return true;
                 }
             }
 
-            return presets[0];
+            return false;
+        }
+
+        private static bool TryStepFloatPreset(float[] presets, float currentValue, int delta, out float nextValue)
+        {
+            nextValue = currentValue;
+            if (presets == null || presets.Length == 0 || delta == 0)
+            {
+                return false;
+            }
+
+            const float eps = 0.005f;
+            if (delta > 0)
+            {
+                for (int i = 0; i < presets.Length; i++)
+                {
+                    if (presets[i] > currentValue + eps)
+                    {
+                        nextValue = presets[i];
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+
+            for (int i = presets.Length - 1; i >= 0; i--)
+            {
+                if (presets[i] < currentValue - eps)
+                {
+                    nextValue = presets[i];
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool TryStepEnumPreset<T>(T[] values, T current, int delta, out T nextValue)
+        {
+            nextValue = current;
+            if (values == null || values.Length == 0 || delta == 0)
+            {
+                return false;
+            }
+
+            int idx = FindEnumIndex(values, current);
+            if (idx < 0)
+            {
+                idx = 0;
+            }
+
+            int target = idx + (delta > 0 ? 1 : -1);
+            if (target < 0 || target >= values.Length)
+            {
+                return false;
+            }
+
+            nextValue = values[target];
+            return true;
+        }
+
+        private static int FindEnumIndex<T>(T[] values, T current)
+        {
+            if (values == null)
+            {
+                return -1;
+            }
+
+            var comparer = EqualityComparer<T>.Default;
+            for (int i = 0; i < values.Length; i++)
+            {
+                if (comparer.Equals(values[i], current))
+                {
+                    return i;
+                }
+            }
+
+            return -1;
         }
 
         private static void RefreshDynamicLabels(bool force)
@@ -2023,7 +2767,7 @@ namespace ValheimPropHunt.UI
             if (_tab1RulesHeaderText.IsValid)
             {
                 _tab1RulesHeaderText.SetText(isAdmin
-                    ? "SERVER RULES & MUTATORS  (Click to cycle & sync)"
+                    ? "LIVE BALANCE STUDIO  (Use [-] / [+] steppers & toggles — Scroll for all rules)"
                     : "Server Rules (Admin-Controlled)");
                 _tab1RulesHeaderText.SetColor(isAdmin ? SectionGoldColor : AdminNoteColor);
             }
@@ -2252,7 +2996,8 @@ namespace ValheimPropHunt.UI
         private static void RefreshLobbySetupButtons(bool isAdmin)
         {
             MatchMode selectedMode = PropHuntConfig.EffectiveSelectedMatchMode;
-            string activePreset = PropHuntConfig.ActiveRulePreset.ToString();
+            RulePreset activePresetEnum = PropHuntConfig.ActiveRulePreset;
+            string activePreset = activePresetEnum.ToString();
             string lobbyArena = PropHuntState.LobbySelectedArena ?? string.Empty;
             int botCount = PropHuntConfig.EffectiveBotSeekerCount;
             int hiderBotCount = PropHuntConfig.EffectiveBotHiderCount;
@@ -2263,32 +3008,34 @@ namespace ValheimPropHunt.UI
             if (modeChanged)
             {
                 _lastRenderedSelectedMode = selectedMode;
-                if (_lobbyModeText.IsValid)
-                {
-                    MenuSb.Clear();
-                    MenuSb.Append("Mode: ");
-                    MenuSb.Append(selectedMode.ToDisplayName());
-                    _lobbyModeText.SetText(MenuSb.ToString());
-                    _lobbyModeText.SetColor(!isAdmin
-                        ? DisabledButtonTextColor
-                        : (selectedMode != MatchMode.Standard ? ActiveRuleTextColor : DefaultButtonTextColor));
-                }
+                int modeIdx = FindEnumIndex(CompetitiveModeCycle, selectedMode);
+                MenuSb.Clear();
+                MenuSb.Append("Mode: ");
+                MenuSb.Append(selectedMode.ToDisplayName());
+                UpdateStepperVisual(
+                    _lobbyModeStepper,
+                    MenuSb.ToString(),
+                    isAdmin,
+                    canStepDown: modeIdx > 0,
+                    canStepUp: modeIdx >= 0 && modeIdx < CompetitiveModeCycle.Length - 1,
+                    activeColor: selectedMode != MatchMode.Standard ? ActiveRuleTextColor : DefaultButtonTextColor);
             }
 
             if (presetChanged)
             {
                 _lastRenderedActivePreset = activePreset;
-                if (_lobbyPresetText.IsValid)
-                {
-                    MenuSb.Clear();
-                    MenuSb.Append("Preset: ");
-                    MenuSb.Append(activePreset);
-                    _lobbyPresetText.SetText(MenuSb.ToString());
-                    bool isDefaultClassic = string.Equals(activePreset, "Classic", StringComparison.OrdinalIgnoreCase);
-                    _lobbyPresetText.SetColor(!isAdmin
-                        ? DisabledButtonTextColor
-                        : (!isDefaultClassic ? ActiveRuleTextColor : DefaultButtonTextColor));
-                }
+                int presetIdx = activePresetEnum == RulePreset.Custom ? -1 : FindEnumIndex(RulePresetCycle, activePresetEnum);
+                MenuSb.Clear();
+                MenuSb.Append("Preset: ");
+                MenuSb.Append(activePreset);
+                bool isDefaultClassic = string.Equals(activePreset, "Classic", StringComparison.OrdinalIgnoreCase);
+                UpdateStepperVisual(
+                    _lobbyPresetStepper,
+                    MenuSb.ToString(),
+                    isAdmin,
+                    canStepDown: presetIdx > 0,
+                    canStepUp: presetIdx < RulePresetCycle.Length - 1,
+                    activeColor: !isDefaultClassic ? ActiveRuleTextColor : DefaultButtonTextColor);
             }
 
             if (modeChanged || presetChanged)
@@ -2318,46 +3065,49 @@ namespace ValheimPropHunt.UI
             if (!_hasRenderedLobbySetup || !string.Equals(_lastRenderedLobbyArena, lobbyArena, StringComparison.Ordinal))
             {
                 _lastRenderedLobbyArena = lobbyArena;
-                if (_lobbyArenaText.IsValid)
-                {
-                    MenuSb.Clear();
-                    MenuSb.Append("Arena: ");
-                    MenuSb.Append(lobbyArena.Length > 0 ? lobbyArena : "Auto-Rotation");
-                    _lobbyArenaText.SetText(MenuSb.ToString());
-                    _lobbyArenaText.SetColor(!isAdmin
-                        ? DisabledButtonTextColor
-                        : (lobbyArena.Length > 0 ? ActiveRuleTextColor : DefaultButtonTextColor));
-                }
+                IReadOnlyList<string> arenas = GetAvailableLobbyArenas();
+                int arenaCount = arenas != null ? arenas.Count : 0;
+                int arenaIdx = GetLobbyArenaIndex(arenas, lobbyArena);
+                MenuSb.Clear();
+                MenuSb.Append("Arena: ");
+                MenuSb.Append(lobbyArena.Length > 0 ? lobbyArena : "Auto-Rotation");
+                UpdateStepperVisual(
+                    _lobbyArenaStepper,
+                    MenuSb.ToString(),
+                    isAdmin,
+                    canStepDown: arenaCount > 0 && arenaIdx >= 0,
+                    canStepUp: arenaCount > 0 && arenaIdx < arenaCount - 1,
+                    activeColor: lobbyArena.Length > 0 ? ActiveRuleTextColor : DefaultButtonTextColor);
             }
 
             if (!_hasRenderedLobbySetup || _lastRenderedBotCount != botCount)
             {
                 _lastRenderedBotCount = botCount;
-                if (_lobbyBotsText.IsValid)
-                {
-                    MenuSb.Clear();
-                    MenuSb.Append("Bots (Seekers): ");
-                    MenuSb.Append(botCount);
-                    _lobbyBotsText.SetText(MenuSb.ToString());
-                    _lobbyBotsText.SetColor(!isAdmin
-                        ? DisabledButtonTextColor
-                        : (botCount > 0 ? ActiveRuleTextColor : DefaultButtonTextColor));
-                }
+                MenuSb.Clear();
+                MenuSb.Append("Bots (Seekers): ");
+                MenuSb.Append(botCount);
+                UpdateStepperVisual(
+                    _lobbyBotsStepper,
+                    MenuSb.ToString(),
+                    isAdmin,
+                    canStepDown: botCount > BotSeekerCountPresets[0],
+                    canStepUp: botCount < BotSeekerCountPresets[BotSeekerCountPresets.Length - 1],
+                    activeColor: botCount > 0 ? ActiveRuleTextColor : DefaultButtonTextColor);
             }
 
             if (!_hasRenderedLobbySetup || _lastRenderedHiderBotCount != hiderBotCount)
             {
                 _lastRenderedHiderBotCount = hiderBotCount;
-                if (_lobbyHiderBotsText.IsValid)
-                {
-                    MenuSb.Clear();
-                    MenuSb.Append("Hider Bots: ");
-                    MenuSb.Append(hiderBotCount);
-                    _lobbyHiderBotsText.SetText(MenuSb.ToString());
-                    _lobbyHiderBotsText.SetColor(!isAdmin
-                        ? DisabledButtonTextColor
-                        : (hiderBotCount > 0 ? ActiveRuleTextColor : DefaultButtonTextColor));
-                }
+                MenuSb.Clear();
+                MenuSb.Append("Hider Bots: ");
+                MenuSb.Append(hiderBotCount);
+                UpdateStepperVisual(
+                    _lobbyHiderBotsStepper,
+                    MenuSb.ToString(),
+                    isAdmin,
+                    canStepDown: hiderBotCount > BotHiderCountPresets[0],
+                    canStepUp: hiderBotCount < BotHiderCountPresets[BotHiderCountPresets.Length - 1],
+                    activeColor: hiderBotCount > 0 ? ActiveRuleTextColor : DefaultButtonTextColor);
             }
 
             _hasRenderedLobbySetup = true;
@@ -2391,6 +3141,25 @@ namespace ValheimPropHunt.UI
 
         private static void RefreshTab1RuleButtons(bool isAdmin)
         {
+            if (!_hasRenderedRules ||
+                _lastRenderedProfileVersion != _profileListVersion ||
+                _lastRenderedProfileIndex != _selectedProfileIndex)
+            {
+                _lastRenderedProfileVersion = _profileListVersion;
+                _lastRenderedProfileIndex = _selectedProfileIndex;
+                string selectedProfile = GetSelectedProfileName();
+                MenuSb.Clear();
+                MenuSb.Append("Profile: ");
+                MenuSb.Append(selectedProfile);
+                UpdateStepperVisual(
+                    _profileStepper,
+                    MenuSb.ToString(),
+                    isAdmin,
+                    canStepDown: _selectedProfileIndex > 0,
+                    canStepUp: _selectedProfileIndex < DiscoveredProfiles.Count - 1,
+                    activeColor: ActiveRuleTextColor);
+            }
+
             ArenaWeatherPreset weather = PropHuntConfig.EffectiveWeatherPreset;
             PropTierFilter tierFilter = PropHuntConfig.EffectivePropTierFilter;
             int maxSwaps = PropHuntConfig.EffectiveMaxHuntDisguiseSwaps;
@@ -2398,12 +3167,20 @@ namespace ValheimPropHunt.UI
             SeekerLoadoutMode loadoutMode = PropHuntConfig.EffectiveLoadoutMode;
             bool hiderJump = PropHuntConfig.EffectiveAllowHiderJump;
             bool hiderSprint = PropHuntConfig.EffectiveAllowHiderSprint;
+            int preHideSec = Mathf.RoundToInt(PropHuntConfig.EffectivePreHideSeconds);
             int huntSec = Mathf.RoundToInt(PropHuntConfig.EffectiveActiveHuntSeconds);
+            int smallHp = Mathf.RoundToInt(PropHuntConfig.EffectiveSmallPropHp);
+            int mediumHp = Mathf.RoundToInt(PropHuntConfig.EffectiveMediumPropHp);
+            int largeHp = Mathf.RoundToInt(PropHuntConfig.EffectiveLargePropHp);
+            int seekerDmg = Mathf.RoundToInt(PropHuntConfig.EffectiveSeekerMeleeDamage);
+            float maxHiderSpeed = PropHuntConfig.EffectiveMaxHiderSpeedMultiplier;
+            int maxHiderSpeedHundredths = Mathf.RoundToInt(maxHiderSpeed * 100f);
             int autoTauntSec = Mathf.RoundToInt(PropHuntConfig.EffectiveAutoTauntReminderSeconds);
             int whiffHp = Mathf.RoundToInt(PropHuntConfig.EffectiveWrongHitPenaltyHp);
             bool autoChain = PropHuntConfig.EffectiveAutoChainRounds;
             int rouletteSec = Mathf.RoundToInt(PropHuntConfig.EffectivePropRouletteIntervalSeconds);
             int mimicCount = PropHuntConfig.EffectiveDoppelgangerMimicCount;
+            int guessWhoNpcs = PropHuntConfig.EffectiveGuessWhoNpcCount;
             int decoyCharges = PropHuntConfig.EffectiveDecoyChargesPerRound;
             int smokeCharges = PropHuntConfig.EffectiveSmokeChargesPerRound;
             bool possessProp = PropHuntConfig.EffectivePossessPropMode;
@@ -2411,6 +3188,7 @@ namespace ValheimPropHunt.UI
             int echoCdSec = Mathf.RoundToInt(PropHuntConfig.EffectiveSeekerEchoCooldownSeconds);
             bool ankleBiter = PropHuntConfig.EffectiveAnkleBiterEnabled;
             bool stormRing = PropHuntConfig.EffectiveOdinStormRingEnabled;
+            bool wisplightOverlay = PropHuntConfig.EffectiveWisplightHuntEnabled;
             bool odinRavens = PropHuntConfig.EffectiveOdinRavensEnabled;
             bool forsakenSurges = PropHuntConfig.EffectiveForsakenSurgesEnabled;
             bool portalsMead = PropHuntConfig.EffectiveArenaPortalsAndMeadEnabled;
@@ -2418,81 +3196,339 @@ namespace ValheimPropHunt.UI
             if (!_hasRenderedRules || _lastRenderedWeather != weather)
             {
                 _lastRenderedWeather = weather;
-                if (_weatherRuleText.IsValid)
-                {
-                    MenuSb.Clear();
-                    MenuSb.Append("Weather: ");
-                    MenuSb.Append(GetWeatherName(weather));
-                    _weatherRuleText.SetText(MenuSb.ToString());
-                    _weatherRuleText.SetColor(!isAdmin
-                        ? DisabledButtonTextColor
-                        : (weather != ArenaWeatherPreset.ClearNoon ? ActiveRuleTextColor : DefaultButtonTextColor));
-                }
+                int idx = FindEnumIndex(WeatherCycle, weather);
+                MenuSb.Clear();
+                MenuSb.Append("Weather: ");
+                MenuSb.Append(GetWeatherName(weather));
+                UpdateStepperVisual(
+                    _weatherStepper,
+                    MenuSb.ToString(),
+                    isAdmin,
+                    canStepDown: idx > 0,
+                    canStepUp: idx >= 0 && idx < WeatherCycle.Length - 1,
+                    activeColor: weather != ArenaWeatherPreset.ClearNoon ? ActiveRuleTextColor : DefaultButtonTextColor);
             }
 
             if (!_hasRenderedRules || _lastRenderedTierFilter != tierFilter)
             {
                 _lastRenderedTierFilter = tierFilter;
-                if (_tierFilterRuleText.IsValid)
-                {
-                    MenuSb.Clear();
-                    MenuSb.Append("Prop Tiers: ");
-                    MenuSb.Append(GetTierFilterName(tierFilter));
-                    _tierFilterRuleText.SetText(MenuSb.ToString());
-                    _tierFilterRuleText.SetColor(!isAdmin
-                        ? DisabledButtonTextColor
-                        : (tierFilter != PropTierFilter.All ? ActiveRuleTextColor : DefaultButtonTextColor));
-                }
-            }
-
-            if (!_hasRenderedRules || _lastRenderedMaxSwaps != maxSwaps)
-            {
-                _lastRenderedMaxSwaps = maxSwaps;
-                if (_maxSwapsRuleText.IsValid)
-                {
-                    MenuSb.Clear();
-                    MenuSb.Append("Disguise Swaps: ");
-                    if (maxSwaps < 0)
-                    {
-                        MenuSb.Append("Unlimited");
-                    }
-                    else if (maxSwaps == 0)
-                    {
-                        MenuSb.Append("Locked");
-                    }
-                    else
-                    {
-                        MenuSb.Append(maxSwaps);
-                    }
-
-                    _maxSwapsRuleText.SetText(MenuSb.ToString());
-                    _maxSwapsRuleText.SetColor(!isAdmin
-                        ? DisabledButtonTextColor
-                        : (maxSwaps >= 0 ? ActiveRuleTextColor : DefaultButtonTextColor));
-                }
+                int idx = FindEnumIndex(TierFilterCycle, tierFilter);
+                MenuSb.Clear();
+                MenuSb.Append("Prop Tiers: ");
+                MenuSb.Append(GetTierFilterName(tierFilter));
+                UpdateStepperVisual(
+                    _tierFilterStepper,
+                    MenuSb.ToString(),
+                    isAdmin,
+                    canStepDown: idx > 0,
+                    canStepUp: idx >= 0 && idx < TierFilterCycle.Length - 1,
+                    activeColor: tierFilter != PropTierFilter.All ? ActiveRuleTextColor : DefaultButtonTextColor);
             }
 
             if (!_hasRenderedRules || _lastRenderedSeekersOverride != seekersOverride)
             {
                 _lastRenderedSeekersOverride = seekersOverride;
-                if (_seekersRuleText.IsValid)
+                MenuSb.Clear();
+                MenuSb.Append("Seekers: ");
+                if (seekersOverride <= 0)
                 {
-                    MenuSb.Clear();
-                    MenuSb.Append("Seekers: ");
-                    if (seekersOverride <= 0)
-                    {
-                        MenuSb.Append("Auto");
-                    }
-                    else
-                    {
-                        MenuSb.Append(seekersOverride);
-                    }
-
-                    _seekersRuleText.SetText(MenuSb.ToString());
-                    _seekersRuleText.SetColor(!isAdmin
-                        ? DisabledButtonTextColor
-                        : (seekersOverride > 0 ? ActiveRuleTextColor : DefaultButtonTextColor));
+                    MenuSb.Append("Auto");
                 }
+                else
+                {
+                    MenuSb.Append(seekersOverride);
+                }
+
+                UpdateStepperVisual(
+                    _seekersStepper,
+                    MenuSb.ToString(),
+                    isAdmin,
+                    canStepDown: seekersOverride > SeekerCountPresets[0],
+                    canStepUp: seekersOverride < SeekerCountPresets[SeekerCountPresets.Length - 1],
+                    activeColor: seekersOverride > 0 ? ActiveRuleTextColor : DefaultButtonTextColor);
+            }
+
+            if (!_hasRenderedRules || _lastRenderedMaxSwaps != maxSwaps)
+            {
+                _lastRenderedMaxSwaps = maxSwaps;
+                MenuSb.Clear();
+                MenuSb.Append("Disguise Swaps: ");
+                if (maxSwaps < 0)
+                {
+                    MenuSb.Append("Unlimited");
+                }
+                else if (maxSwaps == 0)
+                {
+                    MenuSb.Append("Locked");
+                }
+                else
+                {
+                    MenuSb.Append(maxSwaps);
+                }
+
+                UpdateStepperVisual(
+                    _maxSwapsStepper,
+                    MenuSb.ToString(),
+                    isAdmin,
+                    canStepDown: maxSwaps > DisguiseSwapPresets[0],
+                    canStepUp: maxSwaps < DisguiseSwapPresets[DisguiseSwapPresets.Length - 1],
+                    activeColor: maxSwaps >= 0 ? ActiveRuleTextColor : DefaultButtonTextColor);
+            }
+
+            if (!_hasRenderedRules || _lastRenderedPreHideSec != preHideSec)
+            {
+                _lastRenderedPreHideSec = preHideSec;
+                MenuSb.Clear();
+                MenuSb.Append("Pre-Hide Sec: ");
+                MenuSb.Append(preHideSec);
+                MenuSb.Append('s');
+                UpdateStepperVisual(
+                    _preHideSecStepper,
+                    MenuSb.ToString(),
+                    isAdmin,
+                    canStepDown: preHideSec > PreHideSecPresets[0],
+                    canStepUp: preHideSec < PreHideSecPresets[PreHideSecPresets.Length - 1],
+                    activeColor: preHideSec != 35 ? ActiveRuleTextColor : DefaultButtonTextColor);
+            }
+
+            if (!_hasRenderedRules || _lastRenderedHuntSec != huntSec)
+            {
+                _lastRenderedHuntSec = huntSec;
+                MenuSb.Clear();
+                MenuSb.Append("Hunt Timer: ");
+                MenuSb.Append(huntSec);
+                MenuSb.Append('s');
+                UpdateStepperVisual(
+                    _huntTimerStepper,
+                    MenuSb.ToString(),
+                    isAdmin,
+                    canStepDown: huntSec > HuntTimerPresets[0],
+                    canStepUp: huntSec < HuntTimerPresets[HuntTimerPresets.Length - 1],
+                    activeColor: huntSec != 240 ? ActiveRuleTextColor : DefaultButtonTextColor);
+            }
+
+            if (!_hasRenderedRules || _lastRenderedSmallHp != smallHp)
+            {
+                _lastRenderedSmallHp = smallHp;
+                MenuSb.Clear();
+                MenuSb.Append("Small Prop HP: ");
+                MenuSb.Append(smallHp);
+                UpdateStepperVisual(
+                    _smallHpStepper,
+                    MenuSb.ToString(),
+                    isAdmin,
+                    canStepDown: smallHp > SmallHpPresets[0],
+                    canStepUp: smallHp < SmallHpPresets[SmallHpPresets.Length - 1],
+                    activeColor: smallHp != 60 ? ActiveRuleTextColor : DefaultButtonTextColor);
+            }
+
+            if (!_hasRenderedRules || _lastRenderedMediumHp != mediumHp)
+            {
+                _lastRenderedMediumHp = mediumHp;
+                MenuSb.Clear();
+                MenuSb.Append("Medium Prop HP: ");
+                MenuSb.Append(mediumHp);
+                UpdateStepperVisual(
+                    _mediumHpStepper,
+                    MenuSb.ToString(),
+                    isAdmin,
+                    canStepDown: mediumHp > MediumHpPresets[0],
+                    canStepUp: mediumHp < MediumHpPresets[MediumHpPresets.Length - 1],
+                    activeColor: mediumHp != 100 ? ActiveRuleTextColor : DefaultButtonTextColor);
+            }
+
+            if (!_hasRenderedRules || _lastRenderedLargeHp != largeHp)
+            {
+                _lastRenderedLargeHp = largeHp;
+                MenuSb.Clear();
+                MenuSb.Append("Large Prop HP: ");
+                MenuSb.Append(largeHp);
+                UpdateStepperVisual(
+                    _largeHpStepper,
+                    MenuSb.ToString(),
+                    isAdmin,
+                    canStepDown: largeHp > LargeHpPresets[0],
+                    canStepUp: largeHp < LargeHpPresets[LargeHpPresets.Length - 1],
+                    activeColor: largeHp != 150 ? ActiveRuleTextColor : DefaultButtonTextColor);
+            }
+
+            if (!_hasRenderedRules || _lastRenderedSeekerDmg != seekerDmg)
+            {
+                _lastRenderedSeekerDmg = seekerDmg;
+                MenuSb.Clear();
+                MenuSb.Append("Seeker Melee Dmg: ");
+                MenuSb.Append(seekerDmg);
+                UpdateStepperVisual(
+                    _seekerDmgStepper,
+                    MenuSb.ToString(),
+                    isAdmin,
+                    canStepDown: seekerDmg > SeekerDmgPresets[0],
+                    canStepUp: seekerDmg < SeekerDmgPresets[SeekerDmgPresets.Length - 1],
+                    activeColor: seekerDmg != 35 ? ActiveRuleTextColor : DefaultButtonTextColor);
+            }
+
+            if (!_hasRenderedRules || _lastRenderedWhiffHp != whiffHp)
+            {
+                _lastRenderedWhiffHp = whiffHp;
+                MenuSb.Clear();
+                MenuSb.Append("Whiff Penalty: ");
+                MenuSb.Append(whiffHp);
+                MenuSb.Append(" HP");
+                UpdateStepperVisual(
+                    _whiffPenaltyStepper,
+                    MenuSb.ToString(),
+                    isAdmin,
+                    canStepDown: whiffHp > WhiffPenaltyPresets[0],
+                    canStepUp: whiffHp < WhiffPenaltyPresets[WhiffPenaltyPresets.Length - 1],
+                    activeColor: whiffHp != 5 ? ActiveRuleTextColor : DefaultButtonTextColor);
+            }
+
+            if (!_hasRenderedRules || _lastRenderedMaxHiderSpeedHundredths != maxHiderSpeedHundredths)
+            {
+                _lastRenderedMaxHiderSpeedHundredths = maxHiderSpeedHundredths;
+                int safeHundredths = Math.Max(0, maxHiderSpeedHundredths);
+                MenuSb.Clear();
+                MenuSb.Append("Max Hider Speed: ");
+                MenuSb.Append(safeHundredths / 100);
+                MenuSb.Append('.');
+                int frac = safeHundredths % 100;
+                if (frac < 10)
+                {
+                    MenuSb.Append('0');
+                }
+                MenuSb.Append(frac);
+                MenuSb.Append('x');
+                UpdateStepperVisual(
+                    _maxHiderSpeedStepper,
+                    MenuSb.ToString(),
+                    isAdmin,
+                    canStepDown: maxHiderSpeed > MaxHiderSpeedPresets[0] + 0.005f,
+                    canStepUp: maxHiderSpeed < MaxHiderSpeedPresets[MaxHiderSpeedPresets.Length - 1] - 0.005f,
+                    activeColor: safeHundredths != 155 ? ActiveRuleTextColor : DefaultButtonTextColor);
+            }
+
+            if (!_hasRenderedRules || _lastRenderedAutoTauntSec != autoTauntSec)
+            {
+                _lastRenderedAutoTauntSec = autoTauntSec;
+                MenuSb.Clear();
+                MenuSb.Append("Auto-Taunt: ");
+                if (autoTauntSec <= 0)
+                {
+                    MenuSb.Append("Off");
+                }
+                else
+                {
+                    MenuSb.Append(autoTauntSec);
+                    MenuSb.Append('s');
+                }
+
+                UpdateStepperVisual(
+                    _autoTauntStepper,
+                    MenuSb.ToString(),
+                    isAdmin,
+                    canStepDown: autoTauntSec > AutoTauntPresets[0],
+                    canStepUp: autoTauntSec < AutoTauntPresets[AutoTauntPresets.Length - 1],
+                    activeColor: autoTauntSec != 60 ? ActiveRuleTextColor : DefaultButtonTextColor);
+            }
+
+            if (!_hasRenderedRules || _lastRenderedEchoCdSec != echoCdSec)
+            {
+                _lastRenderedEchoCdSec = echoCdSec;
+                MenuSb.Clear();
+                MenuSb.Append("Echo Pulse CD: ");
+                if (echoCdSec <= 0)
+                {
+                    MenuSb.Append("Off");
+                }
+                else
+                {
+                    MenuSb.Append(echoCdSec);
+                    MenuSb.Append('s');
+                }
+
+                UpdateStepperVisual(
+                    _echoCdStepper,
+                    MenuSb.ToString(),
+                    isAdmin,
+                    canStepDown: echoCdSec > EchoCooldownPresets[0],
+                    canStepUp: echoCdSec < EchoCooldownPresets[EchoCooldownPresets.Length - 1],
+                    activeColor: echoCdSec <= 0 ? ActiveRuleTextColor : DefaultButtonTextColor);
+            }
+
+            if (!_hasRenderedRules || _lastRenderedDecoyCharges != decoyCharges)
+            {
+                _lastRenderedDecoyCharges = decoyCharges;
+                MenuSb.Clear();
+                MenuSb.Append("Decoy Charges: ");
+                MenuSb.Append(decoyCharges);
+                UpdateStepperVisual(
+                    _decoyChargesStepper,
+                    MenuSb.ToString(),
+                    isAdmin,
+                    canStepDown: decoyCharges > ChargeCountPresets[0],
+                    canStepUp: decoyCharges < ChargeCountPresets[ChargeCountPresets.Length - 1],
+                    activeColor: decoyCharges != 1 ? ActiveRuleTextColor : DefaultButtonTextColor);
+            }
+
+            if (!_hasRenderedRules || _lastRenderedSmokeCharges != smokeCharges)
+            {
+                _lastRenderedSmokeCharges = smokeCharges;
+                MenuSb.Clear();
+                MenuSb.Append("Smoke Charges: ");
+                MenuSb.Append(smokeCharges);
+                UpdateStepperVisual(
+                    _smokeChargesStepper,
+                    MenuSb.ToString(),
+                    isAdmin,
+                    canStepDown: smokeCharges > ChargeCountPresets[0],
+                    canStepUp: smokeCharges < ChargeCountPresets[ChargeCountPresets.Length - 1],
+                    activeColor: smokeCharges != 1 ? ActiveRuleTextColor : DefaultButtonTextColor);
+            }
+
+            if (!_hasRenderedRules || _lastRenderedRouletteSec != rouletteSec)
+            {
+                _lastRenderedRouletteSec = rouletteSec;
+                MenuSb.Clear();
+                MenuSb.Append("Roulette Sec: ");
+                MenuSb.Append(rouletteSec);
+                MenuSb.Append('s');
+                UpdateStepperVisual(
+                    _rouletteSecStepper,
+                    MenuSb.ToString(),
+                    isAdmin,
+                    canStepDown: rouletteSec > RouletteSecPresets[0],
+                    canStepUp: rouletteSec < RouletteSecPresets[RouletteSecPresets.Length - 1],
+                    activeColor: rouletteSec != 30 ? ActiveRuleTextColor : DefaultButtonTextColor);
+            }
+
+            if (!_hasRenderedRules || _lastRenderedMimicCount != mimicCount)
+            {
+                _lastRenderedMimicCount = mimicCount;
+                MenuSb.Clear();
+                MenuSb.Append("Doppelganger Mimics: ");
+                MenuSb.Append(mimicCount);
+                UpdateStepperVisual(
+                    _mimicsStepper,
+                    MenuSb.ToString(),
+                    isAdmin,
+                    canStepDown: mimicCount > MimicCountPresets[0],
+                    canStepUp: mimicCount < MimicCountPresets[MimicCountPresets.Length - 1],
+                    activeColor: mimicCount != 15 ? ActiveRuleTextColor : DefaultButtonTextColor);
+            }
+
+            if (!_hasRenderedRules || _lastRenderedGuessWhoNpcs != guessWhoNpcs)
+            {
+                _lastRenderedGuessWhoNpcs = guessWhoNpcs;
+                MenuSb.Clear();
+                MenuSb.Append("Guess Who NPCs: ");
+                MenuSb.Append(guessWhoNpcs);
+                UpdateStepperVisual(
+                    _guessWhoNpcsStepper,
+                    MenuSb.ToString(),
+                    isAdmin,
+                    canStepDown: guessWhoNpcs > GuessWhoNpcPresets[0],
+                    canStepUp: guessWhoNpcs < GuessWhoNpcPresets[GuessWhoNpcPresets.Length - 1],
+                    activeColor: guessWhoNpcs != 30 ? ActiveRuleTextColor : DefaultButtonTextColor);
             }
 
             if (!_hasRenderedRules || _lastRenderedLoadoutMode != loadoutMode)
@@ -2534,56 +3570,6 @@ namespace ValheimPropHunt.UI
                 }
             }
 
-            if (!_hasRenderedRules || _lastRenderedHuntSec != huntSec)
-            {
-                _lastRenderedHuntSec = huntSec;
-                if (_huntTimerRuleText.IsValid)
-                {
-                    MenuSb.Clear();
-                    MenuSb.Append("Hunt Timer: ");
-                    MenuSb.Append(huntSec);
-                    MenuSb.Append('s');
-                    _huntTimerRuleText.SetText(MenuSb.ToString());
-                    _huntTimerRuleText.SetColor(isAdmin ? DefaultButtonTextColor : DisabledButtonTextColor);
-                }
-            }
-
-            if (!_hasRenderedRules || _lastRenderedAutoTauntSec != autoTauntSec)
-            {
-                _lastRenderedAutoTauntSec = autoTauntSec;
-                if (_autoTauntRuleText.IsValid)
-                {
-                    MenuSb.Clear();
-                    MenuSb.Append("Auto-Taunt: ");
-                    if (autoTauntSec <= 0)
-                    {
-                        MenuSb.Append("Off");
-                    }
-                    else
-                    {
-                        MenuSb.Append(autoTauntSec);
-                        MenuSb.Append('s');
-                    }
-
-                    _autoTauntRuleText.SetText(MenuSb.ToString());
-                    _autoTauntRuleText.SetColor(isAdmin ? DefaultButtonTextColor : DisabledButtonTextColor);
-                }
-            }
-
-            if (!_hasRenderedRules || _lastRenderedWhiffHp != whiffHp)
-            {
-                _lastRenderedWhiffHp = whiffHp;
-                if (_whiffPenaltyRuleText.IsValid)
-                {
-                    MenuSb.Clear();
-                    MenuSb.Append("Whiff Penalty: ");
-                    MenuSb.Append(whiffHp);
-                    MenuSb.Append(" HP");
-                    _whiffPenaltyRuleText.SetText(MenuSb.ToString());
-                    _whiffPenaltyRuleText.SetColor(isAdmin ? DefaultButtonTextColor : DisabledButtonTextColor);
-                }
-            }
-
             if (!_hasRenderedRules || _lastRenderedAutoChain != autoChain)
             {
                 _lastRenderedAutoChain = autoChain;
@@ -2593,67 +3579,6 @@ namespace ValheimPropHunt.UI
                     _autoChainRuleText.SetColor(!isAdmin
                         ? DisabledButtonTextColor
                         : (autoChain ? EnabledToggleTextColor : DefaultButtonTextColor));
-                }
-            }
-
-            if (!_hasRenderedRules || _lastRenderedRouletteSec != rouletteSec)
-            {
-                _lastRenderedRouletteSec = rouletteSec;
-                if (_rouletteSecRuleText.IsValid)
-                {
-                    MenuSb.Clear();
-                    MenuSb.Append("Roulette Sec: ");
-                    MenuSb.Append(rouletteSec);
-                    MenuSb.Append('s');
-                    _rouletteSecRuleText.SetText(MenuSb.ToString());
-                    _rouletteSecRuleText.SetColor(!isAdmin
-                        ? DisabledButtonTextColor
-                        : (rouletteSec != 30 ? ActiveRuleTextColor : DefaultButtonTextColor));
-                }
-            }
-
-            if (!_hasRenderedRules || _lastRenderedMimicCount != mimicCount)
-            {
-                _lastRenderedMimicCount = mimicCount;
-                if (_mimicsRuleText.IsValid)
-                {
-                    MenuSb.Clear();
-                    MenuSb.Append("Doppelganger Mimics: ");
-                    MenuSb.Append(mimicCount);
-                    _mimicsRuleText.SetText(MenuSb.ToString());
-                    _mimicsRuleText.SetColor(!isAdmin
-                        ? DisabledButtonTextColor
-                        : (mimicCount != 15 ? ActiveRuleTextColor : DefaultButtonTextColor));
-                }
-            }
-
-            if (!_hasRenderedRules || _lastRenderedDecoyCharges != decoyCharges)
-            {
-                _lastRenderedDecoyCharges = decoyCharges;
-                if (_decoyChargesRuleText.IsValid)
-                {
-                    MenuSb.Clear();
-                    MenuSb.Append("Decoy Charges: ");
-                    MenuSb.Append(decoyCharges);
-                    _decoyChargesRuleText.SetText(MenuSb.ToString());
-                    _decoyChargesRuleText.SetColor(!isAdmin
-                        ? DisabledButtonTextColor
-                        : (decoyCharges != 1 ? ActiveRuleTextColor : DefaultButtonTextColor));
-                }
-            }
-
-            if (!_hasRenderedRules || _lastRenderedSmokeCharges != smokeCharges)
-            {
-                _lastRenderedSmokeCharges = smokeCharges;
-                if (_smokeChargesRuleText.IsValid)
-                {
-                    MenuSb.Clear();
-                    MenuSb.Append("Smoke Charges: ");
-                    MenuSb.Append(smokeCharges);
-                    _smokeChargesRuleText.SetText(MenuSb.ToString());
-                    _smokeChargesRuleText.SetColor(!isAdmin
-                        ? DisabledButtonTextColor
-                        : (smokeCharges != 1 ? ActiveRuleTextColor : DefaultButtonTextColor));
                 }
             }
 
@@ -2681,30 +3606,6 @@ namespace ValheimPropHunt.UI
                 }
             }
 
-            if (!_hasRenderedRules || _lastRenderedEchoCdSec != echoCdSec)
-            {
-                _lastRenderedEchoCdSec = echoCdSec;
-                if (_echoCdRuleText.IsValid)
-                {
-                    MenuSb.Clear();
-                    MenuSb.Append("Echo Pulse CD: ");
-                    if (echoCdSec <= 0)
-                    {
-                        MenuSb.Append("Off");
-                    }
-                    else
-                    {
-                        MenuSb.Append(echoCdSec);
-                        MenuSb.Append('s');
-                    }
-
-                    _echoCdRuleText.SetText(MenuSb.ToString());
-                    _echoCdRuleText.SetColor(!isAdmin
-                        ? DisabledButtonTextColor
-                        : (echoCdSec <= 0 ? ActiveRuleTextColor : DefaultButtonTextColor));
-                }
-            }
-
             if (!_hasRenderedRules || _lastRenderedAnkleBiter != ankleBiter)
             {
                 _lastRenderedAnkleBiter = ankleBiter;
@@ -2726,6 +3627,18 @@ namespace ValheimPropHunt.UI
                     _stormRingRuleText.SetColor(!isAdmin
                         ? DisabledButtonTextColor
                         : (stormRing ? EnabledToggleTextColor : DefaultButtonTextColor));
+                }
+            }
+
+            if (!_hasRenderedRules || _lastRenderedWisplightOverlay != wisplightOverlay)
+            {
+                _lastRenderedWisplightOverlay = wisplightOverlay;
+                if (_wisplightRuleText.IsValid)
+                {
+                    _wisplightRuleText.SetText(wisplightOverlay ? "Wisplight Shroud: ON" : "Wisplight Shroud: OFF");
+                    _wisplightRuleText.SetColor(!isAdmin
+                        ? DisabledButtonTextColor
+                        : (wisplightOverlay ? EnabledToggleTextColor : DefaultButtonTextColor));
                 }
             }
 
@@ -2836,9 +3749,13 @@ namespace ValheimPropHunt.UI
             GuideSb.Append(lockKey);
             GuideSb.AppendLine("] Lock Position (Free Orbit Camera)");
 
-            GuideSb.Append("Hider Abilities:  [");
+            GuideSb.Append("Guess Who:  [");
+            GuideSb.Append(disguiseKey);
+            GuideSb.AppendLine("] Body-Swap NPC  |  [E] Rune-Touch Tasks  |  Seekers: 1.5x Innocent NPC Whiff");
+
+            GuideSb.Append("Abilities:  [");
             GuideSb.Append(tauntKey);
-            GuideSb.Append("] Taunt (2x Hugin Bait)  |  [");
+            GuideSb.Append("] Taunt  |  [");
             GuideSb.Append(decoyKey);
             GuideSb.Append("] Decoy  |  [");
             GuideSb.Append(smokeKey);
@@ -2846,11 +3763,13 @@ namespace ValheimPropHunt.UI
             GuideSb.Append(tackleKey);
             GuideSb.Append("] Tackle  |  [");
             GuideSb.Append(forsakenKey);
-            GuideSb.AppendLine("] Forsaken Surge");
+            GuideSb.AppendLine("] Forsaken Surge (Eikthyr / Bonemass)");
 
             GuideSb.Append("Seekers:  [1] Melee ([MMB] Special)  |  [2] Utility Gadget  |  [3] Lantern  |  [");
             GuideSb.Append(reconKey);
             GuideSb.AppendLine("] Echo Pulse Recon");
+
+            GuideSb.AppendLine("Profiles & Studio:  /ph profile save|load|list|reset  |  [2] Live Balance Studio ([-]/[+])");
 
             GuideSb.Append("Spectators:  [LMB / RMB] Cycle Players  |  [WASD + Space / Ctrl] Free-Fly Camera");
 
@@ -2878,21 +3797,31 @@ namespace ValheimPropHunt.UI
             _lastRenderedShowSpectate = false;
 
             _hasRenderedRules = false;
+            _lastRenderedProfileVersion = -1;
+            _lastRenderedProfileIndex = -1;
             _lastRenderedWeather = (ArenaWeatherPreset)(-1);
             _lastRenderedTierFilter = (PropTierFilter)(-1);
             _lastRenderedMaxSwaps = int.MinValue;
             _lastRenderedSeekersOverride = -1;
             _lastRenderedLoadoutMode = (SeekerLoadoutMode)(-1);
+            _lastRenderedPreHideSec = -1;
             _lastRenderedHuntSec = -1;
+            _lastRenderedSmallHp = -1;
+            _lastRenderedMediumHp = -1;
+            _lastRenderedLargeHp = -1;
+            _lastRenderedSeekerDmg = -1;
+            _lastRenderedMaxHiderSpeedHundredths = -1;
             _lastRenderedAutoTauntSec = -1;
             _lastRenderedWhiffHp = -1;
             _lastRenderedRouletteSec = -1;
             _lastRenderedMimicCount = -1;
+            _lastRenderedGuessWhoNpcs = -1;
             _lastRenderedDecoyCharges = -1;
             _lastRenderedSmokeCharges = -1;
             _lastRenderedEchoCdSec = -1;
             _lastRenderedAnkleBiter = false;
             _lastRenderedStormRing = false;
+            _lastRenderedWisplightOverlay = false;
             _lastRenderedOdinRavens = false;
             _lastRenderedForsakenSurges = false;
             _lastRenderedPortalsMead = false;
@@ -2930,14 +3859,16 @@ namespace ValheimPropHunt.UI
             Color color,
             TextAnchor alignment,
             bool bestFit = false,
-            int minFontSize = 10)
+            int minFontSize = 10,
+            Vector2? anchor = null)
         {
-            Vector2 center = new Vector2(0.5f, 0.5f);
+            Vector2 resolvedAnchor = anchor ?? new Vector2(0.5f, 0.5f);
+            Vector2 centerPivot = new Vector2(0.5f, 0.5f);
             GameObject go = GUIManager.Instance.CreateText(
                 text,
                 parent,
-                center,
-                center,
+                resolvedAnchor,
+                resolvedAnchor,
                 position,
                 font,
                 fontSize,
@@ -2957,7 +3888,9 @@ namespace ValheimPropHunt.UI
             RectTransform rt = go.GetComponent<RectTransform>();
             if (rt != null)
             {
-                rt.pivot = center;
+                rt.anchorMin = resolvedAnchor;
+                rt.anchorMax = resolvedAnchor;
+                rt.pivot = centerPivot;
                 rt.anchoredPosition = position;
                 rt.sizeDelta = new Vector2(width, height);
             }
@@ -3006,14 +3939,16 @@ namespace ValheimPropHunt.UI
             float width,
             float height,
             int fontSize,
-            Action onClick)
+            Action onClick,
+            Vector2? anchor = null)
         {
-            Vector2 center = new Vector2(0.5f, 0.5f);
+            Vector2 resolvedAnchor = anchor ?? new Vector2(0.5f, 0.5f);
+            Vector2 centerPivot = new Vector2(0.5f, 0.5f);
             GameObject go = GUIManager.Instance.CreateButton(
                 label,
                 parent,
-                center,
-                center,
+                resolvedAnchor,
+                resolvedAnchor,
                 position,
                 width,
                 height);
@@ -3027,7 +3962,9 @@ namespace ValheimPropHunt.UI
             RectTransform rt = go.GetComponent<RectTransform>();
             if (rt != null)
             {
-                rt.pivot = center;
+                rt.anchorMin = resolvedAnchor;
+                rt.anchorMax = resolvedAnchor;
+                rt.pivot = centerPivot;
                 rt.anchoredPosition = position;
                 rt.sizeDelta = new Vector2(width, height);
             }
@@ -3131,6 +4068,8 @@ namespace ValheimPropHunt.UI
                     return "stormroyale";
                 case MatchMode.WispHunt:
                     return "wisphunt";
+                case MatchMode.GuessWho:
+                    return "guesswho";
                 default:
                     return "standard";
             }

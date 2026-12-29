@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using BepInEx.Configuration;
@@ -9,7 +10,7 @@ namespace ValheimPropHunt.Config
 {
     public static class PropHuntConfig
     {
-        public const byte ConfigSyncProtocolVersion = 8;
+        public const byte ConfigSyncProtocolVersion = 9;
         private const byte SyncProtocolVersion = ConfigSyncProtocolVersion;
         private const double DiskReloadDebounceSeconds = 0.5;
         private const double SelfWriteIgnoreMilliseconds = 750.0;
@@ -73,6 +74,8 @@ namespace ValheimPropHunt.Config
         public static ConfigEntry<float> ForsakenSurgeDurationSeconds { get; private set; }
         public static ConfigEntry<bool> WisplightHuntEnabled { get; private set; }
         public static ConfigEntry<bool> ArenaPortalsAndMeadEnabled { get; private set; }
+        public static ConfigEntry<float> MaxHiderSpeedMultiplier { get; private set; }
+        public static ConfigEntry<int> GuessWhoNpcCount { get; private set; }
 
         public static ConfigEntry<KeyCode> DisguiseKey { get; private set; }
         public static ConfigEntry<KeyCode> RotateLeftKey { get; private set; }
@@ -162,6 +165,8 @@ namespace ValheimPropHunt.Config
         private static float _syncForsakenSurgeDurationSeconds = 8f;
         private static bool _syncWisplightHuntEnabled;
         private static bool _syncArenaPortalsAndMeadEnabled;
+        private static float _syncMaxHiderSpeedMultiplier = 1.55f;
+        private static int _syncGuessWhoNpcCount = 30;
 
         public static float EffectivePreHideSeconds =>
             _hasSyncedOverrides ? _syncPreHideSeconds : (PreHideSeconds?.Value ?? 35f);
@@ -426,6 +431,18 @@ namespace ValheimPropHunt.Config
         public static bool EffectiveArenaPortalsAndMeadEnabled =>
             _hasSyncedOverrides ? _syncArenaPortalsAndMeadEnabled : (ArenaPortalsAndMeadEnabled?.Value ?? false);
 
+        public static float EffectiveMaxHiderSpeedMultiplier =>
+            Mathf.Clamp(
+                _hasSyncedOverrides ? _syncMaxHiderSpeedMultiplier : (MaxHiderSpeedMultiplier?.Value ?? 1.55f),
+                1.05f,
+                2.50f);
+
+        public static int EffectiveGuessWhoNpcCount =>
+            Mathf.Clamp(
+                _hasSyncedOverrides ? _syncGuessWhoNpcCount : (GuessWhoNpcCount?.Value ?? 30),
+                24,
+                36);
+
         public static bool EffectiveWisplightActive =>
             EffectiveSelectedMatchMode == MatchMode.WispHunt || EffectiveWisplightHuntEnabled;
 
@@ -615,8 +632,8 @@ namespace ValheimPropHunt.Config
                 "SelectedMatchMode",
                 (int)MatchMode.Standard,
                 new ConfigDescription(
-                    "Competitive game mode (0=Standard, 3=Infected, 4=PropRoulette, 5=Doppelganger, 6=TagSwap, 7=FreezeTag, 8=HunterRevenge, 9=StormRoyale, 10=WispHunt).",
-                    new AcceptableValueRange<int>(0, 10),
+                    "Competitive game mode (0=Standard, 3=Infected, 4=PropRoulette, 5=Doppelganger, 6=TagSwap, 7=FreezeTag, 8=HunterRevenge, 9=StormRoyale, 10=WispHunt, 11=GuessWho).",
+                    new AcceptableValueRange<int>(0, 11),
                     AdminOnlyTag()));
 
             WeatherPreset = config.Bind(
@@ -943,6 +960,24 @@ namespace ValheimPropHunt.Config
                 new ConfigDescription(
                     "If true, spawns paired Arena Portals and consumable Mead pickups around the sky arena.",
                     null,
+                    AdminOnlyTag()));
+
+            MaxHiderSpeedMultiplier = config.Bind(
+                "Gameplay",
+                "MaxHiderSpeedMultiplier",
+                1.55f,
+                new ConfigDescription(
+                    "Upper speed multiplier cap applied to Hiders when stacking multiple speed bursts (taunt, smoke, Forsaken, Mead).",
+                    new AcceptableValueRange<float>(1.05f, 2.50f),
+                    AdminOnlyTag()));
+
+            GuessWhoNpcCount = config.Bind(
+                "Gameplay",
+                "GuessWhoNpcCount",
+                30,
+                new ConfigDescription(
+                    "Number of wandering Dvergr & Viking villager crowd NPCs spawned in Guess Who mode.",
+                    new AcceptableValueRange<int>(24, 36),
                     AdminOnlyTag()));
 
             // Sky Arena (Server-Authoritative)
@@ -1350,7 +1385,7 @@ namespace ValheimPropHunt.Config
         {
             if (string.IsNullOrWhiteSpace(key))
             {
-                feedback = "Usage: setting <mode|weather|seekers|tierfilter|maxswaps|hiderjump|hidersprint|loadoutmode|roulettesec|mimics|autochain|infected|huntsec|prehidesec|roundendsec|autotaunt|forceautotaunt|whiff|airwhiff|smallhp|mediumhp|largehp|seekerdmg|seekerhp|hitheal|killheal|seekerstam|hiderstam|seekerspeed|decoycharges|smokecharges|disguisecd|tauntcd|tauntheal|climaxsec|overdrivetaunt|overdrivespeed|possess|boobydecoys|echocd|bots|hiderbots|anklebiter|anklebitercd|anklebiterstun|stormring|stormstart|stormradius|stormdps|odinravens|muninsec|forsakensurge|surgesec|wisphunt|portalsmead|arenax|arenaz|arenay> [value]";
+                feedback = "Usage: setting <mode|weather|seekers|tierfilter|maxswaps|hiderjump|hidersprint|loadoutmode|roulettesec|mimics|autochain|infected|huntsec|prehidesec|roundendsec|autotaunt|forceautotaunt|whiff|airwhiff|smallhp|mediumhp|largehp|seekerdmg|seekerhp|hitheal|killheal|seekerstam|hiderstam|seekerspeed|decoycharges|smokecharges|disguisecd|tauntcd|tauntheal|climaxsec|overdrivetaunt|overdrivespeed|possess|boobydecoys|echocd|bots|hiderbots|anklebiter|anklebitercd|anklebiterstun|stormring|stormstart|stormradius|stormdps|odinravens|muninsec|forsakensurge|surgesec|wisphunt|portalsmead|maxhiderspeed|guesswhonpcs|arenax|arenaz|arenay> [value]";
                 return false;
             }
 
@@ -1531,6 +1566,14 @@ namespace ValheimPropHunt.Config
                 case "portalsmead":
                     return TryApplyBoolSetting(ArenaPortalsAndMeadEnabled, "ArenaPortalsAndMeadEnabled", normVal, out feedback);
 
+                case "maxhiderspeed":
+                case "maxhiderspeedmultiplier":
+                    return TryApplyFloatSetting(MaxHiderSpeedMultiplier, "MaxHiderSpeedMultiplier", normVal, 1.05f, 2.50f, "x", out feedback);
+
+                case "guesswhonpcs":
+                case "guesswhonpccount":
+                    return TryApplyIntSetting(GuessWhoNpcCount, "GuessWhoNpcCount", normVal, 24, 36, string.Empty, out feedback);
+
                 case "arenax":
                     return TryApplyFloatSetting(ArenaCenterX, "ArenaCenterX", normVal, -9500f, 9500f, "m", out feedback, marksCustom: false);
 
@@ -1541,9 +1584,191 @@ namespace ValheimPropHunt.Config
                     return TryApplyFloatSetting(ArenaAltitudeY, "ArenaAltitudeY", normVal, 5500f, 6500f, "m", out feedback, marksCustom: false);
 
                 default:
-                    feedback = $"Unknown setting '{key}'. Supported: mode, weather, seekers, tierfilter, maxswaps, hiderjump, hidersprint, loadoutmode, roulettesec, mimics, autochain, infected, huntsec, prehidesec, roundendsec, autotaunt, forceautotaunt, whiff, airwhiff, smallhp, mediumhp, largehp, seekerdmg, seekerhp, hitheal, killheal, seekerstam, hiderstam, seekerspeed, decoycharges, smokecharges, disguisecd, tauntcd, tauntheal, climaxsec, overdrivetaunt, overdrivespeed, possess, boobydecoys, echocd, bots, hiderbots, anklebiter, anklebitercd, anklebiterstun, stormring, stormstart, stormradius, stormdps, odinravens, muninsec, forsakensurge, surgesec, wisphunt, portalsmead, arenax, arenaz, arenay.";
+                    feedback = $"Unknown setting '{key}'. Supported: mode, weather, seekers, tierfilter, maxswaps, hiderjump, hidersprint, loadoutmode, roulettesec, mimics, autochain, infected, huntsec, prehidesec, roundendsec, autotaunt, forceautotaunt, whiff, airwhiff, smallhp, mediumhp, largehp, seekerdmg, seekerhp, hitheal, killheal, seekerstam, hiderstam, seekerspeed, decoycharges, smokecharges, disguisecd, tauntcd, tauntheal, climaxsec, overdrivetaunt, overdrivespeed, possess, boobydecoys, echocd, bots, hiderbots, anklebiter, anklebitercd, anklebiterstun, stormring, stormstart, stormradius, stormdps, odinravens, muninsec, forsakensurge, surgesec, wisphunt, portalsmead, maxhiderspeed, guesswhonpcs, arenax, arenaz, arenay.";
                     return false;
             }
+        }
+
+        private static bool IsKeybindEntry(ConfigEntryBase entry)
+        {
+            if (entry == null)
+            {
+                return true;
+            }
+
+            if (string.Equals(entry.Definition?.Section, "Controls", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            return entry.SettingType == typeof(KeyCode);
+        }
+
+        public static Dictionary<string, string> ExportRuleKeyValues()
+        {
+            var exported = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (_boundConfig == null)
+            {
+                return exported;
+            }
+
+            foreach (KeyValuePair<ConfigDefinition, ConfigEntryBase> pair in _boundConfig)
+            {
+                ConfigEntryBase entry = pair.Value;
+                if (entry == null || IsKeybindEntry(entry))
+                {
+                    continue;
+                }
+
+                string key = entry.Definition?.Key;
+                if (string.IsNullOrWhiteSpace(key))
+                {
+                    continue;
+                }
+
+                object val = entry.BoxedValue;
+                string formatted;
+                if (val is bool b)
+                {
+                    formatted = b ? "true" : "false";
+                }
+                else if (val is int i)
+                {
+                    formatted = i.ToString(CultureInfo.InvariantCulture);
+                }
+                else if (val is float f)
+                {
+                    formatted = (float.IsNaN(f) || float.IsInfinity(f) ? 0f : f)
+                        .ToString("0.######", CultureInfo.InvariantCulture);
+                }
+                else if (val is string s)
+                {
+                    formatted = s ?? string.Empty;
+                }
+                else
+                {
+                    formatted = Convert.ToString(val, CultureInfo.InvariantCulture) ?? string.Empty;
+                }
+
+                exported[key] = formatted;
+            }
+
+            return exported;
+        }
+
+        public static int ApplyRuleKeyValues(IDictionary<string, string> values)
+        {
+            if (values == null || values.Count == 0 || _boundConfig == null)
+            {
+                return 0;
+            }
+
+            var entriesByKey = new Dictionary<string, ConfigEntryBase>(StringComparer.OrdinalIgnoreCase);
+            foreach (KeyValuePair<ConfigDefinition, ConfigEntryBase> pair in _boundConfig)
+            {
+                ConfigEntryBase entry = pair.Value;
+                if (entry == null || IsKeybindEntry(entry))
+                {
+                    continue;
+                }
+
+                string entryKey = entry.Definition?.Key;
+                if (!string.IsNullOrWhiteSpace(entryKey))
+                {
+                    entriesByKey[entryKey] = entry;
+                }
+            }
+
+            int applied = 0;
+            bool prevSaveOnSet = _boundConfig.SaveOnConfigSet;
+            _suppressSettingChangedEvent = true;
+            MarkSelfDiskWrite();
+            try
+            {
+                _boundConfig.SaveOnConfigSet = false;
+                foreach (KeyValuePair<string, string> kv in values)
+                {
+                    if (string.IsNullOrWhiteSpace(kv.Key))
+                    {
+                        continue;
+                    }
+
+                    string trimmedKey = kv.Key.Trim();
+                    if (!entriesByKey.TryGetValue(trimmedKey, out ConfigEntryBase entry) || IsKeybindEntry(entry))
+                    {
+                        continue;
+                    }
+
+                    string raw = kv.Value ?? string.Empty;
+                    string trimmedVal = raw.Trim();
+                    Type settingType = entry.SettingType;
+
+                    if (settingType == typeof(bool))
+                    {
+                        if (!string.IsNullOrEmpty(trimmedVal) &&
+                            PropCatalog.TryParseBoolValue(trimmedVal, entry.BoxedValue is bool cur && cur, out bool parsedBool))
+                        {
+                            entry.BoxedValue = parsedBool;
+                            applied++;
+                        }
+                    }
+                    else if (settingType == typeof(int))
+                    {
+                        if (int.TryParse(trimmedVal, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedInt))
+                        {
+                            entry.BoxedValue = parsedInt;
+                            applied++;
+                        }
+                    }
+                    else if (settingType == typeof(float))
+                    {
+                        if (float.TryParse(trimmedVal, NumberStyles.Float, CultureInfo.InvariantCulture, out float parsedFloat) &&
+                            !float.IsNaN(parsedFloat) &&
+                            !float.IsInfinity(parsedFloat))
+                        {
+                            entry.BoxedValue = parsedFloat;
+                            applied++;
+                        }
+                    }
+                    else if (settingType == typeof(string))
+                    {
+                        entry.BoxedValue = raw;
+                        applied++;
+                    }
+                }
+            }
+            finally
+            {
+                _boundConfig.SaveOnConfigSet = prevSaveOnSet;
+                if (applied > 0)
+                {
+                    MarkSelfDiskWrite();
+                    try
+                    {
+                        _boundConfig.Save();
+                    }
+                    catch
+                    {
+                        // Ignore filesystem failures in read-only or headless contexts.
+                    }
+                }
+
+                _suppressSettingChangedEvent = false;
+            }
+
+            if (applied > 0)
+            {
+                MarkCustomRulePreset();
+                PropHuntState.OverdriveWindowSec = EffectiveFinalClimaxPulseSeconds;
+                PropHuntState.AutoChainRounds = EffectiveAutoChainRounds;
+
+                if (ZNet.instance == null || ZNet.instance.IsServer())
+                {
+                    OnServerConfigMutated?.Invoke();
+                }
+            }
+
+            return applied;
         }
 
         private static void MarkCustomRulePreset()
@@ -1562,7 +1787,7 @@ namespace ValheimPropHunt.Config
 
             if (!PropCatalog.TryParseCompetitiveMode(rawValue, out MatchMode parsed))
             {
-                feedback = $"Invalid mode '{rawValue}'. Supported: standard, infected, proproulette, doppelganger, tagswap, freezetag, hunterrevenge, stormroyale, wisphunt.";
+                feedback = $"Invalid mode '{rawValue}'. Supported: standard, infected, proproulette, doppelganger, tagswap, freezetag, hunterrevenge, stormroyale, wisphunt, guesswho.";
                 return false;
             }
 
@@ -2010,6 +2235,8 @@ namespace ValheimPropHunt.Config
             pkg.Write(ForsakenSurgeDurationSeconds?.Value ?? 8f);
             pkg.Write(WisplightHuntEnabled?.Value ?? false);
             pkg.Write(ArenaPortalsAndMeadEnabled?.Value ?? false);
+            pkg.Write(EffectiveMaxHiderSpeedMultiplier);
+            pkg.Write(EffectiveGuessWhoNpcCount);
         }
 
         public static void ApplySyncedConfig(ZPackage pkg)
@@ -2095,6 +2322,13 @@ namespace ValheimPropHunt.Config
             _syncForsakenSurgeDurationSeconds = pkg.ReadSingle();
             _syncWisplightHuntEnabled = pkg.ReadBool();
             _syncArenaPortalsAndMeadEnabled = pkg.ReadBool();
+            float maxHiderSpeed = pkg.ReadSingle();
+            int guessWhoNpcs = pkg.ReadInt();
+            _syncMaxHiderSpeedMultiplier = Mathf.Clamp(
+                float.IsNaN(maxHiderSpeed) || float.IsInfinity(maxHiderSpeed) ? 1.55f : maxHiderSpeed,
+                1.05f,
+                2.50f);
+            _syncGuessWhoNpcCount = Mathf.Clamp(guessWhoNpcs, 24, 36);
             ActiveRulePreset = Enum.IsDefined(typeof(RulePreset), rawPreset)
                 ? (RulePreset)rawPreset
                 : RulePreset.Custom;
@@ -2163,6 +2397,8 @@ namespace ValheimPropHunt.Config
             _syncForsakenSurgeDurationSeconds = 8f;
             _syncWisplightHuntEnabled = false;
             _syncArenaPortalsAndMeadEnabled = false;
+            _syncMaxHiderSpeedMultiplier = 1.55f;
+            _syncGuessWhoNpcCount = 30;
             ActiveRulePreset = _localRulePreset;
             PropHuntState.OverdriveWindowSec = EffectiveFinalClimaxPulseSeconds;
             PropHuntState.AutoChainRounds = EffectiveAutoChainRounds;

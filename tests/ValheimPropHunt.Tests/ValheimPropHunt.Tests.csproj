@@ -28,6 +28,9 @@
     <Compile Include="../../src/ValheimPropHunt/Combat/SwingWrongHitDebouncer.cs" Link="Linked/SwingWrongHitDebouncer.cs" />
     <Compile Include="../../src/ValheimPropHunt/Core/MatchEnums.cs" Link="Linked/MatchEnums.cs" />
     <Compile Include="../../src/ValheimPropHunt/Config/PropCatalog.cs" Link="Linked/PropCatalog.cs" />
+    <Compile Include="../../src/ValheimPropHunt/Config/PropHuntBalanceConfig.cs" Link="Linked/PropHuntBalanceConfig.cs" />
+    <Compile Include="../../src/ValheimPropHunt/Config/PropHuntProfileManager.cs" Link="Linked/PropHuntProfileManager.cs" />
+    <Compile Include="../../src/ValheimPropHunt/Match/GuessWhoSimulation.cs" Link="Linked/GuessWhoSimulation.cs" />
     <Compile Include="../../src/ValheimPropHunt/Match/MatchSessionEngine.cs" Link="Linked/MatchSessionEngine.cs" />
   </ItemGroup>
 </Project>

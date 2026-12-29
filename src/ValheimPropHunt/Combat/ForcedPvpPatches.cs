@@ -7,6 +7,7 @@ using ValheimPropHunt.Audio;
 using ValheimPropHunt.Camera;
 using ValheimPropHunt.Config;
 using ValheimPropHunt.Core;
+using ValheimPropHunt.Match;
 using ValheimPropHunt.UI;
 
 namespace ValheimPropHunt.Combat
@@ -38,10 +39,10 @@ namespace ValheimPropHunt.Combat
         private static readonly int s_hashSfxGreydwarfAlert = "sfx_greydwarf_alert".GetStableHashCode();
         private static readonly int s_hashSfxBoarHit = "sfx_boar_hit".GetStableHashCode();
         private static readonly int s_hashSfxHit = "sfx_hit".GetStableHashCode();
+        private static readonly int s_hashVfxIceHit = "vfx_ice_hit".GetStableHashCode();
 
         private static bool s_bypassSetPvpGuard;
         private static bool s_lockedPvpToggle;
-        private static bool s_suppressWhiffDeathOnce;
         private static long s_lastKillHealVictimId;
         private static float s_lastKillHealTime = -10f;
         private static float s_localSeekerEchoCooldownUntil;
@@ -73,7 +74,13 @@ namespace ValheimPropHunt.Combat
 
         public static float GetWhiffPenaltyMultiplier()
         {
-            return IsLocalSeekerBonemassActive ? BonemassWhiffPenaltyMultiplier : 1f;
+            if (!IsLocalSeekerBonemassActive)
+            {
+                return 1f;
+            }
+
+            PropHuntBalanceData balance = PropHuntBalanceConfig.Current;
+            return balance != null ? balance.BonemassWhiffMultiplier : BonemassWhiffPenaltyMultiplier;
         }
 
         public static float GetLocalDecoySlowMultiplier()
@@ -85,7 +92,8 @@ namespace ValheimPropHunt.Combat
 
             if (IsLocalSeekerTripped)
             {
-                return AnkleBiterTripSlowMultiplier;
+                PropHuntBalanceData balance = PropHuntBalanceConfig.Current;
+                return balance != null ? balance.TackleSlowMultiplier : AnkleBiterTripSlowMultiplier;
             }
 
             return IsLocalSeekerBoobyTrapped ? DecoyBoobyTrapSlowMultiplier : 1f;
@@ -139,7 +147,9 @@ namespace ValheimPropHunt.Combat
 
             if (dir.sqrMagnitude > 1e-4f)
             {
-                local.ApplyPushback(dir.normalized, AnkleBiterTripPushForce);
+                PropHuntBalanceData balance = PropHuntBalanceConfig.Current;
+                float pushForce = balance != null ? balance.TacklePushForce : AnkleBiterTripPushForce;
+                local.ApplyPushback(dir.normalized, pushForce);
             }
 
             PlayGuardedLocalSfx(local.transform.position, s_hashSfxBoarHit, s_hashSfxHit);
@@ -405,7 +415,6 @@ namespace ValheimPropHunt.Combat
             }
 
             s_lockedPvpToggle = false;
-            s_suppressWhiffDeathOnce = false;
             s_lastKillHealVictimId = 0L;
             s_lastKillHealTime = -10f;
             LocalFrostSlowUntil = 0f;
@@ -807,6 +816,9 @@ namespace ValheimPropHunt.Combat
 
                     if (attackerPlayer == Player.m_localPlayer)
                     {
+                        PropHuntBalanceData balance = PropHuntBalanceConfig.Current;
+                        float hitCharge = balance != null ? balance.ForsakenHitChargeGain : 40f;
+                        MatchStateMachine.AddLocalSeekerForsakenHitCharge(hitCharge);
                         TauntAudioManager.PlaySpatialTauntAt(victim.transform.position, 5, 1.32f);
                         attackerPlayer.Message(
                             MessageHud.MessageType.TopLeft,
@@ -859,6 +871,10 @@ namespace ValheimPropHunt.Combat
                                 attackerPlayer.GetMaxHealth(),
                                 attackerPlayer.GetHealth() + heal));
                         }
+
+                        PropHuntBalanceData balance = PropHuntBalanceConfig.Current;
+                        float hitCharge = balance != null ? balance.ForsakenHitChargeGain : 40f;
+                        MatchStateMachine.AddLocalSeekerForsakenHitCharge(hitCharge);
 
                         TauntAudioManager.PlaySpatialTauntAt(
                             victim.transform.position,
@@ -1023,62 +1039,85 @@ namespace ValheimPropHunt.Combat
         }
 
         // -----------------------------------------------------------------
-        // Bonemass's Resolve Whiff Penalty Mitigation & Booby-Trap Slow Hook
+        // Utility Hits Against AI Hider Bots (Frost Tag Bow & Harpoon Tether)
         // -----------------------------------------------------------------
 
-        [HarmonyPatch(typeof(Character), nameof(Character.SetHealth), new[] { typeof(float) })]
+        [HarmonyPatch(typeof(Projectile), nameof(Projectile.OnHit), new[] { typeof(Collider), typeof(Vector3), typeof(bool), typeof(Vector3) })]
         [HarmonyPrefix]
-        private static void Character_SetHealth_BonemassWhiff_Prefix(
-            Character __instance,
-            [HarmonyArgument(0)] ref float health)
+        private static void Projectile_OnHit_UtilityBot_Prefix(Projectile __instance, Collider collider, Vector3 hitPoint, bool water)
         {
-            if (!SwingWrongHitDebouncer.IsApplyingWhiffPenalty ||
-                !IsLocalSeekerBonemassActive ||
-                __instance == null ||
-                __instance != Player.m_localPlayer)
+            if (__instance == null ||
+                water ||
+                __instance.m_didHit ||
+                !PropHuntState.IsActiveHunt ||
+                !(__instance.m_owner is Player owner) ||
+                owner != Player.m_localPlayer ||
+                PropHuntState.GetRole(owner) != PlayerRole.Seeker ||
+                !PropHuntState.IsAlive(owner))
             {
                 return;
             }
 
-            float currentHp = __instance.GetHealth();
-            if (health >= currentHp)
+            if (collider != null && collider.GetComponentInParent<Player>() != null)
             {
                 return;
             }
 
-            if (health > 0f)
+            if (PropHuntBotController.TryHitAiHiderBotFromUtility(hitPoint, 1.85f, UtilityTagDamageHp, applyFreezeSlow: true))
             {
-                float rawPenalty = currentHp - health;
-                health = Mathf.Max(0f, currentHp - rawPenalty * BonemassWhiffPenaltyMultiplier);
-                s_suppressWhiffDeathOnce = false;
-            }
-            else
-            {
-                float fallbackReduced = Mathf.Max(0.5f, PropHuntConfig.EffectiveWrongHitPenaltyHp * BonemassWhiffPenaltyMultiplier);
-                if (currentHp > fallbackReduced)
-                {
-                    health = currentHp - fallbackReduced;
-                    s_suppressWhiffDeathOnce = true;
-                }
+                SpawnGuardedLocalVfx(hitPoint, s_hashVfxIceHit, 3.5f);
+                TauntAudioManager.PlaySpatialTauntAt(hitPoint, 5, 1.32f);
+                owner.Message(
+                    MessageHud.MessageType.TopLeft,
+                    "TAGGED AI HIDER! (Slowed 2.5s)",
+                    0,
+                    null,
+                    false);
             }
         }
 
-        [HarmonyPatch(typeof(Player), nameof(Player.OnDeath), new Type[0])]
-        [HarmonyPrefix]
-        [HarmonyPriority(Priority.High)]
-        private static bool Player_OnDeath_BonemassWhiff_Prefix(Player __instance)
+        [HarmonyPatch(typeof(Attack), nameof(Attack.DoMeleeAttack), new Type[0])]
+        [HarmonyPostfix]
+        private static void Attack_DoMeleeAttack_UtilityBot_Postfix(Attack __instance)
         {
-            if (s_suppressWhiffDeathOnce &&
-                SwingWrongHitDebouncer.IsApplyingWhiffPenalty &&
-                __instance != null &&
-                __instance == Player.m_localPlayer)
+            if (__instance == null ||
+                !LastAttackWasUtility ||
+                !PropHuntState.IsActiveHunt ||
+                !(__instance.m_character is Player local) ||
+                local != Player.m_localPlayer ||
+                PropHuntState.GetRole(local) != PlayerRole.Seeker ||
+                !PropHuntState.IsAlive(local))
             {
-                s_suppressWhiffDeathOnce = false;
-                return false;
+                return;
             }
 
-            return true;
+            Vector3 lookDir = local.GetLookDir();
+            if (lookDir.sqrMagnitude < 1e-4f)
+            {
+                lookDir = local.transform.forward;
+            }
+
+            lookDir.Normalize();
+            float reach = Mathf.Max(2.8f, __instance.m_attackRange);
+            Vector3 hitCenter = local.GetCenterPoint() + lookDir * (reach * 0.6f);
+            float hitRadius = Mathf.Max(1.6f, reach * 0.55f);
+
+            if (PropHuntBotController.TryHitAiHiderBotFromUtility(hitCenter, hitRadius, UtilityTagDamageHp, applyFreezeSlow: true))
+            {
+                SpawnGuardedLocalVfx(hitCenter, s_hashVfxIceHit, 3.5f);
+                TauntAudioManager.PlaySpatialTauntAt(hitCenter, 5, 1.32f);
+                local.Message(
+                    MessageHud.MessageType.TopLeft,
+                    "TAGGED AI HIDER! (Slowed 2.5s)",
+                    0,
+                    null,
+                    false);
+            }
         }
+
+        // -----------------------------------------------------------------
+        // Booby-Trap / Ankle-Biter Slow Hook
+        // -----------------------------------------------------------------
 
         [HarmonyPatch(
             typeof(SEMan),

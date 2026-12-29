@@ -19,9 +19,6 @@ namespace ValheimPropHunt.Match
         private const float TauntBurstSpeedMultiplier = 1.15f;
         private const float SmokeBurstSpeedMultiplier = 1.20f;
         private const float FrostSlowSpeedMultiplier = 0.60f;
-        private const float EikthyrBoltSpeedMultiplier = 1.22f;
-        private const float RatatoskMeadSpeedMultiplier = 1.18f;
-        private const float LightfootJumpMultiplier = 1.45f;
 
         internal static bool BypassSaveBlock { get; set; }
 
@@ -152,42 +149,58 @@ namespace ValheimPropHunt.Match
                 {
                     if (p == Player.m_localPlayer)
                     {
+                        PropHuntBalanceData balance = PropHuntBalanceConfig.Current;
+                        float eikthyrSpeedMult = balance != null ? balance.EikthyrSpeedMultiplier : 1.22f;
+                        float ratatoskSpeedMult = balance != null ? balance.RatatoskSpeedMultiplier : 1.18f;
+                        float balanceHiderCap = balance != null ? balance.MaxHiderSpeedMultiplier : 1.55f;
+
                         if (role == PlayerRole.Hider)
                         {
+                            float hiderMult = 1f;
                             if (PropHuntState.IsDisguised(p))
                             {
                                 int disguiseHash = PropHuntState.GetDisguiseHash(p);
                                 if (disguiseHash != 0 && PropWhitelist.TryGetEntry(disguiseHash, out PropWhitelistEntry entry))
                                 {
-                                    speed *= PropCatalog.GetTierSpeedMultiplier(entry.Tier);
+                                    hiderMult *= PropCatalog.GetTierSpeedMultiplier(entry.Tier);
                                 }
                             }
 
                             if (Time.unscaledTime < PropHuntState.SmokeSpeedBurstUntil)
                             {
-                                speed *= SmokeBurstSpeedMultiplier;
+                                hiderMult *= SmokeBurstSpeedMultiplier;
                             }
 
                             if (Time.unscaledTime < PropHuntState.TauntSpeedBurstUntil)
                             {
-                                speed *= TauntBurstSpeedMultiplier;
+                                hiderMult *= TauntBurstSpeedMultiplier;
                             }
 
                             bool eikthyrActive = IsLocalEikthyrBoltActive(p);
                             if (eikthyrActive)
                             {
-                                speed *= EikthyrBoltSpeedMultiplier;
-                            }
-
-                            if (ForcedPvpPatches.IsLocalFrostSlowed && !eikthyrActive)
-                            {
-                                speed *= FrostSlowSpeedMultiplier;
+                                hiderMult *= eikthyrSpeedMult;
                             }
 
                             if (PropHuntState.LocalMeadBuffRemaining > 0f && !PropHuntState.LocalMeadIsLightfoot)
                             {
-                                speed *= RatatoskMeadSpeedMultiplier;
+                                hiderMult *= ratatoskSpeedMult;
                             }
+
+                            float maxHiderCap = Mathf.Max(
+                                1.0f,
+                                Mathf.Min(PropHuntConfig.EffectiveMaxHiderSpeedMultiplier, balanceHiderCap));
+                            if (hiderMult > maxHiderCap)
+                            {
+                                hiderMult = maxHiderCap;
+                            }
+
+                            if (ForcedPvpPatches.IsLocalFrostSlowed && !eikthyrActive)
+                            {
+                                hiderMult *= FrostSlowSpeedMultiplier;
+                            }
+
+                            speed *= hiderMult;
                         }
                         else if (role == PlayerRole.Seeker && PropHuntState.IsActiveHunt)
                         {
@@ -205,7 +218,7 @@ namespace ValheimPropHunt.Match
 
                             if (PropHuntState.LocalMeadBuffRemaining > 0f && !PropHuntState.LocalMeadIsLightfoot)
                             {
-                                speed *= RatatoskMeadSpeedMultiplier;
+                                speed *= ratatoskSpeedMult;
                             }
                         }
                     }
@@ -232,7 +245,9 @@ namespace ValheimPropHunt.Match
                     PropHuntState.LocalMeadBuffRemaining > 0f &&
                     PropHuntState.LocalMeadIsLightfoot)
                 {
-                    jump *= LightfootJumpMultiplier;
+                    PropHuntBalanceData balance = PropHuntBalanceConfig.Current;
+                    float lightfootMult = balance != null ? balance.LightfootJumpMultiplier : 1.45f;
+                    jump *= lightfootMult;
                 }
 
                 return false;

@@ -27,7 +27,7 @@ namespace ValheimPropHunt
     {
         public const string PluginGuid = "com.nharder.valheimprophunt";
         public const string PluginName = "ValheimPropHunt";
-        public const string PluginVersion = "1.4.0";
+        public const string PluginVersion = "1.5.0";
 
         public static Plugin Instance { get; private set; }
 
@@ -42,6 +42,8 @@ namespace ValheimPropHunt
             PropHuntConfig.Bind(Config);
             PropHuntConfig.EnableFileWatcher(Config);
             PropHuntConfig.OnServerConfigMutated += HandleServerConfigMutated;
+            PropHuntBalanceConfig.Initialize();
+            PropHuntBalanceConfig.OnBalanceChanged += HandleServerBalanceChanged;
             PropWhitelist.Initialize();
             MatchStateMachine.InitializeRpcs();
 
@@ -61,6 +63,7 @@ namespace ValheimPropHunt
             if (ZNet.instance != null && ZNet.instance.IsServer())
             {
                 PropHuntConfig.PollPendingDiskReload();
+                PropHuntBalanceConfig.PollPendingReload();
                 MatchStateMachine.TickServer(Time.deltaTime);
             }
             else if (ZNet.instance != null)
@@ -86,6 +89,8 @@ namespace ValheimPropHunt
         {
             PropHuntConfig.OnServerConfigMutated -= HandleServerConfigMutated;
             PropHuntConfig.DisposeFileWatcher();
+            PropHuntBalanceConfig.OnBalanceChanged -= HandleServerBalanceChanged;
+            PropHuntBalanceConfig.DisposeWatcher();
 
             if (Player.m_localPlayer != null && CharacterSnapshotService.HasActiveSnapshot)
             {
@@ -95,6 +100,7 @@ namespace ValheimPropHunt
             PropHuntState.SetCrossModActiveFlag(false);
             MatchStateMachine.Shutdown();
             PropHuntBotController.DestroyMaterials();
+            GuessWhoNpcController.DestroyMaterials();
 
             if (!_isHeadless)
             {
@@ -122,6 +128,14 @@ namespace ValheimPropHunt
             }
         }
 
+        private static void HandleServerBalanceChanged(PropHuntBalanceData _)
+        {
+            if (ZNet.instance != null && ZNet.instance.IsServer())
+            {
+                MatchStateMachine.BroadcastServerBalanceToAll();
+            }
+        }
+
         private static void CleanupRuntimeState(bool resetWorldSession)
         {
             DisguiseVisualController.ClearAllDisguises();
@@ -135,6 +149,7 @@ namespace ValheimPropHunt
             ForcedPvpPatches.ResetEchoAndTrapTimers();
             ForcedPvpPatches.ResetPvpLock();
             PropHuntBotController.ClearClientBots();
+            GuessWhoNpcController.ClearClientVisuals();
             SkyArenaManager.ClearOdinStormRingVisual();
             SkyArenaManager.ClearWisplightShroudVisual();
             SkyArenaManager.ClearOdinRavenVisuals();
@@ -166,7 +181,7 @@ namespace ValheimPropHunt
 
             if (args == null || args.Length == 0)
             {
-                respond("Usage: /ph <start [arena|random] | practice [hider|seeker] [arena] | spectate | bots <0-4> | hiderbots <0-6> | stop | menu | mode <name> | preset <name> | kit <1-4|name> | vote <1-4> | set <key> <value> | reload | capture [radius] <name> [--save-only] | arenas | status | taunt | audit>");
+                respond("Usage: /ph <start [arena|random] | practice [hider|seeker] [arena] | spectate | bots <0-4> | hiderbots <0-6> | stop | menu | mode <name> | preset <name> | profile <save|load|list|reset> [name] | kit <1-4|name> | vote <1-4> | set <key> <value> | reload | capture [radius] <name> [--save-only] | arenas | status | taunt | audit>");
                 return;
             }
 
@@ -449,7 +464,7 @@ namespace ValheimPropHunt
 
                     if (args.Length < 2)
                     {
-                        respond($"Current mode: {PropHuntConfig.EffectiveSelectedMatchMode.ToDisplayName()}. Usage: /ph mode <standard|infected|proproulette|doppelganger|tagswap|freezetag>");
+                        respond($"Current mode: {PropHuntConfig.EffectiveSelectedMatchMode.ToDisplayName()}. Usage: /ph mode <standard|infected|proproulette|doppelganger|tagswap|freezetag|hunterrevenge|stormroyale|wisphunt|guesswho>");
                         return;
                     }
 
@@ -479,6 +494,28 @@ namespace ValheimPropHunt
                     if (!ZNet.instance.IsServer())
                     {
                         respond("Sent /ph preset request to server.");
+                    }
+                    return;
+                }
+
+                case "profile":
+                {
+                    if (ZNet.instance == null)
+                    {
+                        respond("Must be in a loaded world to manage saved profiles.");
+                        return;
+                    }
+
+                    if (args.Length < 2)
+                    {
+                        respond("Usage: /ph profile <save|load|list|reset> [name]");
+                        return;
+                    }
+
+                    MatchStateMachine.RequestAdminCommand(string.Join(" ", args));
+                    if (!ZNet.instance.IsServer())
+                    {
+                        respond("Sent /ph profile request to server.");
                     }
                     return;
                 }
@@ -569,7 +606,7 @@ namespace ValheimPropHunt
 
                     if (args.Length < 2)
                     {
-                        respond("Usage: /ph set <mode|weather|seekers|tierfilter|maxswaps|hiderjump|hidersprint|loadoutmode|roulettesec|mimics|infected|huntsec|prehidesec|autotaunt|forceautotaunt|whiff|airwhiff|autochain> [value]");
+                        respond("Usage: /ph set <mode|weather|seekers|tierfilter|maxswaps|hiderjump|hidersprint|loadoutmode|roulettesec|mimics|infected|huntsec|prehidesec|autotaunt|forceautotaunt|whiff|airwhiff|autochain|anklebiter|stormring|wisphunt|ravens|forsaken|portals|mead|guesswhonpcs|maxspeed> [value]");
                         return;
                     }
 
@@ -652,11 +689,17 @@ namespace ValheimPropHunt
                     "mode freezetag",
                     "mode hunterrevenge",
                     "mode stormroyale",
+                    "mode wisphunt",
+                    "mode guesswho",
                     "preset classic",
                     "preset partychaos",
                     "preset hardcore",
                     "preset nighthunt",
                     "preset tinyterror",
+                    "profile list",
+                    "profile save default",
+                    "profile load default",
+                    "profile reset",
                     "kit scout",
                     "kit warden",
                     "kit breaker",
@@ -684,6 +727,13 @@ namespace ValheimPropHunt
                     "set autochain toggle",
                     "set anklebiter toggle",
                     "set stormring toggle",
+                    "set wisphunt toggle",
+                    "set ravens toggle",
+                    "set forsaken toggle",
+                    "set portals toggle",
+                    "set mead toggle",
+                    "set guesswhonpcs 30",
+                    "set maxspeed 1.55",
                     "capture 28 CapturedBase",
                     "arenas",
                     "status",

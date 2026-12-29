@@ -8,6 +8,7 @@ using UnityEngine.Rendering;
 using ValheimPropHunt.Camera;
 using ValheimPropHunt.Config;
 using ValheimPropHunt.Core;
+using ValheimPropHunt.Match;
 using ValheimPropHunt.Stealth;
 
 namespace ValheimPropHunt.Disguise
@@ -35,6 +36,9 @@ namespace ValheimPropHunt.Disguise
             public int PropFlags;
             public float NextSuppressSweepTime;
             public bool IsDisguised;
+            public bool IsGuessWhoVariant;
+            public byte GuessWhoVariantId;
+            public GuessWhoNpcController.VillagerVisualRig GuessWhoRig;
             public bool HasCapturedAnimatorState;
             public AnimatorCullingMode OriginalCullingMode;
 
@@ -262,6 +266,91 @@ namespace ValheimPropHunt.Disguise
             PropColliderController.ApplyPropCollider(player, holder, PropHuntState.GetScaleHint(player), radiusHint);
         }
 
+        public static void ApplyGuessWhoVariantVisual(Player player, byte variantId)
+        {
+            if (player == null)
+            {
+                return;
+            }
+
+            byte clampedVariant = (byte)(variantId % GuessWhoSimulation.VariantCount);
+            DisguiseVisualState state = GetOrCreateState(player);
+
+            if (state.IsDisguised)
+            {
+                if (state.VisualHolder != null)
+                {
+                    DestroyHolderImmediateDetach(state.VisualHolder);
+                    state.VisualHolder = null;
+                }
+
+                state.IsDisguised = false;
+                state.PrefabHash = 0;
+                state.PropFlags = 0;
+                state.WasPetrified = false;
+                PropColliderController.RestoreOriginalCollider(player);
+                PropOrbitCameraPatches.ApplyBodyLockConstraints(player, false);
+                HoverSpoofPatches.ClearSpoofProxy(player);
+            }
+
+            if (state.IsGuessWhoVariant &&
+                state.GuessWhoRig != null &&
+                state.GuessWhoRig.Root != null)
+            {
+                if (state.GuessWhoVariantId != clampedVariant)
+                {
+                    state.GuessWhoVariantId = clampedVariant;
+                    GuessWhoNpcController.ApplyVariantColorsToRig(state.GuessWhoRig, clampedVariant);
+                }
+
+                if (Time.unscaledTime >= state.NextSuppressSweepTime)
+                {
+                    SuppressPlayerVisuals(player, state);
+                    state.NextSuppressSweepTime = Time.unscaledTime + SuppressSweepIntervalSeconds;
+                }
+
+                return;
+            }
+
+            if (state.VisualHolder != null)
+            {
+                DestroyHolderImmediateDetach(state.VisualHolder);
+                state.VisualHolder = null;
+            }
+
+            GuessWhoNpcController.VillagerVisualRig rig = GuessWhoNpcController.CreateVillagerVisualRig(
+                $"PH_GuessWhoPlayer_{player.GetPlayerID()}",
+                clampedVariant,
+                player.transform);
+
+            state.GuessWhoRig = rig;
+            state.VisualHolder = rig != null ? rig.Root : null;
+            state.IsGuessWhoVariant = true;
+            state.GuessWhoVariantId = clampedVariant;
+            state.HasLastWorldPos = true;
+            state.LastWorldPos = player.transform.position;
+            state.WasGrounded = player.IsOnGround();
+            state.MovePhase = 0f;
+
+            SuppressPlayerVisuals(player, state);
+            state.NextSuppressSweepTime = Time.unscaledTime + SuppressSweepIntervalSeconds;
+        }
+
+        public static void ClearGuessWhoVariantVisual(Player player)
+        {
+            if (player == null)
+            {
+                return;
+            }
+
+            if (!States.TryGetValue(player, out DisguiseVisualState state) || !state.IsGuessWhoVariant)
+            {
+                return;
+            }
+
+            ClearDisguise(player);
+        }
+
         public static void ClearDisguise(Player player)
         {
             if (player == null)
@@ -278,6 +367,9 @@ namespace ValheimPropHunt.Disguise
             }
 
             state.IsDisguised = false;
+            state.IsGuessWhoVariant = false;
+            state.GuessWhoVariantId = 0;
+            state.GuessWhoRig = null;
             state.PrefabHash = 0;
             state.PropFlags = 0;
             state.NextSuppressSweepTime = 0f;
@@ -462,10 +554,40 @@ namespace ValheimPropHunt.Disguise
             for (int i = 0; i < SharedTickPlayers.Count; i++)
             {
                 Player p = SharedTickPlayers[i];
-                if (p == null ||
-                    !States.TryGetValue(p, out DisguiseVisualState state) ||
-                    !state.IsDisguised ||
-                    state.VisualHolder == null)
+                if (p == null || !States.TryGetValue(p, out DisguiseVisualState state))
+                {
+                    continue;
+                }
+
+                if (state.IsGuessWhoVariant && state.GuessWhoRig != null && state.GuessWhoRig.Root != null)
+                {
+                    Vector3 curPos = p.transform.position;
+                    float speed = 0f;
+                    if (state.HasLastWorldPos)
+                    {
+                        Vector3 d = curPos - state.LastWorldPos;
+                        d.y = 0f;
+                        speed = d.magnitude / safeDt;
+                    }
+                    else
+                    {
+                        state.HasLastWorldPos = true;
+                    }
+
+                    state.LastWorldPos = curPos;
+                    GuessWhoNpcAnimState anim = speed > 0.25f ? GuessWhoNpcAnimState.Walk : GuessWhoNpcAnimState.Idle;
+                    GuessWhoNpcController.AnimateVillagerRig(state.GuessWhoRig, anim, speed, safeDt, ref state.MovePhase);
+
+                    if (now >= state.NextSuppressSweepTime)
+                    {
+                        SuppressPlayerVisuals(p, state);
+                        state.NextSuppressSweepTime = now + SuppressSweepIntervalSeconds;
+                    }
+
+                    continue;
+                }
+
+                if (!state.IsDisguised || state.VisualHolder == null)
                 {
                     continue;
                 }
@@ -793,6 +915,32 @@ namespace ValheimPropHunt.Disguise
             int disguiseHash = PropHuntState.GetDisguiseHash(player);
             bool alive = PropHuntState.IsAlive(player);
 
+            if (PropHuntState.IsRoundActive && PropHuntState.CurrentMode == MatchMode.GuessWho)
+            {
+                if (role == PlayerRole.Hider && alive)
+                {
+                    if (player == Player.m_localPlayer)
+                    {
+                        ApplyGuessWhoVariantVisual(player, (byte)PropHuntState.LocalGuessWhoVariantId);
+                    }
+                    else if (States.TryGetValue(player, out DisguiseVisualState remoteState) && remoteState.IsDisguised)
+                    {
+                        ClearDisguise(player);
+                    }
+                }
+                else if (IsVisuallyDisguised(player))
+                {
+                    ClearDisguise(player);
+                }
+
+                return;
+            }
+
+            if (States.TryGetValue(player, out DisguiseVisualState existingState) && existingState.IsGuessWhoVariant)
+            {
+                ClearGuessWhoVariantVisual(player);
+            }
+
             if (PropHuntState.IsRoundActive && role == PlayerRole.Hider && alive && disguiseHash != 0)
             {
                 ApplyDisguise(player, disguiseHash);
@@ -820,7 +968,9 @@ namespace ValheimPropHunt.Disguise
 
         internal static bool IsVisuallyDisguised(Player player)
         {
-            return player != null && States.TryGetValue(player, out DisguiseVisualState state) && state.IsDisguised;
+            return player != null &&
+                   States.TryGetValue(player, out DisguiseVisualState state) &&
+                   (state.IsDisguised || state.IsGuessWhoVariant);
         }
 
         internal static void ReapplyVisualSuppression(Player player)
@@ -830,7 +980,8 @@ namespace ValheimPropHunt.Disguise
                 return;
             }
 
-            if (States.TryGetValue(player, out DisguiseVisualState state) && state.IsDisguised)
+            if (States.TryGetValue(player, out DisguiseVisualState state) &&
+                (state.IsDisguised || state.IsGuessWhoVariant))
             {
                 SuppressPlayerVisuals(player, state);
             }

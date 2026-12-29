@@ -25,6 +25,7 @@ namespace ValheimPropHunt.Match
         public bool IsDisconnected { get; set; }
         public int RoundRescues { get; set; }
         public int AnkleBiterTackles { get; set; }
+        public int GuessWhoTasksCompleted { get; set; }
     }
 
     /// <summary>
@@ -292,7 +293,8 @@ namespace ValheimPropHunt.Match
                 IsFrozen = false,
                 IsDisconnected = false,
                 RoundRescues = 0,
-                AnkleBiterTackles = 0
+                AnkleBiterTackles = 0,
+                GuessWhoTasksCompleted = 0
             });
 
             return true;
@@ -434,7 +436,8 @@ namespace ValheimPropHunt.Match
                     DisguiseHoldSeconds = 0f,
                     IsFrozen = false,
                     RoundRescues = 0,
-                    AnkleBiterTackles = 0
+                    AnkleBiterTackles = 0,
+                    GuessWhoTasksCompleted = 0
                 });
             }
 
@@ -596,7 +599,8 @@ namespace ValheimPropHunt.Match
                     DisguiseHoldSeconds = 0f,
                     IsFrozen = false,
                     RoundRescues = 0,
-                    AnkleBiterTackles = 0
+                    AnkleBiterTackles = 0,
+                    GuessWhoTasksCompleted = 0
                 });
             }
         }
@@ -647,6 +651,32 @@ namespace ValheimPropHunt.Match
 
             participant.AnkleBiterTackles++;
             participant.SurvivalScore += 10f;
+            return true;
+        }
+
+        public bool RecordGuessWhoTaskCompleted(long playerId, float bonusPoints = 30f)
+        {
+            if (playerId == 0L)
+            {
+                return false;
+            }
+
+            MatchParticipant participant = FindParticipant(playerId);
+            if (participant == null ||
+                participant.IsDisconnected ||
+                !participant.Alive ||
+                participant.Role != PlayerRole.Hider ||
+                participant.IsFrozen)
+            {
+                return false;
+            }
+
+            participant.GuessWhoTasksCompleted++;
+            if (!float.IsNaN(bonusPoints) && !float.IsInfinity(bonusPoints) && bonusPoints > 0f)
+            {
+                participant.SurvivalScore += bonusPoints;
+            }
+
             return true;
         }
 
@@ -1299,6 +1329,7 @@ namespace ValheimPropHunt.Match
             MatchParticipant bestDaredevil = null;
             MatchParticipant bestEscapist = null;
             MatchParticipant bestAnkleBreaker = null;
+            MatchParticipant bestCrowdImpostor = null;
 
             for (int i = 0; i < _participants.Count; i++)
             {
@@ -1357,6 +1388,12 @@ namespace ValheimPropHunt.Match
                 {
                     bestAnkleBreaker = p;
                 }
+
+                if (p.GuessWhoTasksCompleted >= 1 &&
+                    (bestCrowdImpostor == null || p.GuessWhoTasksCompleted > bestCrowdImpostor.GuessWhoTasksCompleted))
+                {
+                    bestCrowdImpostor = p;
+                }
             }
 
             if (bestPlainSight != null)
@@ -1405,6 +1442,12 @@ namespace ValheimPropHunt.Match
             {
                 string tackleWord = bestAnkleBreaker.AnkleBiterTackles == 1 ? "tackle" : "tackles";
                 awards.Add($"Ankle Breaker: {bestAnkleBreaker.PlayerName} ({bestAnkleBreaker.AnkleBiterTackles} {tackleWord})");
+            }
+
+            if (bestCrowdImpostor != null)
+            {
+                string taskWord = bestCrowdImpostor.GuessWhoTasksCompleted == 1 ? "task" : "tasks";
+                awards.Add($"Crowd Impostor: {bestCrowdImpostor.PlayerName} ({bestCrowdImpostor.GuessWhoTasksCompleted} {taskWord})");
             }
 
             return awards;

@@ -4,6 +4,21 @@ All notable changes to **Valheim Prop Hunt** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.0]
+
+### Added
+- **Guess Who Mode (`MatchMode.GuessWho = 11`, 12 Total Modes)**: Added Garry's Mod *Guess Who* social-blend crowd gameplay! Spawns `24–36` zero-ZDO AI villager proxies across 6 tunic/cloak variants synced at 10 Hz via a reusable `ZPackage` with 60+ FPS interpolation. Hiders blend into the crowd as matching villagers, press `[G]` within `5m` to Body-Swap with an NPC (`4s` CD), and complete 3 glowing cyan Rune-Touch objectives (`[E]`, `+30` pts + `+1` Smoke Puff, earning the *Crowd Impostor* award). Seekers striking an innocent villager take `1.5x` whiff penalty and trigger a `3.5s` crowd panic scatter!
+- **Live Balance Studio (`PropHuntBalance.json` & `/ph profile`)**: Externalized all `40+` gameplay constants (Tackle, Ravens, Forsaken Surges, Portals, Mead, Freeze Tag, Speed Cap, AI Bots, and Guess Who) into hot-reloadable `BepInEx/config/ValheimPropHunt/PropHuntBalance.json`, synced to clients via `PH_BalanceSync` (gzip-compressed, `256 KiB` safety guard). Added `/ph profile <save|load|list|reset> [name]` and an in-game `[F4]` Profile Bar (`Save` / `Load` / `Reset`).
+- **`[F4]` Host Menu Steppers & Full Mutator Controls**: Upgraded numeric rule controls in `[F4]` to non-wrapping `[-]` / `[+]` steppers (Seeker cap up to `6`), exposed `WisplightHuntEnabled`, `MaxHiderSpeedMultiplier`, `GuessWhoNpcCount`, and all v1.4/v1.5 mutators directly in the menu and `/ph set`.
+- **Protocol v9 & Expanded Static Audits**: Upgraded `PH_ConfigSync` to protocol v9 with symmetric `ZPackage` CIL verification, zero-ZDO `Instantiate` verification, and **`397 / 397`** passing xUnit + Valheim 1.0 `Mono.Cecil` tests (`0` build errors, `0` warnings in `ValheimPropHunt.dll`).
+
+### Fixed & Hardened
+- **Unified Seeker Bonemass Surge (`[U]`)**: Removed duplicate Seeker `[U]` keypress handling and the passive proximity HP-drop loop; Bonemass's Resolve now triggers cleanly at `99.5%` threshold with `sfx_power_bonemass`, `"BONEMASS'S RESOLVE!"` HUD/VFX, and authoritative hit-based charge from `ForcedPvpPatches` and bot hit handlers.
+- **Role-Transition & Stacking Guards**: Cleared Forsaken Surge & Mead buff state on Spectator entry, Infected/TagSwap conversion, and Freeze Tag petrification; capped combined Hider movement speed multipliers (`MaxHiderSpeedMultiplier = 1.55f`); locked `[X]`/`[C]` ability uses during `PreHide`; applied Bonemass whiff reduction directly in `SwingWrongHitDebouncer` before DamageText/HUD feedback.
+- **Server-Authoritative Portals & Mead Taps**: Enforced `<= 4.5m` distance + alive/non-petrified checks + server cooldowns on both Bifrost Portals (arriving horizontally offset `2.2m` from the exit portal to avoid instant bounce) and Mead Hall Fermenter Taps (broadcasting shared 3D sip SFX).
+- **AI Bot Combat, Storm Survival & Spectator Fallback**: Synced AI Seeker melee damage to `EffectiveSeekerMeleeDamage`, AI Hider HP to tier configs, and curated prop picks to `PropWhitelist.Entries`; added Odin's Storm ring evasion for settled AI Hider bots, Frost Tag Bow / Harpoon Tether hit detection on AI Hider bots, Munin camping notifications to AI Seeker bots, and `[LMB]`/`[RMB]` spectator fallback to follow live AI Bots when 0 human targets remain.
+- **Expanded `/ph audit`**: Live prefab audit now checks all 12 v1.3–v1.5 prefabs (`vfx_GP_Eikthyr`, `vfx_GP_Bonemass`, `sfx_GP_Activation`, `sfx_power_eikthyr`, `sfx_potion_health_medium`, `vfx_portal`, `sfx_portal_pass`, `Hugin`, `Munin`, `portal_wood`, `vfx_ice_hit`, `Dverger`).
+
 ## [1.4.0]
 
 ### Added

@@ -1,8 +1,8 @@
 {
   "name": "ValheimPropHunt",
-  "version_number": "1.4.0",
+  "version_number": "1.5.0",
   "website_url": "https://github.com/NickHarder/valheim-prop-hunt",
-  "description": "Crash-safe Valheim 1.0 Prop Hunt with 9 competitive modes (incl. Wisplight Hunt, Odin's Storm, Hunter Revenge), Odin Ravens, Forsaken Surges, portals/mead, AI bots, and 8 sky arenas.",
+  "description": "Crash-safe Valheim 1.0 Prop Hunt with 12 modes (incl. Guess Who, Wisplight Hunt, Odin's Storm, Hunter Revenge), Live Balance Studio JSON/profiles, Odin Ravens, Forsaken Surges, AI bots, and 8 sky arenas.",
   "dependencies": [
     "denikson-BepInExPack_Valheim-5.4.2360",
     "ValheimModding-Jotunn-2.30.3"

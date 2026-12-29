@@ -450,6 +450,8 @@ namespace ValheimPropHunt.Config
                     return "Odin's closing storm ring forces Hiders and Seekers inward as the clock counts down.";
                 case MatchMode.WispHunt:
                     return "Thick Mistlands fog blankets the arena while Seekers carry glowing Dvergr Wisplights that part the shroud.";
+                case MatchMode.GuessWho:
+                    return "Blend into a crowd of 24–36 wandering Dvergr & Viking villagers, swap bodies with [G], and complete covert Rune-Touch tasks while Seekers hunt.";
                 default:
                     return "Prop Hunt match mode.";
             }
@@ -592,6 +594,11 @@ namespace ValheimPropHunt.Config
                 case "wisplighthunt":
                 case "shroud":
                     mode = MatchMode.WispHunt;
+                    return true;
+                case "guesswho":
+                case "villager":
+                case "crowd":
+                    mode = MatchMode.GuessWho;
                     return true;
                 default:
                     return false;

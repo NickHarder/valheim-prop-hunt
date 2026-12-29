@@ -1,0 +1,1289 @@
+using System;
+using System.Collections.Generic;
+using Jotunn.Managers;
+using UnityEngine;
+using UnityEngine.Rendering;
+using ValheimPropHunt.Config;
+using ValheimPropHunt.Core;
+
+namespace ValheimPropHunt.Match
+{
+    /// <summary>
+    /// Zero-ZDO Guess Who crowd controller:
+    /// - Server owns a <see cref="GuessWhoSimulation"/> and packs 10 Hz snapshots into a pre-allocated reusable <see cref="ZPackage"/>.
+    /// - Client renders 24–36 zero-ZDO stylized Viking/Dvergr villager proxies (6 tunic/cloak variants) with 60+ FPS interpolation
+    ///   plus glowing cyan Rune-Touch objective beacons exclusively for alive local Hiders.
+    /// </summary>
+    public static class GuessWhoNpcController
+    {
+        public sealed class VillagerVisualRig
+        {
+            public GameObject Root;
+            public Transform BodyPivot;
+            public Transform HeadPivot;
+            public Transform LeftArmPivot;
+            public Transform RightArmPivot;
+            public Transform LeftLegPivot;
+            public Transform RightLegPivot;
+            public Renderer CloakRenderer;
+            public Renderer TunicRenderer;
+            public Renderer HoodRenderer;
+        }
+
+        private sealed class ClientNpcVisual
+        {
+            public byte Id;
+            public byte VariantId;
+            public VillagerVisualRig Rig;
+            public Vector3 TargetPos;
+            public float TargetYaw;
+            public GuessWhoNpcAnimState AnimState;
+            public float AnimPhase;
+        }
+
+        private sealed class ClientTaskBeacon
+        {
+            public int TaskIndex;
+            public Vector3 Position;
+            public bool Completed;
+            public GameObject Root;
+            public Transform CrystalTransform;
+        }
+
+        private const float SyncIntervalSec = 0.10f; // 10 Hz compact crowd snapshots
+        private const float TeleportSnapDistSq = 3.5f * 3.5f;
+        private const int FloorRayMask = ~((1 << 9) | (1 << 26));
+        private static readonly int ShaderPropEmissionColor = Shader.PropertyToID("_EmissionColor");
+
+        private static readonly Color[] VariantCloakColors =
+        {
+            new Color(0.74f, 0.17f, 0.17f, 1f), // 0: Crimson
+            new Color(0.15f, 0.39f, 0.68f, 1f), // 1: Cobalt
+            new Color(0.16f, 0.50f, 0.28f, 1f), // 2: Emerald
+            new Color(0.82f, 0.57f, 0.12f, 1f), // 3: Amber Gold
+            new Color(0.50f, 0.22f, 0.62f, 1f), // 4: Royal Plum
+            new Color(0.13f, 0.56f, 0.56f, 1f)  // 5: Nordic Teal
+        };
+
+        private static readonly Color[] VariantTunicColors =
+        {
+            new Color(0.28f, 0.22f, 0.20f, 1f),
+            new Color(0.20f, 0.25f, 0.32f, 1f),
+            new Color(0.29f, 0.24f, 0.18f, 1f),
+            new Color(0.36f, 0.24f, 0.16f, 1f),
+            new Color(0.26f, 0.19f, 0.30f, 1f),
+            new Color(0.27f, 0.28f, 0.25f, 1f)
+        };
+
+        private static readonly GuessWhoSimulation ServerSim = new GuessWhoSimulation();
+        private static readonly ZPackage _reusableNpcSyncPkg = new ZPackage();
+        private static readonly List<GuessWhoVec3> ScratchFloorWaypoints = new List<GuessWhoVec3>(64);
+        private static readonly Dictionary<byte, ClientNpcVisual> ClientNpcs = new Dictionary<byte, ClientNpcVisual>(GuessWhoSimulation.MaxNpcCount);
+        private static readonly HashSet<byte> ScratchSeenNpcIds = new HashSet<byte>();
+        private static readonly List<byte> ScratchRemoveNpcIds = new List<byte>(GuessWhoSimulation.MaxNpcCount);
+        private static readonly List<ClientTaskBeacon> ClientTaskBeacons = new List<ClientTaskBeacon>(8);
+
+        private static float _serverSyncAccum;
+        private static float _beaconAnimPhase;
+
+        private static Material[] _variantCloakMaterials;
+        private static Material[] _variantTunicMaterials;
+        private static Material _matSkin;
+        private static Material _matBeard;
+        private static Material _matLeather;
+        private static Material _matBoots;
+        private static Material _matBeaconCore;
+        private static Material _matBeaconRing;
+
+        public static event Action OnLocalRequestGuessWhoSwap;
+        public static event Action<byte> OnLocalHitGuessWhoNpc;
+        public static event Action OnLocalRequestGuessWhoTask;
+
+        public static bool IsServerRoundActive => ServerSim.IsInitialized;
+        public static IReadOnlyList<GuessWhoNpcState> ServerNpcs => ServerSim.Npcs;
+
+        public static Color GetVariantCloakColor(byte variantId)
+        {
+            return VariantCloakColors[variantId % VariantCloakColors.Length];
+        }
+
+        public static Color GetVariantTunicColor(byte variantId)
+        {
+            return VariantTunicColors[variantId % VariantTunicColors.Length];
+        }
+
+        public static void RequestLocalBodySwap()
+        {
+            OnLocalRequestGuessWhoSwap?.Invoke();
+        }
+
+        public static void RequestLocalTaskComplete()
+        {
+            OnLocalRequestGuessWhoTask?.Invoke();
+        }
+
+        public static void NotifyLocalHitGuessWhoNpc(byte npcId)
+        {
+            if (npcId != 0)
+            {
+                OnLocalHitGuessWhoNpc?.Invoke(npcId);
+            }
+        }
+
+        // -----------------------------------------------------------------
+        // Server Authority API
+        // -----------------------------------------------------------------
+
+        public static void StartRoundServer(
+            Vector3 arenaCenter,
+            float arenaRadius,
+            IReadOnlyList<Vector3> floorWaypoints,
+            IReadOnlyList<long> hiderPlayerIds,
+            int npcCount = 0,
+            int tasksPerHider = 0,
+            int seed = 0)
+        {
+            PropHuntBalanceData balance = PropHuntBalanceConfig.Current;
+            int effectiveNpcCount = npcCount > 0 ? npcCount : balance.GuessWhoDefaultNpcCount;
+            int effectiveTasksPerHider = tasksPerHider > 0 ? tasksPerHider : balance.GuessWhoTaskCount;
+
+            ScratchFloorWaypoints.Clear();
+            if (floorWaypoints != null && floorWaypoints.Count > 0)
+            {
+                for (int i = 0; i < floorWaypoints.Count; i++)
+                {
+                    Vector3 wp = SnapToArenaFloor(floorWaypoints[i], arenaCenter.y);
+                    ScratchFloorWaypoints.Add(ToSimVec(wp));
+                }
+            }
+
+            if (ScratchFloorWaypoints.Count < 16)
+            {
+                float safeRadius = Mathf.Max(8f, arenaRadius * 0.76f);
+                const int ringOuterCount = 16;
+                const int ringInnerCount = 10;
+
+                for (int i = 0; i < ringOuterCount; i++)
+                {
+                    float angle = (i / (float)ringOuterCount) * Mathf.PI * 2f;
+                    Vector3 raw = new Vector3(
+                        arenaCenter.x + Mathf.Cos(angle) * safeRadius,
+                        arenaCenter.y,
+                        arenaCenter.z + Mathf.Sin(angle) * safeRadius);
+                    ScratchFloorWaypoints.Add(ToSimVec(SnapToArenaFloor(raw, arenaCenter.y)));
+                }
+
+                for (int i = 0; i < ringInnerCount; i++)
+                {
+                    float angle = ((i + 0.5f) / ringInnerCount) * Mathf.PI * 2f;
+                    float dist = safeRadius * 0.45f;
+                    Vector3 raw = new Vector3(
+                        arenaCenter.x + Mathf.Cos(angle) * dist,
+                        arenaCenter.y,
+                        arenaCenter.z + Mathf.Sin(angle) * dist);
+                    ScratchFloorWaypoints.Add(ToSimVec(SnapToArenaFloor(raw, arenaCenter.y)));
+                }
+            }
+
+            ServerSim.Initialize(ScratchFloorWaypoints, effectiveNpcCount, hiderPlayerIds, effectiveTasksPerHider, seed);
+            _serverSyncAccum = SyncIntervalSec; // Force immediate initial snapshot on first tick.
+        }
+
+        public static bool TickServer(float dt, float nowTime, out ZPackage snapshotPkg)
+        {
+            snapshotPkg = null;
+            if (!ServerSim.IsInitialized || dt <= 0f)
+            {
+                return false;
+            }
+
+            ServerSim.Tick(dt, nowTime);
+            _serverSyncAccum += dt;
+            if (_serverSyncAccum < SyncIntervalSec)
+            {
+                return false;
+            }
+
+            _serverSyncAccum = 0f;
+            _reusableNpcSyncPkg.Clear();
+            WriteNpcSyncPackageServer(_reusableNpcSyncPkg);
+            snapshotPkg = _reusableNpcSyncPkg;
+            return true;
+        }
+
+        public static ZPackage BuildNpcSyncPackageServer()
+        {
+            _reusableNpcSyncPkg.Clear();
+            WriteNpcSyncPackageServer(_reusableNpcSyncPkg);
+            return _reusableNpcSyncPkg;
+        }
+
+        public static void WriteNpcSyncPackageServer(ZPackage pkg)
+        {
+            if (pkg == null)
+            {
+                return;
+            }
+
+            IReadOnlyList<GuessWhoNpcState> npcs = ServerSim.Npcs;
+            int count = ServerSim.IsInitialized ? Mathf.Min(npcs.Count, byte.MaxValue) : 0;
+            pkg.Write((byte)count);
+
+            for (int i = 0; i < count; i++)
+            {
+                GuessWhoNpcState npc = npcs[i];
+                byte packedVariantState = (byte)((npc.VariantId & 0x0F) | (((byte)npc.AnimState & 0x0F) << 4));
+                byte quantizedYaw = (byte)Mathf.RoundToInt(Mathf.Repeat(npc.YawDeg, 360f) * (255f / 360f));
+
+                pkg.Write(npc.Id);
+                pkg.Write(packedVariantState);
+                pkg.Write(npc.Position.X);
+                pkg.Write(npc.Position.Y);
+                pkg.Write(npc.Position.Z);
+                pkg.Write(quantizedYaw);
+            }
+        }
+
+        public static void WriteHiderTasksPackageServer(ZPackage pkg, long hiderPlayerId)
+        {
+            if (pkg == null)
+            {
+                return;
+            }
+
+            byte variantId = ServerSim.GetHiderVariant(hiderPlayerId);
+            IReadOnlyList<GuessWhoTaskNode> tasks = ServerSim.GetTasksForHider(hiderPlayerId);
+            int count = Mathf.Min(tasks.Count, byte.MaxValue);
+
+            pkg.Write(variantId);
+            pkg.Write((byte)count);
+            for (int i = 0; i < count; i++)
+            {
+                GuessWhoTaskNode node = tasks[i];
+                pkg.Write(node.TaskIndex);
+                pkg.Write(node.Position.X);
+                pkg.Write(node.Position.Y);
+                pkg.Write(node.Position.Z);
+                pkg.Write(node.Completed);
+            }
+        }
+
+        public static void ResetServer()
+        {
+            ServerSim.Reset();
+            _serverSyncAccum = 0f;
+            _reusableNpcSyncPkg.Clear();
+            ScratchFloorWaypoints.Clear();
+        }
+
+        public static bool TryHandleBodySwapServer(
+            long hiderPlayerId,
+            Vector3 hiderPos,
+            float nowTime,
+            out byte swappedNpcId,
+            out Vector3 newHiderPos,
+            out byte newVariantId,
+            out float cooldownRemaining)
+        {
+            PropHuntBalanceData balance = PropHuntBalanceConfig.Current;
+            bool swapped = ServerSim.TryBodySwap(
+                hiderPlayerId,
+                ToSimVec(hiderPos),
+                nowTime,
+                balance.GuessWhoBodySwapRangeMeters,
+                balance.GuessWhoBodySwapCooldownSec,
+                out swappedNpcId,
+                out GuessWhoVec3 simNewPos,
+                out newVariantId,
+                out cooldownRemaining);
+
+            newHiderPos = ToUnityVec(simNewPos);
+            return swapped;
+        }
+
+        public static bool TryHandleTaskInteractServer(
+            long hiderPlayerId,
+            Vector3 hiderPos,
+            out int completedCount,
+            out int totalCount)
+        {
+            return ServerSim.TryCompleteNearbyTask(
+                hiderPlayerId,
+                ToSimVec(hiderPos),
+                GuessWhoSimulation.DefaultInteractRadius,
+                out completedCount,
+                out totalCount);
+        }
+
+        public static bool TryHandleSeekerNpcHitServer(
+            byte npcId,
+            Vector3 impactPos,
+            float nowTime,
+            out int startledCount)
+        {
+            startledCount = 0;
+            if (!ServerSim.IsInitialized)
+            {
+                return false;
+            }
+
+            bool matchedNpc = false;
+            Vector3 scatterCenter = impactPos;
+            IReadOnlyList<GuessWhoNpcState> npcs = ServerSim.Npcs;
+
+            if (npcId != 0)
+            {
+                for (int i = 0; i < npcs.Count; i++)
+                {
+                    if (npcs[i].Id == npcId)
+                    {
+                        matchedNpc = true;
+                        scatterCenter = ToUnityVec(npcs[i].Position);
+                        break;
+                    }
+                }
+            }
+
+            if (!matchedNpc &&
+                ServerSim.TryFindNearestNpcAt(ToSimVec(impactPos), 2.5f, out byte nearestId, out GuessWhoVec3 nearestPos) &&
+                nearestId != 0)
+            {
+                matchedNpc = true;
+                scatterCenter = ToUnityVec(nearestPos);
+            }
+
+            if (!matchedNpc)
+            {
+                return false;
+            }
+
+            PropHuntBalanceData balance = PropHuntBalanceConfig.Current;
+            startledCount = ServerSim.TriggerScatter(
+                ToSimVec(scatterCenter),
+                nowTime,
+                balance.GuessWhoScatterRadiusMeters,
+                balance.GuessWhoScatterDurationSec);
+            return true;
+        }
+
+        public static int TriggerScatterServer(Vector3 impactPos, float nowTime)
+        {
+            if (!ServerSim.IsInitialized)
+            {
+                return 0;
+            }
+
+            PropHuntBalanceData balance = PropHuntBalanceConfig.Current;
+            return ServerSim.TriggerScatter(
+                ToSimVec(impactPos),
+                nowTime,
+                balance.GuessWhoScatterRadiusMeters,
+                balance.GuessWhoScatterDurationSec);
+        }
+
+        public static IReadOnlyList<GuessWhoTaskNode> GetServerTasksForHider(long hiderPlayerId)
+        {
+            return ServerSim.GetTasksForHider(hiderPlayerId);
+        }
+
+        public static byte GetServerHiderVariant(long hiderPlayerId)
+        {
+            return ServerSim.GetHiderVariant(hiderPlayerId);
+        }
+
+        // -----------------------------------------------------------------
+        // Client Sync, 60+ FPS Visuals, Beacons & Hit Detection
+        // -----------------------------------------------------------------
+
+        public static void ApplyNpcSyncClient(ZPackage pkg)
+        {
+            if (pkg == null || pkg.Size() == 0 || GUIManager.IsHeadless())
+            {
+                return;
+            }
+
+            if (pkg.GetPos() >= pkg.Size())
+            {
+                return;
+            }
+
+            byte count = pkg.ReadByte();
+            if (count == 0)
+            {
+                ClearClientNpcVisualsOnly();
+                return;
+            }
+
+            ScratchSeenNpcIds.Clear();
+            for (int i = 0; i < count; i++)
+            {
+                if (pkg.GetPos() + 15 > pkg.Size())
+                {
+                    break;
+                }
+
+                byte id = pkg.ReadByte();
+                byte packedVariantState = pkg.ReadByte();
+                float x = pkg.ReadSingle();
+                float y = pkg.ReadSingle();
+                float z = pkg.ReadSingle();
+                byte quantizedYaw = pkg.ReadByte();
+
+                byte variantId = (byte)((packedVariantState & 0x0F) % GuessWhoSimulation.VariantCount);
+                GuessWhoNpcAnimState animState = (GuessWhoNpcAnimState)((packedVariantState >> 4) & 0x0F);
+                float yawDeg = quantizedYaw * (360f / 255f);
+                Vector3 pos = new Vector3(x, y, z);
+
+                ScratchSeenNpcIds.Add(id);
+
+                if (!ClientNpcs.TryGetValue(id, out ClientNpcVisual vis) || vis == null || vis.Rig == null || vis.Rig.Root == null)
+                {
+                    VillagerVisualRig rig = CreateVillagerVisualRig($"PH_GuessWhoNpc_{id}", variantId, null);
+                    rig.Root.transform.SetPositionAndRotation(pos, Quaternion.Euler(0f, yawDeg, 0f));
+                    vis = new ClientNpcVisual
+                    {
+                        Id = id,
+                        VariantId = variantId,
+                        Rig = rig,
+                        TargetPos = pos,
+                        TargetYaw = yawDeg,
+                        AnimState = animState,
+                        AnimPhase = (id * 0.73f) % (Mathf.PI * 2f)
+                    };
+                    ClientNpcs[id] = vis;
+                }
+                else
+                {
+                    if (vis.VariantId != variantId)
+                    {
+                        vis.VariantId = variantId;
+                        ApplyVariantColorsToRig(vis.Rig, variantId);
+                    }
+
+                    // Snap immediately on Body-Swap teleports instead of interpolating across the arena.
+                    if ((vis.Rig.Root.transform.position - pos).sqrMagnitude >= TeleportSnapDistSq)
+                    {
+                        vis.Rig.Root.transform.SetPositionAndRotation(pos, Quaternion.Euler(0f, yawDeg, 0f));
+                    }
+
+                    vis.TargetPos = pos;
+                    vis.TargetYaw = yawDeg;
+                    vis.AnimState = animState;
+                }
+            }
+
+            ScratchRemoveNpcIds.Clear();
+            foreach (KeyValuePair<byte, ClientNpcVisual> kvp in ClientNpcs)
+            {
+                if (!ScratchSeenNpcIds.Contains(kvp.Key))
+                {
+                    ScratchRemoveNpcIds.Add(kvp.Key);
+                }
+            }
+
+            for (int i = 0; i < ScratchRemoveNpcIds.Count; i++)
+            {
+                byte removeId = ScratchRemoveNpcIds[i];
+                if (ClientNpcs.TryGetValue(removeId, out ClientNpcVisual vis) && vis?.Rig?.Root != null)
+                {
+                    UnityEngine.Object.Destroy(vis.Rig.Root);
+                }
+
+                ClientNpcs.Remove(removeId);
+            }
+
+            ScratchRemoveNpcIds.Clear();
+            ScratchSeenNpcIds.Clear();
+        }
+
+        public static void ApplyHiderTasksClient(ZPackage pkg)
+        {
+            if (pkg == null || pkg.Size() == 0)
+            {
+                return;
+            }
+
+            if (pkg.GetPos() + 2 > pkg.Size())
+            {
+                return;
+            }
+
+            byte variantId = (byte)(pkg.ReadByte() % GuessWhoSimulation.VariantCount);
+            byte count = pkg.ReadByte();
+
+            var parsed = new List<GuessWhoTaskNode>(count);
+            for (int i = 0; i < count; i++)
+            {
+                if (pkg.GetPos() + 17 > pkg.Size())
+                {
+                    break;
+                }
+
+                int taskIndex = pkg.ReadInt();
+                float x = pkg.ReadSingle();
+                float y = pkg.ReadSingle();
+                float z = pkg.ReadSingle();
+                bool completed = pkg.ReadBool();
+                parsed.Add(new GuessWhoTaskNode
+                {
+                    TaskIndex = taskIndex,
+                    Position = new GuessWhoVec3(x, y, z),
+                    Completed = completed
+                });
+            }
+
+            SetLocalTasksClient(parsed, variantId);
+        }
+
+        public static void SetLocalTasksClient(IReadOnlyList<GuessWhoTaskNode> tasks, byte variantId)
+        {
+            byte clampedVariant = (byte)(variantId % GuessWhoSimulation.VariantCount);
+            PropHuntState.LocalGuessWhoVariantId = clampedVariant;
+
+            ClearClientTaskBeaconsOnly();
+
+            int completed = 0;
+            int total = tasks != null ? tasks.Count : 0;
+            bool canRenderBeacons = !GUIManager.IsHeadless();
+
+            if (tasks != null)
+            {
+                for (int i = 0; i < tasks.Count; i++)
+                {
+                    GuessWhoTaskNode node = tasks[i];
+                    if (node == null)
+                    {
+                        continue;
+                    }
+
+                    if (node.Completed)
+                    {
+                        completed++;
+                    }
+
+                    Vector3 worldPos = ToUnityVec(node.Position);
+                    GameObject root = null;
+                    Transform crystal = null;
+                    if (canRenderBeacons)
+                    {
+                        root = CreateTaskBeaconVisual(node.TaskIndex, worldPos, out crystal);
+                    }
+
+                    ClientTaskBeacons.Add(new ClientTaskBeacon
+                    {
+                        TaskIndex = node.TaskIndex,
+                        Position = worldPos,
+                        Completed = node.Completed,
+                        Root = root,
+                        CrystalTransform = crystal
+                    });
+                }
+            }
+
+            PropHuntState.LocalGuessWhoTasksCompleted = completed;
+            PropHuntState.LocalGuessWhoTasksTotal = total;
+            UpdateBeaconVisibility();
+        }
+
+        public static bool HasNearbyUncompletedTaskBeacon(
+            Vector3 worldPos,
+            float interactRadius = GuessWhoSimulation.DefaultInteractRadius)
+        {
+            if (ClientTaskBeacons.Count == 0 || interactRadius <= 0f)
+            {
+                return false;
+            }
+
+            float radiusSq = interactRadius * interactRadius;
+            for (int i = 0; i < ClientTaskBeacons.Count; i++)
+            {
+                ClientTaskBeacon beacon = ClientTaskBeacons[i];
+                if (beacon == null || beacon.Completed)
+                {
+                    continue;
+                }
+
+                if (Mathf.Abs(beacon.Position.y - worldPos.y) > 3.2f)
+                {
+                    continue;
+                }
+
+                if (HorizontalDistSq(beacon.Position, worldPos) <= radiusSq)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        public static void TickClient(float dt)
+        {
+            if (GUIManager.IsHeadless() || dt <= 0f)
+            {
+                return;
+            }
+
+            float safeDt = Mathf.Min(dt, 0.25f);
+
+            if (PropHuntState.LocalGuessWhoSwapCooldownRemaining > 0f)
+            {
+                PropHuntState.LocalGuessWhoSwapCooldownRemaining = Mathf.Max(
+                    0f,
+                    PropHuntState.LocalGuessWhoSwapCooldownRemaining - safeDt);
+            }
+
+            if (ClientNpcs.Count > 0)
+            {
+                float posLerp = Mathf.Clamp01(safeDt * 13f);
+                float yawLerp = Mathf.Clamp01(safeDt * 15f);
+
+                foreach (ClientNpcVisual vis in ClientNpcs.Values)
+                {
+                    if (vis == null || vis.Rig == null || vis.Rig.Root == null)
+                    {
+                        continue;
+                    }
+
+                    Transform rootTf = vis.Rig.Root.transform;
+                    Vector3 prevPos = rootTf.position;
+                    Vector3 nextPos = Vector3.Lerp(prevPos, vis.TargetPos, posLerp);
+                    rootTf.position = nextPos;
+
+                    float nextYaw = Mathf.LerpAngle(rootTf.eulerAngles.y, vis.TargetYaw, yawLerp);
+                    rootTf.rotation = Quaternion.Euler(0f, nextYaw, 0f);
+
+                    float horizSpeed = new Vector3(nextPos.x - prevPos.x, 0f, nextPos.z - prevPos.z).magnitude / Mathf.Max(0.001f, safeDt);
+                    AnimateVillagerRig(vis.Rig, vis.AnimState, horizSpeed, safeDt, ref vis.AnimPhase);
+                }
+            }
+
+            if (ClientTaskBeacons.Count > 0)
+            {
+                bool showBeacons = ShouldShowLocalTaskBeacons();
+                _beaconAnimPhase += safeDt * 2.6f;
+                if (_beaconAnimPhase > Mathf.PI * 200f)
+                {
+                    _beaconAnimPhase -= Mathf.PI * 200f;
+                }
+
+                for (int i = 0; i < ClientTaskBeacons.Count; i++)
+                {
+                    ClientTaskBeacon beacon = ClientTaskBeacons[i];
+                    if (beacon == null || beacon.Root == null)
+                    {
+                        continue;
+                    }
+
+                    bool active = showBeacons && !beacon.Completed;
+                    if (beacon.Root.activeSelf != active)
+                    {
+                        beacon.Root.SetActive(active);
+                    }
+
+                    if (active && beacon.CrystalTransform != null)
+                    {
+                        float phase = _beaconAnimPhase + i * 1.4f;
+                        float bobY = 1.18f + Mathf.Sin(phase) * 0.16f;
+                        beacon.CrystalTransform.localPosition = new Vector3(0f, bobY, 0f);
+                        beacon.CrystalTransform.localRotation = Quaternion.Euler(45f, phase * 42f, 45f);
+                        float pulse = 1f + Mathf.Sin(phase * 1.8f) * 0.10f;
+                        beacon.CrystalTransform.localScale = new Vector3(0.32f * pulse, 0.46f * pulse, 0.32f * pulse);
+                    }
+                }
+            }
+        }
+
+        public static bool TryFindClientNpcHitAt(Vector3 hitPos, float radius, out byte npcId)
+        {
+            npcId = 0;
+            if (ClientNpcs.Count == 0 || radius <= 0f)
+            {
+                return false;
+            }
+
+            float radiusSq = radius * radius;
+            float maxVertDiff = Mathf.Max(radius, 2.4f);
+            float bestDistSq = float.MaxValue;
+            bool found = false;
+
+            foreach (ClientNpcVisual vis in ClientNpcs.Values)
+            {
+                if (vis == null || vis.Rig == null || vis.Rig.Root == null)
+                {
+                    continue;
+                }
+
+                Vector3 pos = vis.Rig.Root.transform.position;
+                if (Mathf.Abs(hitPos.y - pos.y) > maxVertDiff)
+                {
+                    continue;
+                }
+
+                float dSq = HorizontalDistSq(hitPos, pos);
+                if (dSq <= radiusSq && dSq < bestDistSq)
+                {
+                    bestDistSq = dSq;
+                    npcId = vis.Id;
+                    found = true;
+                }
+            }
+
+            return found;
+        }
+
+        public static void ClearClientVisuals()
+        {
+            ClearClientNpcVisualsOnly();
+            ClearClientTaskBeaconsOnly();
+        }
+
+        public static void DestroyMaterials()
+        {
+            if (_variantCloakMaterials != null)
+            {
+                for (int i = 0; i < _variantCloakMaterials.Length; i++)
+                {
+                    DestroyMaterial(ref _variantCloakMaterials[i]);
+                }
+
+                _variantCloakMaterials = null;
+            }
+
+            if (_variantTunicMaterials != null)
+            {
+                for (int i = 0; i < _variantTunicMaterials.Length; i++)
+                {
+                    DestroyMaterial(ref _variantTunicMaterials[i]);
+                }
+
+                _variantTunicMaterials = null;
+            }
+
+            DestroyMaterial(ref _matSkin);
+            DestroyMaterial(ref _matBeard);
+            DestroyMaterial(ref _matLeather);
+            DestroyMaterial(ref _matBoots);
+            DestroyMaterial(ref _matBeaconCore);
+            DestroyMaterial(ref _matBeaconRing);
+        }
+
+        // -----------------------------------------------------------------
+        // Shared Zero-ZDO Stylized Villager/Dvergr Rig Helpers
+        // (Used by both Crowd NPCs and DisguiseVisualController for Hiders)
+        // -----------------------------------------------------------------
+
+        internal static VillagerVisualRig CreateVillagerVisualRig(string name, byte variantId, Transform parent)
+        {
+            EnsureMaterials();
+            int idx = variantId % GuessWhoSimulation.VariantCount;
+            Material cloakMat = _variantCloakMaterials[idx];
+            Material tunicMat = _variantTunicMaterials[idx];
+
+            var root = new GameObject(name);
+            if (parent != null)
+            {
+                root.transform.SetParent(parent, false);
+                root.transform.localPosition = Vector3.zero;
+                root.transform.localRotation = Quaternion.identity;
+                root.transform.localScale = Vector3.one;
+            }
+
+            var bodyPivot = new GameObject("BodyPivot");
+            bodyPivot.transform.SetParent(root.transform, false);
+            bodyPivot.transform.localPosition = Vector3.zero;
+            bodyPivot.transform.localRotation = Quaternion.identity;
+
+            // Tunic torso + belt + variant cloak
+            GameObject tunic = CreateVisualPart(PrimitiveType.Cube, "Tunic", bodyPivot.transform, new Vector3(0f, 1.00f, 0f), new Vector3(0.50f, 0.68f, 0.30f), tunicMat);
+            CreateVisualPart(PrimitiveType.Cube, "Belt", bodyPivot.transform, new Vector3(0f, 0.72f, 0f), new Vector3(0.53f, 0.10f, 0.33f), _matLeather);
+            GameObject cloak = CreateVisualPart(PrimitiveType.Cube, "Cloak", bodyPivot.transform, new Vector3(0f, 0.96f, -0.18f), new Vector3(0.58f, 0.88f, 0.08f), cloakMat);
+
+            // Head pivot + head + hood/cap + Nordic beard
+            var headPivot = new GameObject("HeadPivot");
+            headPivot.transform.SetParent(bodyPivot.transform, false);
+            headPivot.transform.localPosition = new Vector3(0f, 1.48f, 0f);
+            CreateVisualPart(PrimitiveType.Sphere, "Head", headPivot.transform, Vector3.zero, new Vector3(0.34f, 0.34f, 0.34f), _matSkin);
+            GameObject hood = CreateVisualPart(PrimitiveType.Sphere, "Hood", headPivot.transform, new Vector3(0f, 0.08f, -0.02f), new Vector3(0.39f, 0.28f, 0.39f), cloakMat);
+            CreateVisualPart(PrimitiveType.Cube, "Beard", headPivot.transform, new Vector3(0f, -0.11f, 0.12f), new Vector3(0.22f, 0.18f, 0.10f), _matBeard);
+
+            // Articulated Legs
+            var leftLegPivot = new GameObject("LeftLegPivot");
+            leftLegPivot.transform.SetParent(bodyPivot.transform, false);
+            leftLegPivot.transform.localPosition = new Vector3(-0.13f, 0.66f, 0f);
+            CreateVisualPart(PrimitiveType.Capsule, "LeftLeg", leftLegPivot.transform, new Vector3(0f, -0.33f, 0f), new Vector3(0.16f, 0.33f, 0.16f), _matBoots);
+
+            var rightLegPivot = new GameObject("RightLegPivot");
+            rightLegPivot.transform.SetParent(bodyPivot.transform, false);
+            rightLegPivot.transform.localPosition = new Vector3(0.13f, 0.66f, 0f);
+            CreateVisualPart(PrimitiveType.Capsule, "RightLeg", rightLegPivot.transform, new Vector3(0f, -0.33f, 0f), new Vector3(0.16f, 0.33f, 0.16f), _matBoots);
+
+            // Articulated Arms
+            var leftArmPivot = new GameObject("LeftArmPivot");
+            leftArmPivot.transform.SetParent(bodyPivot.transform, false);
+            leftArmPivot.transform.localPosition = new Vector3(-0.33f, 1.26f, 0f);
+            CreateVisualPart(PrimitiveType.Capsule, "LeftArm", leftArmPivot.transform, new Vector3(0f, -0.25f, 0f), new Vector3(0.14f, 0.28f, 0.14f), tunicMat);
+
+            var rightArmPivot = new GameObject("RightArmPivot");
+            rightArmPivot.transform.SetParent(bodyPivot.transform, false);
+            rightArmPivot.transform.localPosition = new Vector3(0.33f, 1.26f, 0f);
+            CreateVisualPart(PrimitiveType.Capsule, "RightArm", rightArmPivot.transform, new Vector3(0f, -0.25f, 0f), new Vector3(0.14f, 0.28f, 0.14f), tunicMat);
+
+            return new VillagerVisualRig
+            {
+                Root = root,
+                BodyPivot = bodyPivot.transform,
+                HeadPivot = headPivot.transform,
+                LeftArmPivot = leftArmPivot.transform,
+                RightArmPivot = rightArmPivot.transform,
+                LeftLegPivot = leftLegPivot.transform,
+                RightLegPivot = rightLegPivot.transform,
+                CloakRenderer = cloak.GetComponent<Renderer>(),
+                TunicRenderer = tunic.GetComponent<Renderer>(),
+                HoodRenderer = hood.GetComponent<Renderer>()
+            };
+        }
+
+        internal static void ApplyVariantColorsToRig(VillagerVisualRig rig, byte variantId)
+        {
+            if (rig == null)
+            {
+                return;
+            }
+
+            EnsureMaterials();
+            int idx = variantId % GuessWhoSimulation.VariantCount;
+            Material cloakMat = _variantCloakMaterials[idx];
+            Material tunicMat = _variantTunicMaterials[idx];
+
+            if (rig.CloakRenderer != null)
+            {
+                rig.CloakRenderer.sharedMaterial = cloakMat;
+            }
+
+            if (rig.HoodRenderer != null)
+            {
+                rig.HoodRenderer.sharedMaterial = cloakMat;
+            }
+
+            if (rig.TunicRenderer != null)
+            {
+                rig.TunicRenderer.sharedMaterial = tunicMat;
+            }
+
+            if (rig.LeftArmPivot != null)
+            {
+                Renderer r = rig.LeftArmPivot.GetComponentInChildren<Renderer>();
+                if (r != null)
+                {
+                    r.sharedMaterial = tunicMat;
+                }
+            }
+
+            if (rig.RightArmPivot != null)
+            {
+                Renderer r = rig.RightArmPivot.GetComponentInChildren<Renderer>();
+                if (r != null)
+                {
+                    r.sharedMaterial = tunicMat;
+                }
+            }
+        }
+
+        internal static void AnimateVillagerRig(
+            VillagerVisualRig rig,
+            GuessWhoNpcAnimState animState,
+            float horizSpeed,
+            float dt,
+            ref float animPhase)
+        {
+            if (rig == null)
+            {
+                return;
+            }
+
+            bool isScattering = animState == GuessWhoNpcAnimState.Scatter;
+            bool isWalking = isScattering || animState == GuessWhoNpcAnimState.Walk || horizSpeed > 0.30f;
+
+            if (isScattering)
+            {
+                animPhase += dt * 13.5f;
+            }
+            else if (isWalking)
+            {
+                animPhase += dt * Mathf.Clamp(horizSpeed * 2.8f, 4.5f, 11.5f);
+            }
+            else if (animState == GuessWhoNpcAnimState.Emote)
+            {
+                animPhase += dt * 6.5f;
+            }
+            else
+            {
+                animPhase += dt * 1.8f;
+            }
+
+            if (animPhase > Mathf.PI * 200f)
+            {
+                animPhase -= Mathf.PI * 200f;
+            }
+
+            if (isScattering)
+            {
+                float legSwing = Mathf.Sin(animPhase) * 44f;
+                float bobY = Mathf.Abs(Mathf.Sin(animPhase)) * 0.08f;
+                if (rig.BodyPivot != null)
+                {
+                    rig.BodyPivot.localPosition = new Vector3(0f, bobY, 0f);
+                    rig.BodyPivot.localRotation = Quaternion.Euler(14f, 0f, Mathf.Sin(animPhase) * 4f);
+                }
+
+                if (rig.HeadPivot != null)
+                {
+                    rig.HeadPivot.localRotation = Quaternion.Euler(-8f, Mathf.Sin(animPhase * 0.7f) * 18f, 0f);
+                }
+
+                if (rig.LeftLegPivot != null)
+                {
+                    rig.LeftLegPivot.localRotation = Quaternion.Euler(legSwing, 0f, 0f);
+                }
+
+                if (rig.RightLegPivot != null)
+                {
+                    rig.RightLegPivot.localRotation = Quaternion.Euler(-legSwing, 0f, 0f);
+                }
+
+                if (rig.LeftArmPivot != null)
+                {
+                    rig.LeftArmPivot.localRotation = Quaternion.Euler(-120f + Mathf.Sin(animPhase) * 24f, 0f, -18f);
+                }
+
+                if (rig.RightArmPivot != null)
+                {
+                    rig.RightArmPivot.localRotation = Quaternion.Euler(-120f - Mathf.Sin(animPhase) * 24f, 0f, 18f);
+                }
+            }
+            else if (isWalking)
+            {
+                float legSwing = Mathf.Sin(animPhase) * 26f;
+                float armSwing = Mathf.Sin(animPhase) * 20f;
+                float bobY = Mathf.Abs(Mathf.Sin(animPhase)) * 0.045f;
+                if (rig.BodyPivot != null)
+                {
+                    rig.BodyPivot.localPosition = new Vector3(0f, bobY, 0f);
+                    rig.BodyPivot.localRotation = Quaternion.identity;
+                }
+
+                if (rig.HeadPivot != null)
+                {
+                    rig.HeadPivot.localRotation = Quaternion.identity;
+                }
+
+                if (rig.LeftLegPivot != null)
+                {
+                    rig.LeftLegPivot.localRotation = Quaternion.Euler(legSwing, 0f, 0f);
+                }
+
+                if (rig.RightLegPivot != null)
+                {
+                    rig.RightLegPivot.localRotation = Quaternion.Euler(-legSwing, 0f, 0f);
+                }
+
+                if (rig.LeftArmPivot != null)
+                {
+                    rig.LeftArmPivot.localRotation = Quaternion.Euler(-armSwing, 0f, 0f);
+                }
+
+                if (rig.RightArmPivot != null)
+                {
+                    rig.RightArmPivot.localRotation = Quaternion.Euler(armSwing, 0f, 0f);
+                }
+            }
+            else if (animState == GuessWhoNpcAnimState.Emote)
+            {
+                // Tavern wave / friendly gesture animation
+                if (rig.BodyPivot != null)
+                {
+                    rig.BodyPivot.localPosition = new Vector3(0f, Mathf.Sin(animPhase) * 0.02f, 0f);
+                    rig.BodyPivot.localRotation = Quaternion.Euler(0f, 0f, Mathf.Sin(animPhase * 0.5f) * 3.5f);
+                }
+
+                if (rig.HeadPivot != null)
+                {
+                    rig.HeadPivot.localRotation = Quaternion.Euler(Mathf.Sin(animPhase) * 6f, Mathf.Sin(animPhase * 0.5f) * 14f, 0f);
+                }
+
+                if (rig.LeftLegPivot != null)
+                {
+                    rig.LeftLegPivot.localRotation = Quaternion.identity;
+                }
+
+                if (rig.RightLegPivot != null)
+                {
+                    rig.RightLegPivot.localRotation = Quaternion.identity;
+                }
+
+                if (rig.LeftArmPivot != null)
+                {
+                    rig.LeftArmPivot.localRotation = Quaternion.Euler(-12f, 0f, -6f);
+                }
+
+                if (rig.RightArmPivot != null)
+                {
+                    rig.RightArmPivot.localRotation = Quaternion.Euler(-135f, 0f, 18f + Mathf.Sin(animPhase * 1.6f) * 22f);
+                }
+            }
+            else
+            {
+                // Calm Idle breathing + subtle head glance
+                if (rig.BodyPivot != null)
+                {
+                    rig.BodyPivot.localPosition = new Vector3(0f, Mathf.Sin(animPhase) * 0.012f, 0f);
+                    rig.BodyPivot.localRotation = Quaternion.identity;
+                }
+
+                if (rig.HeadPivot != null)
+                {
+                    rig.HeadPivot.localRotation = Quaternion.Euler(0f, Mathf.Sin(animPhase * 0.65f) * 16f, 0f);
+                }
+
+                if (rig.LeftLegPivot != null)
+                {
+                    rig.LeftLegPivot.localRotation = Quaternion.identity;
+                }
+
+                if (rig.RightLegPivot != null)
+                {
+                    rig.RightLegPivot.localRotation = Quaternion.identity;
+                }
+
+                if (rig.LeftArmPivot != null)
+                {
+                    rig.LeftArmPivot.localRotation = Quaternion.identity;
+                }
+
+                if (rig.RightArmPivot != null)
+                {
+                    rig.RightArmPivot.localRotation = Quaternion.identity;
+                }
+            }
+        }
+
+        // -----------------------------------------------------------------
+        // Internal Helpers
+        // -----------------------------------------------------------------
+
+        private static bool ShouldShowLocalTaskBeacons()
+        {
+            Player local = Player.m_localPlayer;
+            return PropHuntState.IsRoundActive &&
+                   PropHuntState.CurrentMode == MatchMode.GuessWho &&
+                   local != null &&
+                   !local.IsDead() &&
+                   PropHuntState.GetRole(local) == PlayerRole.Hider &&
+                   PropHuntState.IsAlive(local);
+        }
+
+        private static void UpdateBeaconVisibility()
+        {
+            bool showBeacons = ShouldShowLocalTaskBeacons();
+            for (int i = 0; i < ClientTaskBeacons.Count; i++)
+            {
+                ClientTaskBeacon beacon = ClientTaskBeacons[i];
+                if (beacon?.Root != null)
+                {
+                    beacon.Root.SetActive(showBeacons && !beacon.Completed);
+                }
+            }
+        }
+
+        private static GameObject CreateTaskBeaconVisual(int taskIndex, Vector3 worldPos, out Transform crystalTransform)
+        {
+            EnsureMaterials();
+
+            var root = new GameObject($"PH_GuessWhoTaskBeacon_{taskIndex}");
+            root.transform.position = worldPos;
+
+            GameObject ring = CreateVisualPart(
+                PrimitiveType.Cylinder,
+                "RuneRing",
+                root.transform,
+                new Vector3(0f, 0.05f, 0f),
+                new Vector3(1.10f, 0.025f, 1.10f),
+                _matBeaconRing);
+            DisableShadows(ring);
+
+            GameObject crystal = CreateVisualPart(
+                PrimitiveType.Cube,
+                "RuneCrystal",
+                root.transform,
+                new Vector3(0f, 1.18f, 0f),
+                new Vector3(0.32f, 0.46f, 0.32f),
+                _matBeaconCore);
+            crystal.transform.localRotation = Quaternion.Euler(45f, 0f, 45f);
+            DisableShadows(crystal);
+
+            crystalTransform = crystal.transform;
+            return root;
+        }
+
+        private static void DisableShadows(GameObject go)
+        {
+            if (go == null)
+            {
+                return;
+            }
+
+            Renderer r = go.GetComponent<Renderer>();
+            if (r != null)
+            {
+                r.shadowCastingMode = ShadowCastingMode.Off;
+                r.receiveShadows = false;
+            }
+        }
+
+        private static void ClearClientNpcVisualsOnly()
+        {
+            foreach (ClientNpcVisual vis in ClientNpcs.Values)
+            {
+                if (vis?.Rig?.Root != null)
+                {
+                    UnityEngine.Object.Destroy(vis.Rig.Root);
+                }
+            }
+
+            ClientNpcs.Clear();
+        }
+
+        private static void ClearClientTaskBeaconsOnly()
+        {
+            for (int i = 0; i < ClientTaskBeacons.Count; i++)
+            {
+                if (ClientTaskBeacons[i]?.Root != null)
+                {
+                    UnityEngine.Object.Destroy(ClientTaskBeacons[i].Root);
+                }
+            }
+
+            ClientTaskBeacons.Clear();
+        }
+
+        private static void EnsureMaterials()
+        {
+            if (_variantCloakMaterials != null && _variantCloakMaterials.Length == GuessWhoSimulation.VariantCount && _variantCloakMaterials[0] != null)
+            {
+                return;
+            }
+
+            Shader shader = Shader.Find("Standard") ?? Shader.Find("Sprites/Default");
+            _variantCloakMaterials = new Material[GuessWhoSimulation.VariantCount];
+            _variantTunicMaterials = new Material[GuessWhoSimulation.VariantCount];
+
+            for (int i = 0; i < GuessWhoSimulation.VariantCount; i++)
+            {
+                _variantCloakMaterials[i] = CreateMaterial(shader, VariantCloakColors[i]);
+                _variantTunicMaterials[i] = CreateMaterial(shader, VariantTunicColors[i]);
+            }
+
+            _matSkin = CreateMaterial(shader, new Color(0.84f, 0.68f, 0.54f, 1f));
+            _matBeard = CreateMaterial(shader, new Color(0.42f, 0.28f, 0.16f, 1f));
+            _matLeather = CreateMaterial(shader, new Color(0.32f, 0.20f, 0.12f, 1f));
+            _matBoots = CreateMaterial(shader, new Color(0.22f, 0.18f, 0.16f, 1f));
+
+            _matBeaconCore = CreateEmissiveMaterial(
+                shader,
+                new Color(0.24f, 0.94f, 1.0f, 0.95f),
+                new Color(0.18f, 0.85f, 1.0f, 1.0f));
+            _matBeaconRing = CreateEmissiveMaterial(
+                shader,
+                new Color(0.12f, 0.72f, 0.92f, 0.85f),
+                new Color(0.08f, 0.55f, 0.80f, 1.0f));
+        }
+
+        private static Material CreateMaterial(Shader shader, Color color)
+        {
+            var mat = shader != null ? new Material(shader) : new Material(Shader.Find("Hidden/Internal-Colored"));
+            mat.color = color;
+            return mat;
+        }
+
+        private static Material CreateEmissiveMaterial(Shader shader, Color color, Color emissionColor)
+        {
+            Material mat = CreateMaterial(shader, color);
+            if (mat.HasProperty(ShaderPropEmissionColor))
+            {
+                mat.EnableKeyword("_EMISSION");
+                mat.SetColor(ShaderPropEmissionColor, emissionColor);
+            }
+
+            return mat;
+        }
+
+        private static void DestroyMaterial(ref Material mat)
+        {
+            if (mat != null)
+            {
+                UnityEngine.Object.Destroy(mat);
+                mat = null;
+            }
+        }
+
+        private static GameObject CreateVisualPart(
+            PrimitiveType primitive,
+            string name,
+            Transform parent,
+            Vector3 localPos,
+            Vector3 localScale,
+            Material material)
+        {
+            GameObject go = GameObject.CreatePrimitive(primitive);
+            go.name = name;
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = localPos;
+            go.transform.localScale = localScale;
+
+            Collider col = go.GetComponent<Collider>();
+            if (col != null)
+            {
+                UnityEngine.Object.Destroy(col);
+            }
+
+            Renderer rend = go.GetComponent<Renderer>();
+            if (rend != null && material != null)
+            {
+                rend.sharedMaterial = material;
+            }
+
+            return go;
+        }
+
+        private static Vector3 SnapToArenaFloor(Vector3 pos, float fallbackY)
+        {
+            if (Physics.Raycast(pos + Vector3.up * 2.5f, Vector3.down, out RaycastHit hit, 6.0f, FloorRayMask))
+            {
+                if (hit.point.y >= fallbackY - 2.5f)
+                {
+                    return new Vector3(pos.x, hit.point.y, pos.z);
+                }
+            }
+
+            return new Vector3(pos.x, Mathf.Max(fallbackY, pos.y), pos.z);
+        }
+
+        private static float HorizontalDistSq(Vector3 a, Vector3 b)
+        {
+            float dx = a.x - b.x;
+            float dz = a.z - b.z;
+            return dx * dx + dz * dz;
+        }
+
+        private static GuessWhoVec3 ToSimVec(Vector3 v)
+        {
+            return new GuessWhoVec3(v.x, v.y, v.z);
+        }
+
+        private static Vector3 ToUnityVec(GuessWhoVec3 v)
+        {
+            return new Vector3(v.X, v.Y, v.Z);
+        }
+    }
+}

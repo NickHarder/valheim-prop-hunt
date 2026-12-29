@@ -1,6 +1,6 @@
-# Valheim Prop Hunt (`v1.4.0`)
+# Valheim Prop Hunt (`v1.5.0`)
 
-A crash-safe, Valheim 1.0 multiplayer **Prop Hunt** minigame mod designed for PC Steam friend groups (1–10 players, listen-server and dedicated-server compatible) featuring **9 competitive game modes + 2 solo practice modes (11 total)**, **8 built-in sky arenas**, **AI Seeker & AI Hider Bots** (for solo or co-op play), **4 authentic Valheim-themed twists** (**Hugin & Munin** ravens, **`[U]` Forsaken Altar Surges**, **Mistlands Wisplight & Shroud Hunt**, and **Bifrost Portal Pairs & Mead Hall Fermenter Taps**), **Hunter Revenge** (`[K]` Small-prop Ankle-Biter Tackle), **Odin's Storm** shrinking storm ring, a **3-tab `[F4]` Valheim woodpanel**, **Seeker `[R]` Echo Recon Pulse**, **Booby-Trap Decoys**, **Possess Prop** swap-in-place mutator, **4 Seeker weapon archetypes + tactical utilities**, **6 sky-arena weather presets**, **1-click rule presets**, and **crash-safe inventory + character snapshots**.
+A crash-safe, Valheim 1.0 multiplayer **Prop Hunt** minigame mod designed for PC Steam friend groups (1–10 players, listen-server and dedicated-server compatible) featuring **10 competitive game modes + 2 solo practice modes (12 total, including *Guess Who* crowd stealth)**, **8 built-in sky arenas**, **Live Balance Studio (`PropHuntBalance.json` + `/ph profile`)**, **AI Seeker & AI Hider Bots** (for solo or co-op play), **4 authentic Valheim-themed twists** (**Hugin & Munin** ravens, **`[U]` Forsaken Altar Surges**, **Mistlands Wisplight & Shroud Hunt**, and **Bifrost Portal Pairs & Mead Hall Fermenter Taps**), **Hunter Revenge** (`[K]` Small-prop Ankle-Biter Tackle), **Odin's Storm** shrinking storm ring, a **3-tab `[F4]` Valheim woodpanel with `[-]`/`[+]` steppers & Profile Bar**, **Seeker `[R]` Echo Recon Pulse**, **Booby-Trap Decoys**, **Possess Prop** swap-in-place mutator, **4 Seeker weapon archetypes + tactical utilities**, **6 sky-arena weather presets**, **1-click rule presets**, and **crash-safe inventory + character snapshots**.
 
 ## Documentation & Engineering Specs
 - **[PLAN.md](PLAN.md)** — Full architecture, `.csproj` & CI setup, network ZDO/RPC protocol, 45-prop whitelist, Valheim 1.0 Harmony signatures, sky arena blueprint spec, and playtest checklist.
@@ -18,6 +18,13 @@ A crash-safe, Valheim 1.0 multiplayer **Prop Hunt** minigame mod designed for PC
 - **Cross-Mod Session Guard**: Prop Hunt stays completely dormant until started via **`[F4]`** or `/ph start`, refuses to launch if a TTT session is currently active, and leaves non-participating survival players 100% untouched.
 
 ---
+
+## What's New in `v1.5.0`
+
+- **Guess Who Mode (`MatchMode.GuessWho = 11`, 12 Total Modes)**: Blend into a bustling crowd of `24–36` zero-ZDO AI villagers synced at 10 Hz with 60+ FPS interpolation! Hiders wear matching villager outfits, swap bodies with nearby NPCs (`[G]`, `4s` CD), and complete 3 glowing Rune-Touch tasks (`[E]`, `+30` pts + `+1` Smoke Puff, *Crowd Impostor* award), while Seekers hitting innocent villagers take `1.5x` whiff damage and trigger a crowd scatter.
+- **Live Balance Studio (`PropHuntBalance.json` & `/ph profile`)**: Hot-reload `40+` balance parameters on disk with automatic `PH_BalanceSync` broadcast to all clients, save/load/reset named server profiles via `/ph profile <save|load|list|reset> [name]` or the new `[F4]` Profile Bar, and tune rules cleanly with non-wrapping `[-]`/`[+]` steppers.
+- **Post-v1.4 Hardening**: Unified Seeker Bonemass Surge `[U]` (`99.5%` threshold, `sfx_power_bonemass`, authoritative hit charge), capped combined Hider speed (`1.55x`), server-validated Bifrost Portals (`2.2m` exit offset) & Mead Taps (`<= 4.5m` range), AI bot storm evasion + utility hit detection + spectator fallback, and expanded `/ph audit` across all 12 v1.3–v1.5 prefabs.
+- **Verified Valheim 1.0 Release**: Sync protocol v9, `0` build errors, `0` warnings in `ValheimPropHunt.dll`, and **`397 / 397`** passing xUnit + `Mono.Cecil` static audit tests.
 
 ## What's New in `v1.4.0`
 
@@ -89,7 +96,7 @@ bash scripts/launch-macos-modded.sh
 
 ---
 
-## Game Modes (9 Competitive + 2 Solo Practice — 11 Total)
+## Game Modes (10 Competitive + 2 Solo Practice — 12 Total)
 
 Switch modes in **`F4` -> `[1] Play & Loadout`** or via `/ph mode <name>`:
 1. **Standard** — Classic Prop Hunt (`Small 60 HP`, `Medium 100 HP`, `Large 150 HP`, proportional mid-hunt swaps, Final-30s Overdrive). Supports optional AI Seeker Bots (`/ph bots <0-4>`) and AI Hider Bots (`/ph hiderbots <0-6>`), including an automatic solo AI Seeker when starting alone.

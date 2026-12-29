@@ -48,6 +48,7 @@ namespace ValheimPropHunt.Match
             public bool IsFleeing;
             public float TauntCooldown;
             public float SmokeFleeCooldown;
+            public float SlowUntilTime;
         }
 
         public struct BotTargetInfo
@@ -96,7 +97,6 @@ namespace ValheimPropHunt.Match
 
         private const float BaseSeekerSpeed = 5.8f;
         private const float InvestigateRadius = 9.0f;
-        private const float InvestigateRadiusSq = InvestigateRadius * InvestigateRadius;
         private const float MeleeRange = 2.6f;
         private const float MeleeRangeSq = MeleeRange * MeleeRange;
         private const float MeleeCooldownSec = 2.2f;
@@ -118,6 +118,7 @@ namespace ValheimPropHunt.Match
         private const float AnkleBiterBotRangeSq = 3.4f * 3.4f;
 
         public const float BotMeleeDamage = 35f;
+        public static float EffectiveBotMeleeDamage => Mathf.Max(1f, PropHuntConfig.EffectiveSeekerMeleeDamage);
 
         private static readonly string[] BotNames =
         {
@@ -191,6 +192,7 @@ namespace ValheimPropHunt.Match
         public static Action<BotSeekerAgent, BotDecoyInfo> OnBotMeleeHitDecoy;
         public static Action<Vector3, int, float> OnHiderBotTaunt;
         public static Action<Vector3> OnHiderBotSmokePuff;
+        public static Action<int, float, bool> OnClientUtilityHitHiderBot;
 
         public static void SpawnBotsServer(
             int count,
@@ -340,6 +342,11 @@ namespace ValheimPropHunt.Match
             _lastHiderArenaCenter = arenaCenter;
             _lastHiderArenaRadius = safeRadius;
 
+            PropHuntBalanceData balance = PropHuntBalanceConfig.Current;
+            float scurrySpeed = balance != null ? balance.BotHiderScurrySpeed : HiderBotScurrySpeed;
+            float fleeSpeed = balance != null ? balance.BotHiderFleeSpeed : HiderBotFleeSpeed;
+            float now = Time.unscaledTime;
+
             bool isPreHide = PropHuntState.CurrentPhase == PropHuntPhase.PreHide;
             bool isActiveHunt = PropHuntState.CurrentPhase == PropHuntPhase.ActiveHunt;
 
@@ -357,7 +364,7 @@ namespace ValheimPropHunt.Match
                 {
                     if (!bot.HasSettled)
                     {
-                        AdvanceHiderBotTowardWaypoint(bot, arenaCenter, safeRadius, HiderBotScurrySpeed, dt);
+                        AdvanceHiderBotTowardWaypoint(bot, arenaCenter, safeRadius, scurrySpeed, dt);
                     }
 
                     continue;
@@ -368,7 +375,28 @@ namespace ValheimPropHunt.Match
                     continue;
                 }
 
-                // If a Seeker gets within 4.2m, pop a Smoke Puff, flee to a distant waypoint, and swap prop (10s CD)
+                // Odin's Storm Ring survival: even if settled or on smoke cooldown, immediately unsettle and run inward.
+                if (PropHuntState.IsStormRingActive && PropHuntState.StormRingRadius > 1f)
+                {
+                    float safeStormDist = Mathf.Max(1.0f, PropHuntState.StormRingRadius - 2.5f);
+                    if (HorizontalDistSq(bot.Position, PropHuntState.StormRingCenter) > safeStormDist * safeStormDist)
+                    {
+                        bot.HasSettled = false;
+                        bot.IsFleeing = true;
+                        float innerTargetRadius = Mathf.Max(0.8f, safeStormDist * 0.6f);
+                        if (HorizontalDistSq(bot.TargetWaypoint, PropHuntState.StormRingCenter) > innerTargetRadius * innerTargetRadius)
+                        {
+                            Vector3 toCenter = PropHuntState.StormRingCenter - bot.Position;
+                            toCenter.y = 0f;
+                            Vector3 inwardGoal = toCenter.sqrMagnitude > 0.01f
+                                ? PropHuntState.StormRingCenter - toCenter.normalized * Mathf.Min(innerTargetRadius * 0.5f, toCenter.magnitude * 0.25f)
+                                : PropHuntState.StormRingCenter;
+                            bot.TargetWaypoint = SnapToArenaFloor(inwardGoal, arenaCenter.y);
+                        }
+                    }
+                }
+
+                // If a Seeker gets within 4.2m, pop a Smoke Puff, flee to a distant waypoint, and swap prop
                 if (bot.SmokeFleeCooldown <= 0f && seekerPositions != null && seekerPositions.Count > 0)
                 {
                     bool dangerClose = false;
@@ -390,7 +418,12 @@ namespace ValheimPropHunt.Match
 
                 if (bot.IsFleeing || !bot.HasSettled)
                 {
-                    float speed = bot.IsFleeing ? HiderBotFleeSpeed : HiderBotScurrySpeed;
+                    float speed = bot.IsFleeing ? fleeSpeed : scurrySpeed;
+                    if (now < bot.SlowUntilTime)
+                    {
+                        speed *= 0.55f;
+                    }
+
                     AdvanceHiderBotTowardWaypoint(bot, arenaCenter, safeRadius, speed, dt);
                 }
 
@@ -458,6 +491,131 @@ namespace ValheimPropHunt.Match
             }
 
             return true;
+        }
+
+        public static bool TryHitAiHiderBotFromUtility(Vector3 hitPos, float radius, float damage, bool applyFreezeSlow)
+        {
+            if (radius <= 0f || damage <= 0f || !PropHuntState.IsActiveHunt)
+            {
+                return false;
+            }
+
+            if (ZNet.instance != null && ZNet.instance.IsServer() && ServerHiderBots.Count > 0)
+            {
+                float radiusSq = radius * radius;
+                float maxVertDiff = Mathf.Max(radius, 2.5f);
+                BotHiderAgent best = null;
+                float bestDistSq = float.MaxValue;
+
+                for (int i = 0; i < ServerHiderBots.Count; i++)
+                {
+                    BotHiderAgent candidate = ServerHiderBots[i];
+                    if (candidate == null || !candidate.Alive)
+                    {
+                        continue;
+                    }
+
+                    if (Mathf.Abs(hitPos.y - candidate.Position.y) > maxVertDiff)
+                    {
+                        continue;
+                    }
+
+                    float dSq = HorizontalDistSq(hitPos, candidate.Position);
+                    if (dSq <= radiusSq && dSq < bestDistSq)
+                    {
+                        bestDistSq = dSq;
+                        best = candidate;
+                    }
+                }
+
+                if (best != null)
+                {
+                    if (applyFreezeSlow)
+                    {
+                        ApplyFreezeSlowToHiderBotServer(best.BotId, 2.5f);
+                    }
+
+                    if (OnClientUtilityHitHiderBot != null)
+                    {
+                        OnClientUtilityHitHiderBot.Invoke(best.BotId, damage, applyFreezeSlow);
+                    }
+                    else
+                    {
+                        TryDamageHiderBotServer(best.BotId, damage, 0L, out _, out _, out _);
+                    }
+
+                    return true;
+                }
+
+                return false;
+            }
+
+            if (TryFindClientHiderBotNear(hitPos, radius, out int botId, out _))
+            {
+                OnClientUtilityHitHiderBot?.Invoke(botId, damage, applyFreezeSlow);
+                return true;
+            }
+
+            return false;
+        }
+
+        public static void ApplyFreezeSlowToHiderBotServer(int botId, float durationSec)
+        {
+            if (durationSec <= 0f || !TryGetServerHiderBot(botId, out BotHiderAgent bot))
+            {
+                return;
+            }
+
+            bot.SlowUntilTime = Mathf.Max(bot.SlowUntilTime, Time.unscaledTime + durationSec);
+        }
+
+        public static void AppendClientBotSpectatePositions(List<(Vector3 Pos, string Label)> dest)
+        {
+            if (dest == null)
+            {
+                return;
+            }
+
+            if (ZNet.instance != null && ZNet.instance.IsServer() && (ServerBots.Count > 0 || ServerHiderBots.Count > 0))
+            {
+                for (int i = 0; i < ServerBots.Count; i++)
+                {
+                    BotSeekerAgent bot = ServerBots[i];
+                    if (bot != null)
+                    {
+                        dest.Add((bot.Position, $"{bot.DisplayName} (AI Seeker)"));
+                    }
+                }
+
+                for (int i = 0; i < ServerHiderBots.Count; i++)
+                {
+                    BotHiderAgent hiderBot = ServerHiderBots[i];
+                    if (hiderBot != null && hiderBot.Alive)
+                    {
+                        dest.Add((hiderBot.Position, $"{hiderBot.DisplayName} (AI Hider)"));
+                    }
+                }
+
+                return;
+            }
+
+            foreach (ClientBotVisual vis in ClientVisuals.Values)
+            {
+                if (vis != null && vis.Root != null)
+                {
+                    string name = BotNames[Mathf.Max(0, vis.BotId - 1) % BotNames.Length];
+                    dest.Add((vis.Root.transform.position, $"{name} (AI Seeker)"));
+                }
+            }
+
+            foreach (ClientHiderBotVisual hvis in ClientHiderVisuals.Values)
+            {
+                if (hvis != null && hvis.Root != null)
+                {
+                    string name = HiderBotNames[Mathf.Max(0, hvis.BotId - 1) % HiderBotNames.Length];
+                    dest.Add((hvis.Root.transform.position, $"{name} (AI Hider)"));
+                }
+            }
         }
 
         public static List<Vector3> GetAliveHiderBotPositions()
@@ -700,9 +858,15 @@ namespace ValheimPropHunt.Match
                 }
             }
 
+            PropHuntBalanceData balance = PropHuntBalanceConfig.Current;
+            float configuredSeekerSpeed = balance != null ? balance.BotSeekerSpeed : BaseSeekerSpeed;
+            float visionRange = balance != null ? balance.BotSeekerVisionRange : InvestigateRadius;
+            float visionRangeSq = visionRange * visionRange;
+            float swingCooldownSec = balance != null ? balance.BotSeekerSwingCooldownSec : MeleeCooldownSec;
+
             float safeRadius = Mathf.Max(8f, arenaRadius);
             float now = Time.unscaledTime;
-            float baseSpeed = BaseSeekerSpeed * Mathf.Max(0.5f, PropHuntConfig.EffectiveSeekerSpeedMultiplier);
+            float baseSpeed = configuredSeekerSpeed * Mathf.Max(0.5f, PropHuntConfig.EffectiveSeekerSpeedMultiplier);
             if (PropHuntState.IsHuntOverdrive)
             {
                 baseSpeed *= Mathf.Max(1f, PropHuntConfig.EffectiveOverdriveSeekerSpeedBonus);
@@ -726,7 +890,7 @@ namespace ValheimPropHunt.Match
 
                 bool hasHiderTarget = false;
                 BotTargetInfo closestHider = default;
-                float bestHiderDistSq = InvestigateRadiusSq;
+                float bestHiderDistSq = visionRangeSq;
 
                 for (int t = 0; t < ScratchTargets.Count; t++)
                 {
@@ -741,7 +905,7 @@ namespace ValheimPropHunt.Match
 
                 bool hasDecoyTarget = false;
                 int closestDecoyIndex = -1;
-                float bestDecoyDistSq = InvestigateRadiusSq;
+                float bestDecoyDistSq = visionRangeSq;
 
                 for (int d = 0; d < TrackedDecoys.Count; d++)
                 {
@@ -817,7 +981,7 @@ namespace ValheimPropHunt.Match
                     if (hasHiderTarget && HorizontalDistSq(bot.Position, closestHider.Position) <= MeleeRangeSq &&
                         Mathf.Abs(bot.Position.y - closestHider.Position.y) <= 2.8f)
                     {
-                        bot.AttackCooldown = MeleeCooldownSec;
+                        bot.AttackCooldown = swingCooldownSec;
                         bot.SwingAnimTimer = SwingAnimDurationSec;
                         OnBotMeleeHitHider?.Invoke(bot, closestHider);
                     }
@@ -826,7 +990,7 @@ namespace ValheimPropHunt.Match
                     {
                         BotDecoyInfo decoy = TrackedDecoys[closestDecoyIndex];
                         TrackedDecoys.RemoveAt(closestDecoyIndex);
-                        bot.AttackCooldown = MeleeCooldownSec;
+                        bot.AttackCooldown = swingCooldownSec;
                         bot.SwingAnimTimer = SwingAnimDurationSec;
                         OnBotMeleeHitDecoy?.Invoke(bot, decoy);
                     }
@@ -1681,7 +1845,8 @@ namespace ValheimPropHunt.Match
             }
 
             OnHiderBotSmokePuff?.Invoke(bot.Position);
-            bot.SmokeFleeCooldown = HiderBotSmokeFleeCooldownSec;
+            PropHuntBalanceData balance = PropHuntBalanceConfig.Current;
+            bot.SmokeFleeCooldown = balance != null ? balance.BotHiderSmokeFleeCooldownSec : HiderBotSmokeFleeCooldownSec;
 
             // Swap into a new fitting prop while keeping current HP ratio
             float oldMaxHp = Mathf.Max(1f, bot.MaxHealth);
@@ -1765,7 +1930,32 @@ namespace ValheimPropHunt.Match
             var preferred = new List<(int hash, string name, PropSizeTier tier)>(32);
             var fallback = new List<(int hash, string name, PropSizeTier tier)>(32);
 
-            if (PropCatalog.DefaultProps != null)
+            IReadOnlyCollection<PropWhitelistEntry> whitelistEntries = PropWhitelist.Entries;
+            if (whitelistEntries != null && whitelistEntries.Count > 0)
+            {
+                foreach (PropWhitelistEntry entry in whitelistEntries)
+                {
+                    if (entry == null || string.IsNullOrEmpty(entry.PrefabName))
+                    {
+                        continue;
+                    }
+
+                    int hash = entry.PrefabHash != 0 ? entry.PrefabHash : entry.PrefabName.GetStableHashCode();
+                    bool tierOk = MatchesTierFilter(entry.Tier, tierFilter);
+                    bool prefabLoaded = ZNetScene.instance == null || ZNetScene.instance.GetPrefab(hash) != null;
+
+                    if (tierOk && prefabLoaded)
+                    {
+                        preferred.Add((hash, entry.PrefabName, entry.Tier));
+                    }
+                    else if (prefabLoaded)
+                    {
+                        fallback.Add((hash, entry.PrefabName, entry.Tier));
+                    }
+                }
+            }
+
+            if (preferred.Count == 0 && fallback.Count == 0 && PropCatalog.DefaultProps != null)
             {
                 foreach (var spec in PropCatalog.DefaultProps)
                 {
@@ -1834,11 +2024,11 @@ namespace ValheimPropHunt.Match
             switch (tier)
             {
                 case PropSizeTier.Small:
-                    return 60f;
+                    return Mathf.Max(1f, PropHuntConfig.EffectiveSmallPropHp);
                 case PropSizeTier.Large:
-                    return 150f;
+                    return Mathf.Max(1f, PropHuntConfig.EffectiveLargePropHp);
                 default:
-                    return 100f;
+                    return Mathf.Max(1f, PropHuntConfig.EffectiveMediumPropHp);
             }
         }
 

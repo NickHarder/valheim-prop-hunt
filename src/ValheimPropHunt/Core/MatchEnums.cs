@@ -43,7 +43,8 @@ namespace ValheimPropHunt.Core
         FreezeTag = 7,
         HunterRevenge = 8,
         StormRoyale = 9,
-        WispHunt = 10
+        WispHunt = 10,
+        GuessWho = 11
     }
 
     public static class MatchModeExtensions
@@ -84,6 +85,8 @@ namespace ValheimPropHunt.Core
                     return "Odin's Storm";
                 case MatchMode.WispHunt:
                     return "Wisplight Hunt";
+                case MatchMode.GuessWho:
+                    return "Guess Who";
                 default:
                     return mode.ToString();
             }

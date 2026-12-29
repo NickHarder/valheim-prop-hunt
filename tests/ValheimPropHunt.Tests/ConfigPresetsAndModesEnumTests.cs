@@ -20,6 +20,7 @@ namespace ValheimPropHunt.Tests
         [InlineData(MatchMode.HunterRevenge, false, true, "Hunter Revenge")]
         [InlineData(MatchMode.StormRoyale, false, true, "Odin's Storm")]
         [InlineData(MatchMode.WispHunt, false, true, "Wisplight Hunt")]
+        [InlineData(MatchMode.GuessWho, false, true, "Guess Who")]
         public void MatchModeExtensions_VerifyPracticeCompetitiveAndDisplayName(
             MatchMode mode,
             bool expectedPractice,
@@ -32,12 +33,15 @@ namespace ValheimPropHunt.Tests
         }
 
         [Fact]
-        public void MatchMode_HasAll11ExpectedValues()
+        public void MatchMode_HasAll12ExpectedValues()
         {
             MatchMode[] values = (MatchMode[])Enum.GetValues(typeof(MatchMode));
-            Assert.Equal(11, values.Length);
+            Assert.Equal(12, values.Length);
             Assert.Equal(0, (int)MatchMode.Standard);
             Assert.Equal(10, (int)MatchMode.WispHunt);
+            Assert.Equal(11, (int)MatchMode.GuessWho);
+            Assert.True(MatchMode.GuessWho.IsCompetitive());
+            Assert.Equal("Guess Who", MatchMode.GuessWho.ToDisplayName());
 
             foreach (MatchMode mode in values)
             {

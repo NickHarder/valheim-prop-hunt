@@ -8,6 +8,7 @@ using ValheimPropHunt.Config;
 using ValheimPropHunt.Core;
 using ValheimPropHunt.Disguise;
 using ValheimPropHunt.Match;
+using ValheimPropHunt.UI;
 
 namespace ValheimPropHunt.Combat
 {
@@ -38,11 +39,44 @@ namespace ValheimPropHunt.Combat
         private static readonly List<Light> s_lightBuffer = new List<Light>(8);
         private static readonly List<ParticleSystem> s_particleBuffer = new List<ParticleSystem>(16);
         private static readonly List<Player> s_deadPlayerBuffer = new List<Player>(8);
+        private static readonly List<(Vector3 Pos, string Label)> s_botSpectateTargets = new List<(Vector3 Pos, string Label)>(10);
         private static Coroutine s_infectedCoroutine;
         private static bool s_exitingSpectator;
         private static long s_lastSeekerAttackerId;
 
+        private static string s_botSpectateLabel = string.Empty;
+        private static int s_botSpectateIndex = -1;
+        private static float s_botSpectateYaw;
+        private static float s_botSpectatePitch = 18f;
+        private static bool s_botSpectateAnglesInit;
+
         private const float VisualSweepIntervalSec = 0.25f;
+        private const float BotSpectateFollowDistance = 3.8f;
+        private const float BotSpectateMouseSensitivity = 2.5f;
+        private const float BotSpectateStickYawSpeed = 150f;
+        private const float BotSpectateStickPitchSpeed = 120f;
+        private const float BotSpectateStickDeadzone = 0.10f;
+        private const int BotSpectateCharacterLayerBit = 1 << 9;
+
+        public static string CurrentBotSpectateLabel { get; private set; } = string.Empty;
+        public static bool IsFollowingBotSpectateTarget => !string.IsNullOrEmpty(s_botSpectateLabel);
+
+        public static void ResetBotSpectateTarget()
+        {
+            s_botSpectateLabel = string.Empty;
+            s_botSpectateIndex = -1;
+            s_botSpectateAnglesInit = false;
+            CurrentBotSpectateLabel = string.Empty;
+        }
+
+        private static void ResetLocalTwistState()
+        {
+            PropHuntState.LocalForsakenCharge = 0f;
+            PropHuntState.LocalForsakenActiveRemaining = 0f;
+            PropHuntState.LocalMeadBuffRemaining = 0f;
+            PropHuntState.LocalMeadBuffLabel = string.Empty;
+            PropHuntState.LocalMeadIsLightfoot = false;
+        }
 
         internal static void RecordLastSeekerAttacker(Player victim, long attackerPlayerId)
         {
@@ -299,6 +333,8 @@ namespace ValheimPropHunt.Combat
             {
                 SeekerLoadoutService.StripTemporaryKitItems(player);
                 ForcedPvpPatches.ResetFrostSlow();
+                ResetLocalTwistState();
+                ResetBotSpectateTarget();
             }
 
             PropHuntState.SetDisguiseHash(player, 0);
@@ -331,6 +367,7 @@ namespace ValheimPropHunt.Combat
             if (player == Player.m_localPlayer)
             {
                 PropOrbitCameraPatches.ResetOrbit();
+                ResetBotSpectateTarget();
             }
         }
 
@@ -381,12 +418,14 @@ namespace ValheimPropHunt.Combat
             if (player == Player.m_localPlayer)
             {
                 PropOrbitCameraPatches.ResetOrbit();
+                ResetBotSpectateTarget();
             }
         }
 
         public static void ExitAllSpectators()
         {
             s_lastSeekerAttackerId = 0L;
+            ResetBotSpectateTarget();
 
             if (s_infectedCoroutine != null && Player.m_localPlayer != null)
             {
@@ -429,6 +468,7 @@ namespace ValheimPropHunt.Combat
             PropHuntState.SetRole(player, PlayerRole.Seeker);
             PropHuntState.SetAlive(player, true);
             PropHuntState.SetPlayerPetrified(player, false);
+            ResetLocalTwistState();
             ExitSpectatorMode(player, cancelInfected: false);
 
             float seekerHp = PropHuntConfig.EffectiveSeekerBaseHp;
@@ -529,6 +569,7 @@ namespace ValheimPropHunt.Combat
                 PropHuntState.SetAlive(__instance, true);
                 PropHuntState.SetPlayerPetrified(__instance, true);
                 PropHuntState.SetPositionLocked(__instance, true);
+                ResetLocalTwistState();
                 PropOrbitCameraPatches.ApplyBodyLockConstraints(__instance, true);
 
                 if (__instance.m_body != null && !__instance.m_body.isKinematic)
@@ -645,6 +686,250 @@ namespace ValheimPropHunt.Combat
             {
                 visible = false;
             }
+        }
+
+        // -----------------------------------------------------------------
+        // Spectator Bot Target Cycling Fallback ([LMB] / [RMB] when 0 live humans)
+        // -----------------------------------------------------------------
+
+        private static bool IsSpectatorUiBlockingInput()
+        {
+            return PropHuntMenuPanel.IsMenuOpen ||
+                   global::Console.IsVisible() ||
+                   TextInput.IsVisible() ||
+                   Menu.IsVisible() ||
+                   InventoryGui.IsVisible() ||
+                   Minimap.IsOpen() ||
+                   (Chat.instance != null && Chat.instance.HasFocus());
+        }
+
+        private static bool IsAnySpectatorFreeFlyInputHeld()
+        {
+            if (Input.GetKey(KeyCode.W) || ZInput.GetButton("Forward") ||
+                Input.GetKey(KeyCode.S) || ZInput.GetButton("Backward") ||
+                Input.GetKey(KeyCode.A) || ZInput.GetButton("Left") ||
+                Input.GetKey(KeyCode.D) || ZInput.GetButton("Right") ||
+                Input.GetKey(KeyCode.Space) || ZInput.GetButton("Jump") ||
+                Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.C) || ZInput.GetButton("Crouch"))
+            {
+                return true;
+            }
+
+            float joyX = ZInput.GetJoyLeftStickX();
+            float joyY = ZInput.GetJoyLeftStickY();
+            return Mathf.Abs(joyX) > BotSpectateStickDeadzone || Mathf.Abs(joyY) > BotSpectateStickDeadzone;
+        }
+
+        private static bool HasAnyAliveHumanSpectateTarget(Player localSpectator)
+        {
+            List<Player> allPlayers = Player.GetAllPlayers();
+            if (allPlayers == null)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < allPlayers.Count; i++)
+            {
+                Player candidate = allPlayers[i];
+                if (candidate == null || candidate == localSpectator || !PropHuntState.IsAlive(candidate))
+                {
+                    continue;
+                }
+
+                PlayerRole role = PropHuntState.GetRole(candidate);
+                if (role == PlayerRole.Hider || role == PlayerRole.Seeker)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        [HarmonyPatch(typeof(GameCamera), nameof(GameCamera.UpdateCamera), new[] { typeof(float) })]
+        [HarmonyPostfix]
+        [HarmonyPriority(Priority.Low)]
+        private static void GameCamera_UpdateCamera_BotSpectateFallback_Postfix(GameCamera __instance, float dt)
+        {
+            if (__instance == null || !PropHuntState.IsInMatch || !PropHuntState.IsLocalSpectator)
+            {
+                if (IsFollowingBotSpectateTarget || s_botSpectateAnglesInit)
+                {
+                    ResetBotSpectateTarget();
+                }
+
+                return;
+            }
+
+            Player local = Player.m_localPlayer;
+            if (local == null)
+            {
+                ResetBotSpectateTarget();
+                return;
+            }
+
+            if (!string.Equals(PropOrbitCameraPatches.CurrentSpectateTargetLabel, "Free-Fly", StringComparison.Ordinal))
+            {
+                if (IsFollowingBotSpectateTarget)
+                {
+                    ResetBotSpectateTarget();
+                }
+
+                return;
+            }
+
+            bool uiBlocked = IsSpectatorUiBlockingInput();
+            if (!uiBlocked)
+            {
+                if (IsAnySpectatorFreeFlyInputHeld())
+                {
+                    if (IsFollowingBotSpectateTarget)
+                    {
+                        ResetBotSpectateTarget();
+                    }
+
+                    return;
+                }
+
+                int cycleDir = 0;
+                if (Input.GetMouseButtonDown(0))
+                {
+                    cycleDir = 1;
+                }
+                else if (Input.GetMouseButtonDown(1))
+                {
+                    cycleDir = -1;
+                }
+
+                if (cycleDir != 0 && !HasAnyAliveHumanSpectateTarget(local))
+                {
+                    s_botSpectateTargets.Clear();
+                    PropHuntBotController.AppendClientBotSpectatePositions(s_botSpectateTargets);
+                    if (s_botSpectateTargets.Count > 0)
+                    {
+                        int currentIdx = -1;
+                        if (!string.IsNullOrEmpty(s_botSpectateLabel))
+                        {
+                            for (int i = 0; i < s_botSpectateTargets.Count; i++)
+                            {
+                                if (string.Equals(s_botSpectateTargets[i].Label, s_botSpectateLabel, StringComparison.Ordinal))
+                                {
+                                    currentIdx = i;
+                                    break;
+                                }
+                            }
+                        }
+
+                        int count = s_botSpectateTargets.Count;
+                        int nextIdx = currentIdx < 0
+                            ? (cycleDir >= 0 ? 0 : count - 1)
+                            : (currentIdx + cycleDir + count) % count;
+
+                        s_botSpectateIndex = nextIdx;
+                        s_botSpectateLabel = s_botSpectateTargets[nextIdx].Label;
+                        CurrentBotSpectateLabel = s_botSpectateLabel;
+
+                        if (!s_botSpectateAnglesInit)
+                        {
+                            Vector3 angles = __instance.transform.eulerAngles;
+                            s_botSpectateYaw = angles.y;
+                            s_botSpectatePitch = 18f;
+                            s_botSpectateAnglesInit = true;
+                        }
+
+                        local.Message(
+                            MessageHud.MessageType.TopLeft,
+                            $"Spectating: {s_botSpectateLabel}",
+                            0,
+                            null,
+                            false);
+                    }
+                    else
+                    {
+                        ResetBotSpectateTarget();
+                    }
+                }
+            }
+
+            if (string.IsNullOrEmpty(s_botSpectateLabel))
+            {
+                return;
+            }
+
+            s_botSpectateTargets.Clear();
+            PropHuntBotController.AppendClientBotSpectatePositions(s_botSpectateTargets);
+            if (s_botSpectateTargets.Count == 0)
+            {
+                ResetBotSpectateTarget();
+                return;
+            }
+
+            int activeIdx = -1;
+            for (int i = 0; i < s_botSpectateTargets.Count; i++)
+            {
+                if (string.Equals(s_botSpectateTargets[i].Label, s_botSpectateLabel, StringComparison.Ordinal))
+                {
+                    activeIdx = i;
+                    break;
+                }
+            }
+
+            if (activeIdx < 0)
+            {
+                activeIdx = Mathf.Clamp(s_botSpectateIndex, 0, s_botSpectateTargets.Count - 1);
+                s_botSpectateIndex = activeIdx;
+                s_botSpectateLabel = s_botSpectateTargets[activeIdx].Label;
+                CurrentBotSpectateLabel = s_botSpectateLabel;
+            }
+
+            if (!uiBlocked)
+            {
+                s_botSpectateYaw += Input.GetAxis("Mouse X") * BotSpectateMouseSensitivity;
+                s_botSpectatePitch -= Input.GetAxis("Mouse Y") * BotSpectateMouseSensitivity;
+
+                float stickX = ZInput.GetJoyRightStickX();
+                float stickY = ZInput.GetJoyRightStickY();
+                if (Mathf.Abs(stickX) > BotSpectateStickDeadzone)
+                {
+                    s_botSpectateYaw += stickX * BotSpectateStickYawSpeed * dt;
+                }
+
+                if (Mathf.Abs(stickY) > BotSpectateStickDeadzone)
+                {
+                    s_botSpectatePitch -= stickY * BotSpectateStickPitchSpeed * dt;
+                }
+
+                s_botSpectateYaw = Mathf.Repeat(s_botSpectateYaw, 360f);
+                s_botSpectatePitch = Mathf.Clamp(s_botSpectatePitch, -35f, 75f);
+            }
+
+            Vector3 targetPos = s_botSpectateTargets[activeIdx].Pos;
+            Vector3 pivot = targetPos + Vector3.up * 1.15f;
+            int mask = __instance.m_blockCameraMask.value != 0
+                ? (__instance.m_blockCameraMask.value & ~BotSpectateCharacterLayerBit)
+                : ((1 << 0) | (1 << 10) | (1 << 11) | (1 << 12) | (1 << 15) | (1 << 20));
+
+            Quaternion orbitRot = Quaternion.Euler(s_botSpectatePitch, s_botSpectateYaw, 0f);
+            Vector3 desiredOffset = orbitRot * (Vector3.back * BotSpectateFollowDistance);
+            Vector3 desiredPos = pivot + desiredOffset;
+
+            if (desiredOffset.sqrMagnitude > 1e-4f &&
+                Physics.SphereCast(pivot, 0.20f, desiredOffset.normalized, out RaycastHit hit, BotSpectateFollowDistance, mask, QueryTriggerInteraction.Ignore))
+            {
+                float clippedDist = Mathf.Clamp(hit.distance - 0.16f, 0.05f, BotSpectateFollowDistance);
+                desiredPos = pivot + desiredOffset.normalized * clippedDist;
+            }
+
+            float minFloorY = PropHuntState.ArenaOrigin.y >= PropHuntState.SkyArenaMinAltitudeY
+                ? PropHuntState.ArenaOrigin.y + 0.35f
+                : targetPos.y + 0.35f;
+            if (desiredPos.y < minFloorY)
+            {
+                desiredPos.y = minFloorY;
+            }
+
+            __instance.transform.position = desiredPos;
+            __instance.transform.LookAt(pivot);
         }
     }
 }

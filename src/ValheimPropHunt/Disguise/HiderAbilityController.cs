@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
 using HarmonyLib;
+using Jotunn.Managers;
 using UnityEngine;
 using ValheimPropHunt.Audio;
 using ValheimPropHunt.Camera;
 using ValheimPropHunt.Config;
 using ValheimPropHunt.Core;
+using ValheimPropHunt.Match;
 using ValheimPropHunt.UI;
 
 namespace ValheimPropHunt.Disguise
@@ -57,6 +59,7 @@ namespace ValheimPropHunt.Disguise
 
         private static float _lastTauntTapTime = -10f;
         private static float _nextLocalHuginBaitTime;
+        private static float _lastForsakenVfxTime = -10f;
         private static int _lastInputFrame = -1;
 
         public static event Action<ClutchAbilityType, int, Vector3, float, float> OnLocalClutchAbilityRequested;
@@ -107,6 +110,7 @@ namespace ValheimPropHunt.Disguise
             _tackleLungeElapsed = 0f;
             _lastTauntTapTime = -10f;
             _nextLocalHuginBaitTime = 0f;
+            _lastForsakenVfxTime = -10f;
         }
 
         public static void ResetServerRoundCharges()
@@ -142,6 +146,7 @@ namespace ValheimPropHunt.Disguise
             _tackleLungeElapsed = 0f;
             _lastTauntTapTime = -10f;
             _nextLocalHuginBaitTime = 0f;
+            _lastForsakenVfxTime = -10f;
             ResetServerRoundCharges();
         }
 
@@ -227,21 +232,20 @@ namespace ValheimPropHunt.Disguise
             PlayerRole role = PropHuntState.GetRole(local);
             bool isPetrified = PropHuntState.IsPlayerPetrified(local);
 
-            // Forsaken Surge [U]: available for BOTH alive non-petrified Hiders and alive Seekers.
-            if (((role == PlayerRole.Hider && !isPetrified) || role == PlayerRole.Seeker) &&
+            // Forsaken Surge [U]: single authoritative keypress handler for BOTH alive non-petrified Hiders and alive Seekers.
+            if (PropHuntState.IsActiveHunt &&
+                ((role == PlayerRole.Hider && !isPetrified) || role == PlayerRole.Seeker) &&
                 PropHuntConfig.EffectiveForsakenSurgesEnabled &&
-                PropHuntState.LocalForsakenCharge >= 99.9f)
+                PropHuntState.LocalForsakenCharge >= PropHuntState.ForsakenReadyThreshold &&
+                PropHuntState.LocalForsakenActiveRemaining <= 0f)
             {
                 KeyCode surgeKey = PropHuntConfig.ForsakenSurgeKey != null
                     ? PropHuntConfig.ForsakenSurgeKey.Value
                     : KeyCode.U;
-                if (Input.GetKeyDown(surgeKey))
+                if (surgeKey != KeyCode.None && Input.GetKeyDown(surgeKey))
                 {
                     OnLocalRequestForsakenSurge?.Invoke();
-                    Vector3 surgePos = local.transform.position;
-                    int surgeVfxHash = role == PlayerRole.Hider ? HashVfxGpEikthyr : HashVfxGpBonemass;
-                    SpawnGuardedVfxByHash(surgeVfxHash, surgePos, ForsakenVfxLifetimeSeconds);
-                    PlayGuardedLocalSfx(surgePos, HashSfxGpActivation, ForsakenVfxLifetimeSeconds);
+                    PlayLocalForsakenSurgeVfx(role);
                 }
             }
 
@@ -252,6 +256,23 @@ namespace ValheimPropHunt.Disguise
 
             bool isPractice = PropHuntState.CurrentMode == MatchMode.PracticeHider;
             float now = Time.unscaledTime;
+
+            if (PropHuntState.CurrentMode == MatchMode.GuessWho)
+            {
+                KeyCode disguiseKey = PropHuntConfig.DisguiseKey != null
+                    ? PropHuntConfig.DisguiseKey.Value
+                    : KeyCode.G;
+                if (disguiseKey != KeyCode.None && Input.GetKeyDown(disguiseKey))
+                {
+                    GuessWhoNpcController.RequestLocalBodySwap();
+                }
+
+                if (Input.GetKeyDown(KeyCode.E) &&
+                    GuessWhoNpcController.HasNearbyUncompletedTaskBeacon(local.transform.position))
+                {
+                    GuessWhoNpcController.RequestLocalTaskComplete();
+                }
+            }
 
             KeyCode tauntKey = PropHuntConfig.TauntKey != null ? PropHuntConfig.TauntKey.Value : KeyCode.T;
             if (Input.GetKeyDown(tauntKey))
@@ -269,7 +290,10 @@ namespace ValheimPropHunt.Disguise
                     _lastTauntTapTime = -10f;
                     if (now >= _nextLocalHuginBaitTime)
                     {
-                        _nextLocalHuginBaitTime = now + HuginBaitCooldownSeconds;
+                        float huginCooldown = PropHuntBalanceConfig.Current.HuginBaitCooldownSec > 0f
+                            ? PropHuntBalanceConfig.Current.HuginBaitCooldownSec
+                            : HuginBaitCooldownSeconds;
+                        _nextLocalHuginBaitTime = now + huginCooldown;
                         DisguiseVisualController.TriggerLocalTauntBounce(local);
                         OnLocalRequestHuginBait?.Invoke();
                     }
@@ -308,6 +332,32 @@ namespace ValheimPropHunt.Disguise
             }
         }
 
+        public static void PlayLocalForsakenSurgeVfx(PlayerRole role)
+        {
+            if (GUIManager.IsHeadless())
+            {
+                return;
+            }
+
+            Player local = Player.m_localPlayer;
+            if (local == null)
+            {
+                return;
+            }
+
+            float now = Time.unscaledTime;
+            if (now - _lastForsakenVfxTime < 0.5f)
+            {
+                return;
+            }
+
+            _lastForsakenVfxTime = now;
+            Vector3 surgePos = local.transform.position;
+            int surgeVfxHash = role == PlayerRole.Hider ? HashVfxGpEikthyr : HashVfxGpBonemass;
+            SpawnGuardedVfxByHash(surgeVfxHash, surgePos, ForsakenVfxLifetimeSeconds);
+            PlayGuardedLocalSfx(surgePos, HashSfxGpActivation, ForsakenVfxLifetimeSeconds);
+        }
+
         private static void TickSmoothTackleLunge(Player local)
         {
             if (!_tackleLungeActive)
@@ -325,8 +375,12 @@ namespace ValheimPropHunt.Disguise
                 return;
             }
 
+            float lungeDuration = PropHuntBalanceConfig.Current.TackleLungeDurationSec >= 0.03f
+                ? PropHuntBalanceConfig.Current.TackleLungeDurationSec
+                : TackleLungeDurationSeconds;
+
             _tackleLungeElapsed += Time.deltaTime;
-            float t = Mathf.Clamp01(_tackleLungeElapsed / TackleLungeDurationSeconds);
+            float t = Mathf.Clamp01(_tackleLungeElapsed / lungeDuration);
             float eased = 1f - (1f - t) * (1f - t);
             Vector3 nextPos = Vector3.Lerp(_tackleLungeStart, _tackleLungeEnd, eased);
             nextPos.y = Mathf.Max(nextPos.y, local.transform.position.y);
@@ -361,6 +415,17 @@ namespace ValheimPropHunt.Disguise
 
         private static void TryTriggerLocalDecoyDrop(Player local, bool isPractice, float now)
         {
+            if (PropHuntState.CurrentPhase == PropHuntPhase.PreHide)
+            {
+                local.Message(
+                    MessageHud.MessageType.TopLeft,
+                    "Abilities unlock when the hunt begins!",
+                    0,
+                    null,
+                    false);
+                return;
+            }
+
             int prefabHash = PropHuntState.GetDisguiseHash(local);
             if (!PropHuntState.IsDisguised(local) || prefabHash == 0)
             {
@@ -429,6 +494,17 @@ namespace ValheimPropHunt.Disguise
 
         private static void TryTriggerLocalSmokePuff(Player local, bool isPractice, float now)
         {
+            if (PropHuntState.CurrentPhase == PropHuntPhase.PreHide)
+            {
+                local.Message(
+                    MessageHud.MessageType.TopLeft,
+                    "Abilities unlock when the hunt begins!",
+                    0,
+                    null,
+                    false);
+                return;
+            }
+
             if (isPractice)
             {
                 if (now < _nextLocalSmokeTime)
@@ -521,7 +597,10 @@ namespace ValheimPropHunt.Disguise
 
             forward.Normalize();
 
-            float clampedDist = ComputeSafeDashDistance(local, origin, forward, AnkleBiterDashDistance);
+            float dashDistance = PropHuntBalanceConfig.Current.TackleDashDistance > 0.5f
+                ? PropHuntBalanceConfig.Current.TackleDashDistance
+                : AnkleBiterDashDistance;
+            float clampedDist = ComputeSafeDashDistance(local, origin, forward, dashDistance);
             Vector3 targetPos = origin + forward * clampedDist;
 
             _tackleLungeStart = origin;

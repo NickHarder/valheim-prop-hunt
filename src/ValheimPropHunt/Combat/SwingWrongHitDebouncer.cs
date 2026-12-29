@@ -6,6 +6,7 @@ using UnityEngine;
 using ValheimPropHunt.Audio;
 using ValheimPropHunt.Config;
 using ValheimPropHunt.Core;
+using ValheimPropHunt.Match;
 #endif
 
 namespace ValheimPropHunt.Combat
@@ -171,9 +172,15 @@ namespace ValheimPropHunt.Combat
             Tracker.Clear();
         }
 
-        private static void ApplyWhiffSelfDamage(Player seeker, float penaltyHp)
+        private static void ApplyWhiffSelfDamage(Player seeker, float penaltyHp, string customLabel = null)
         {
             if (seeker == null || penaltyHp <= 0f)
+            {
+                return;
+            }
+
+            float effectivePenalty = penaltyHp * ForcedPvpPatches.GetWhiffPenaltyMultiplier();
+            if (effectivePenalty <= 0f)
             {
                 return;
             }
@@ -181,15 +188,18 @@ namespace ValheimPropHunt.Combat
             IsApplyingWhiffPenalty = true;
             try
             {
-                DamageText.instance?.ShowText(HitData.DamageModifier.Normal, seeker.GetCenterPoint(), penaltyHp, true);
+                DamageText.instance?.ShowText(HitData.DamageModifier.Normal, seeker.GetCenterPoint(), effectivePenalty, true);
+                string message = string.IsNullOrEmpty(customLabel)
+                    ? $"Wrong Prop! (-{effectivePenalty:0.#} HP)"
+                    : $"{customLabel} (-{effectivePenalty:0.#} HP)";
                 seeker.Message(
                     MessageHud.MessageType.TopLeft,
-                    $"Wrong Prop! (-{penaltyHp:0.#} HP)",
+                    message,
                     0,
                     null,
                     false);
 
-                float next = seeker.GetHealth() - penaltyHp;
+                float next = seeker.GetHealth() - effectivePenalty;
                 if (next <= 0f)
                 {
                     seeker.SetHealth(0f);
@@ -200,7 +210,7 @@ namespace ValheimPropHunt.Combat
                     seeker.SetHealth(next);
                 }
 
-                OnLocalWhiffPenaltyApplied?.Invoke(penaltyHp);
+                OnLocalWhiffPenaltyApplied?.Invoke(effectivePenalty);
             }
             finally
             {
@@ -270,10 +280,11 @@ namespace ValheimPropHunt.Combat
                 s_activeLocalSwingId = 0;
             }
 
+            bool hitInnocentGuessWhoNpc = false;
+
             if (exception == null &&
                 PropHuntState.IsActiveHunt &&
-                !Tracker.HasValidHiderHit(state.SwingId) &&
-                ForcedPvpPatches.TryDamageAiHiderBotAt != null)
+                !Tracker.HasValidHiderHit(state.SwingId))
             {
                 Player local = Player.m_localPlayer;
                 if (local != null &&
@@ -301,18 +312,36 @@ namespace ValheimPropHunt.Combat
                         hitRadius = Mathf.Max(1.35f, reach * 0.55f);
                     }
 
-                    if (ForcedPvpPatches.TryDamageAiHiderBotAt.Invoke(hitCenter, state.SwingDamage, hitRadius))
+                    if (ForcedPvpPatches.TryDamageAiHiderBotAt != null &&
+                        ForcedPvpPatches.TryDamageAiHiderBotAt.Invoke(hitCenter, state.SwingDamage, hitRadius))
                     {
                         Tracker.RecordValidHiderHit(state.SwingId);
                         SpawnGuardedSawDustVfx(hitCenter);
                         TauntAudioManager.PlaySpatialTauntAt(hitCenter, 5, 1.25f);
                     }
+                    else if (PropHuntState.CurrentMode == MatchMode.GuessWho &&
+                             GuessWhoNpcController.TryFindClientNpcHitAt(hitCenter, hitRadius, out byte hitNpcId))
+                    {
+                        hitInnocentGuessWhoNpc = true;
+                        Tracker.RecordWrongPropHit(state.SwingId);
+                        SpawnGuardedSawDustVfx(hitCenter);
+                        TauntAudioManager.PlaySpatialTauntAt(hitCenter, 4, 1.15f);
+                        GuessWhoNpcController.NotifyLocalHitGuessWhoNpc(hitNpcId);
+                    }
                 }
+            }
+
+            float basePenaltyHp = state.ScaledWhiffPenaltyHp;
+            if (hitInnocentGuessWhoNpc)
+            {
+                PropHuntBalanceData balance = PropHuntBalanceConfig.Current;
+                float innocentMult = balance != null ? balance.GuessWhoInnocentWhiffMultiplier : 1.5f;
+                basePenaltyHp *= Mathf.Max(1f, innocentMult);
             }
 
             float penalty = Tracker.ResolveSwingPenalty(
                 state.SwingId,
-                state.ScaledWhiffPenaltyHp,
+                basePenaltyHp,
                 PropHuntConfig.EffectivePenalizeAirSwings);
 
             if (exception == null && penalty > 0f && PropHuntState.IsActiveHunt)
@@ -320,7 +349,7 @@ namespace ValheimPropHunt.Combat
                 Player local = Player.m_localPlayer;
                 if (local != null && PropHuntState.GetRole(local) == PlayerRole.Seeker && PropHuntState.IsAlive(local))
                 {
-                    ApplyWhiffSelfDamage(local, penalty);
+                    ApplyWhiffSelfDamage(local, penalty, hitInnocentGuessWhoNpc ? "INNOCENT VILLAGER!" : null);
                 }
             }
 
@@ -447,7 +476,7 @@ namespace ValheimPropHunt.Combat
 
             if (instance != null)
             {
-                UnityEngine.Object.Destroy(instance, 2.5f);
+                UnityEngine.Object.Destroy(instance, 3.5f);
             }
         }
 

@@ -9,6 +9,7 @@ namespace ValheimPropHunt.Core
         public const int PropFlagFireplaceBurning = 1;
         public const int PropFlagPetrified = 2;
         public const float SkyArenaMinAltitudeY = 5450f;
+        public const float ForsakenReadyThreshold = 99.5f;
         public const int DecoyTagPractice = 1;
         public const int DecoyTagHiderClone = 2;
         private const string CrossModActiveGamemodeKey = "ValheimPartyMods.ActiveGamemode";
@@ -67,6 +68,10 @@ namespace ValheimPropHunt.Core
         public static string LocalMeadBuffLabel { get; set; } = string.Empty;
         public static float LocalPortalCooldownRemaining { get; set; }
         public static bool LocalMeadIsLightfoot { get; set; }
+        public static int LocalGuessWhoTasksCompleted { get; set; }
+        public static int LocalGuessWhoTasksTotal { get; set; }
+        public static float LocalGuessWhoSwapCooldownRemaining { get; set; }
+        public static int LocalGuessWhoVariantId { get; set; }
 
         public static void SetCrossModActiveFlag(bool active)
         {
@@ -421,6 +426,10 @@ namespace ValheimPropHunt.Core
             LocalMeadBuffLabel = string.Empty;
             LocalPortalCooldownRemaining = 0f;
             LocalMeadIsLightfoot = false;
+            LocalGuessWhoTasksCompleted = 0;
+            LocalGuessWhoTasksTotal = 0;
+            LocalGuessWhoSwapCooldownRemaining = 0f;
+            LocalGuessWhoVariantId = 0;
             SetCrossModActiveFlag(false);
             SyncedRolesByPlayerId.Clear();
 

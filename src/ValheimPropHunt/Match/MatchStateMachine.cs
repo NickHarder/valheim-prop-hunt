@@ -27,7 +27,6 @@ namespace ValheimPropHunt.Match
         private const float PracticeDecoyTauntIntervalSec = 12f;
         private const float DoppelgangerMimicTauntIntervalSec = 15f;
         private const float DoppelgangerDecoyRechargeIntervalSec = 25f;
-        private const float FreezeRescueRadiusSq = 3.0f * 3.0f;
         private const float FreezeRescueDurationSec = 2.0f;
         private const float FreezeRescueSpeedBurstSec = 1.5f;
         private const float AutoChainDelaySec = 1.5f;
@@ -35,7 +34,7 @@ namespace ValheimPropHunt.Match
         private const float PlainSightRadiusSq = 14f * 14f;
         private const float MaxDecoyHitDistanceSq = 6.5f * 6.5f;
         private const float MaxHiderBotHitDistanceSq = 6.5f * 6.5f;
-        private const float AnkleBiterTripRadiusSq = 3.2f * 3.2f;
+        private const float MaxUtilityHiderBotHitDistanceSq = 45.0f * 45.0f;
         private const float MaxPossessPropDistanceSq = 9.0f * 9.0f;
         private const float SeekerEchoWarningRadiusSq = 12.0f * 12.0f;
         private const float BotSyncIntervalSec = 0.1f;
@@ -45,13 +44,14 @@ namespace ValheimPropHunt.Match
         private const float HitHiderBotPeerCooldownSec = 0.30f;
         private const float MapVotePeerCooldownSec = 0.25f;
         private const float AdminCommandPeerCooldownSec = 0.50f;
-        private const float MuninCampRadiusSq = 2.5f * 2.5f;
         private const float RavenVisitDurationSec = 6.0f;
         private const float HuginBaitCooldownSec = 20.0f;
         private const float MuninSurvivalScoreBonus = 40f;
         private const float PortalTriggerRadiusSq = 1.6f * 1.6f;
+        private const float PortalServerValidateRadiusSq = 4.5f * 4.5f;
         private const float PortalCooldownSeconds = 12.0f;
         private const float FermenterTriggerRadiusSq = 2.0f * 2.0f;
+        private const float FermenterServerValidateRadiusSq = 4.5f * 4.5f;
         private const float MeadCooldownSeconds = 25.0f;
         private const float MeadBuffDurationSeconds = 8.0f;
         private const int SpawnJitterWallLayerMask = (1 << 0) | (1 << 10) | (1 << 11) | (1 << 15) | (1 << 20);
@@ -70,6 +70,10 @@ namespace ValheimPropHunt.Match
         private const int ClientHuginBaitOpCode = 10;
         private const int ClientForsakenSurgeOpCode = 11;
         private const int ClientPortalWarpOpCode = 12;
+        private const int ClientMeadSipOpCode = 13;
+        private const int ClientGuessWhoBodySwapOpCode = 14;
+        private const int ClientGuessWhoTaskCompleteOpCode = 15;
+        private const int ClientGuessWhoNpcHitOpCode = 16;
         private const int AdminClientReplyOpCode = 1;
         private const int AdminClientArenaListOpCode = 2;
         private const int ModeEventRouletteMorph = 1;
@@ -90,6 +94,11 @@ namespace ValheimPropHunt.Match
         private const int ModeEventForsakenSurgeGranted = 16;
         private const int ModeEventMuninSurvivalReward = 17;
         private const int ModeEventForsakenChargeBonus = 18;
+        private const int ModeEventMeadSip = 19;
+        private const int ModeEventGuessWhoNpcSync = 20;
+        private const int ModeEventGuessWhoHiderTasks = 21;
+        private const int ModeEventGuessWhoBodySwapGrant = 22;
+        private const int ModeEventGuessWhoTaskReward = 23;
 
         private sealed class MuninCampState
         {
@@ -111,6 +120,7 @@ namespace ValheimPropHunt.Match
         private static readonly ZPackage _scratchBotSyncPkg = new ZPackage();
         private static readonly ZPackage _scratchHiderBotSyncPkg = new ZPackage();
         private static readonly ZPackage _scratchStormSyncPkg = new ZPackage();
+        private static readonly ZPackage _scratchGuessWhoSyncPkg = new ZPackage();
         private static readonly Dictionary<long, int> DoppelgangerBonusDecoysUsedByPlayer = new Dictionary<long, int>();
         private static readonly Dictionary<long, float> DoppelgangerLastBonusDecoyTimeByPlayer = new Dictionary<long, float>();
         private static readonly Dictionary<long, float> FreezeRescueTimersByVictimId = new Dictionary<long, float>();
@@ -127,8 +137,9 @@ namespace ValheimPropHunt.Match
         private static readonly Dictionary<long, float> ServerLastHuginBaitTimeByPlayerId = new Dictionary<long, float>();
         private static readonly Dictionary<long, float> ServerLastForsakenSurgeTimeByPlayerId = new Dictionary<long, float>();
         private static readonly Dictionary<long, float> ServerLastPortalWarpTimeByPeer = new Dictionary<long, float>();
+        private static readonly Dictionary<long, float> ServerLastMeadSipTimeByPeer = new Dictionary<long, float>();
+        private static readonly Dictionary<long, bool> ServerNextMeadLightfootByPlayerId = new Dictionary<long, bool>();
         private static readonly Dictionary<long, int> ServerBonusSmokeChargesByPlayerId = new Dictionary<long, int>();
-        private static readonly Dictionary<long, float> ClientLastObservedHiderHp = new Dictionary<long, float>();
         private static readonly List<Vector3> ActiveFermenterPositions = new List<Vector3>(4);
 
         private static CustomRPC _rpcMatchState;
@@ -137,6 +148,7 @@ namespace ValheimPropHunt.Match
         private static CustomRPC _rpcArenaWarp;
         private static CustomRPC _rpcScoreboard;
         private static CustomRPC _rpcConfigSync;
+        private static CustomRPC _rpcBalanceSync;
         private static CustomRPC _rpcAdminCommand;
         private static CustomRPC _rpcKillFeed;
         private static CustomRPC _rpcClutchAbility;
@@ -166,7 +178,6 @@ namespace ValheimPropHunt.Match
         private static Vector3 _portalAPos;
         private static Vector3 _portalBPos;
         private static float _localMeadCooldownRemaining;
-        private static bool _nextMeadIsLightfoot = true;
         private static float _lastLocalForsakenRequestTime = -10f;
         private static float _lastClientHiderHitChargeTime = -10f;
         private static float _activeArenaBotRadius = 24f;
@@ -202,6 +213,7 @@ namespace ValheimPropHunt.Match
             _rpcArenaWarp = NetworkManager.Instance.AddRPC("PH_ArenaWarp", OnArenaWarpServer, OnArenaWarpClient);
             _rpcScoreboard = NetworkManager.Instance.AddRPC("PH_Scoreboard", OnScoreboardServer, OnScoreboardClient);
             _rpcConfigSync = NetworkManager.Instance.AddRPC("PH_ConfigSync", OnConfigSyncServer, OnConfigSyncClient);
+            _rpcBalanceSync = NetworkManager.Instance.AddRPC("PH_BalanceSync", OnBalanceSyncServer, OnBalanceSyncClient);
             _rpcAdminCommand = NetworkManager.Instance.AddRPC("PH_AdminCommand", OnAdminCommandServer, OnAdminCommandClient);
             _rpcKillFeed = NetworkManager.Instance.AddRPC("PH_KillFeed", OnKillFeedServer, OnKillFeedClient);
             _rpcClutchAbility = NetworkManager.Instance.AddRPC("PH_ClutchAbility", OnClutchAbilityServer, OnClutchAbilityClient);
@@ -232,6 +244,11 @@ namespace ValheimPropHunt.Match
             PropHuntBotController.OnBotMeleeHitDecoy = HandleBotMeleeHitDecoyServer;
             PropHuntBotController.OnHiderBotTaunt = HandleHiderBotTauntServer;
             PropHuntBotController.OnHiderBotSmokePuff = BroadcastSmokePuffVfxServer;
+            PropHuntBotController.OnClientUtilityHitHiderBot = HandleLocalUtilityHitHiderBot;
+
+            GuessWhoNpcController.OnLocalRequestGuessWhoSwap += HandleLocalRequestGuessWhoSwap;
+            GuessWhoNpcController.OnLocalRequestGuessWhoTask += HandleLocalRequestGuessWhoTask;
+            GuessWhoNpcController.OnLocalHitGuessWhoNpc += HandleLocalHitGuessWhoNpc;
         }
 
         private static void HandleLocalLoadoutSelected(SeekerLoadoutClass cls)
@@ -271,8 +288,9 @@ namespace ValheimPropHunt.Match
             ServerLastHuginBaitTimeByPlayerId.Clear();
             ServerLastForsakenSurgeTimeByPlayerId.Clear();
             ServerLastPortalWarpTimeByPeer.Clear();
+            ServerLastMeadSipTimeByPeer.Clear();
+            ServerNextMeadLightfootByPlayerId.Clear();
             ServerBonusSmokeChargesByPlayerId.Clear();
-            ClientLastObservedHiderHp.Clear();
             PropHuntBotController.ResetPracticeArcadeTimers();
             PropHuntState.PropRouletteNextMorphSec = 0f;
             PropHuntState.FreezeRescueProgress01 = 0f;
@@ -292,10 +310,8 @@ namespace ValheimPropHunt.Match
             PropHuntState.LocalMeadIsLightfoot = false;
             PropHuntState.LocalPortalCooldownRemaining = 0f;
             _localMeadCooldownRemaining = 0f;
-            _nextMeadIsLightfoot = true;
             _lastLocalForsakenRequestTime = -10f;
             _lastClientHiderHitChargeTime = -10f;
-            ClientLastObservedHiderHp.Clear();
         }
 
         private static void CancelTagSwapDisguiseRoutine()
@@ -332,6 +348,8 @@ namespace ValheimPropHunt.Match
             ActiveFermenterPositions.Clear();
             _wisplightVisualActive = false;
             PropHuntBotController.ClearAll();
+            GuessWhoNpcController.ResetServer();
+            GuessWhoNpcController.ClearClientVisuals();
             SkyArenaManager.ClearOdinStormRingVisual();
             SkyArenaManager.ClearWisplightShroudVisual();
             SkyArenaManager.ClearOdinRavenVisuals();
@@ -398,6 +416,13 @@ namespace ValheimPropHunt.Match
             PropHuntBotController.OnBotMeleeHitDecoy = null;
             PropHuntBotController.OnHiderBotTaunt = null;
             PropHuntBotController.OnHiderBotSmokePuff = null;
+            PropHuntBotController.OnClientUtilityHitHiderBot = null;
+            GuessWhoNpcController.OnLocalRequestGuessWhoSwap -= HandleLocalRequestGuessWhoSwap;
+            GuessWhoNpcController.OnLocalRequestGuessWhoTask -= HandleLocalRequestGuessWhoTask;
+            GuessWhoNpcController.OnLocalHitGuessWhoNpc -= HandleLocalHitGuessWhoNpc;
+            GuessWhoNpcController.ResetServer();
+            GuessWhoNpcController.ClearClientVisuals();
+            GuessWhoNpcController.DestroyMaterials();
             PropHuntBotController.ClearAll();
             PropHuntBotController.DestroyMaterials();
             SkyArenaManager.ClearOdinStormRingVisual();
@@ -648,6 +673,7 @@ namespace ValheimPropHunt.Match
             PropHuntBotController.ClearHiderBotsServer();
             BroadcastBotSyncServer();
             BroadcastHiderBotSyncServer();
+            ClearGuessWhoRoundServer();
             ClearOdinStormRingServer();
             ClearArenaGadgetsServer();
 
@@ -702,6 +728,14 @@ namespace ValheimPropHunt.Match
             switch (PropHuntState.CurrentPhase)
             {
                 case PropHuntPhase.PreHide:
+                    if (PropHuntState.CurrentMode == MatchMode.GuessWho && GuessWhoNpcController.IsServerRoundActive)
+                    {
+                        if (GuessWhoNpcController.TickServer(dt, Time.realtimeSinceStartup, out ZPackage npcSnapshot))
+                        {
+                            BroadcastGuessWhoNpcSnapshotServer(npcSnapshot);
+                        }
+                    }
+
                     if (PropHuntBotController.HasAliveHiderBots)
                     {
                         PropHuntBotController.TickHiderBotsServer(dt, PropHuntState.ArenaOrigin, _activeArenaBotRadius, null);
@@ -818,6 +852,13 @@ namespace ValheimPropHunt.Match
                             BroadcastModeEventDoppelgangerRecharge();
                         }
                     }
+                    else if (PropHuntState.CurrentMode == MatchMode.GuessWho && GuessWhoNpcController.IsServerRoundActive)
+                    {
+                        if (GuessWhoNpcController.TickServer(dt, Time.realtimeSinceStartup, out ZPackage npcSnapshot))
+                        {
+                            BroadcastGuessWhoNpcSnapshotServer(npcSnapshot);
+                        }
+                    }
 
                     if (PropHuntBotController.HasActiveBots)
                     {
@@ -917,7 +958,8 @@ namespace ValheimPropHunt.Match
                 PropHuntConfig.EffectiveForsakenSurgesEnabled &&
                 TauntAudioManager.CooldownRemaining >= PropHuntConfig.EffectiveTauntCooldownSeconds - 0.15f)
             {
-                AddLocalForsakenCharge(25f);
+                PropHuntBalanceData balance = PropHuntBalanceConfig.Current;
+                AddLocalForsakenCharge(balance != null ? balance.ForsakenTauntChargeGain : 25f);
             }
 
             Player local = Player.m_localPlayer;
@@ -1323,11 +1365,12 @@ namespace ValheimPropHunt.Match
                 return false;
             }
 
-            AddLocalForsakenCharge(25f);
+            PropHuntBalanceData balance = PropHuntBalanceConfig.Current;
+            AddLocalSeekerForsakenHitCharge(balance != null ? balance.ForsakenHitChargeGain : 40f);
 
             if (ZNet.instance.IsServer())
             {
-                HandleHitHiderBotServer(0L, isServerLocal: true, botId, damage);
+                HandleHitHiderBotServer(0L, isServerLocal: true, botId, damage, isUtility: false, applyFreezeSlow: false);
             }
             else if (_rpcMatchState != null && ZRoutedRpc.instance != null)
             {
@@ -1335,13 +1378,47 @@ namespace ValheimPropHunt.Match
                 pkg.Write(ClientHitHiderBotOpCode);
                 pkg.Write(botId);
                 pkg.Write(damage);
+                pkg.Write(false);
+                pkg.Write(false);
                 _rpcMatchState.SendPackage(ZRoutedRpc.instance.GetServerPeerID(), pkg);
             }
 
             return true;
         }
 
-        private static void HandleHitHiderBotServer(long senderPeerUid, bool isServerLocal, int botId, float damage)
+        private static void HandleLocalUtilityHitHiderBot(int botId, float damage, bool applyFreezeSlow)
+        {
+            if (ZNet.instance == null || !PropHuntState.IsActiveHunt || botId <= 0)
+            {
+                return;
+            }
+
+            PropHuntBalanceData balance = PropHuntBalanceConfig.Current;
+            AddLocalSeekerForsakenHitCharge(balance != null ? balance.ForsakenHitChargeGain : 40f);
+
+            if (ZNet.instance.IsServer())
+            {
+                HandleHitHiderBotServer(0L, isServerLocal: true, botId, damage, isUtility: true, applyFreezeSlow: applyFreezeSlow);
+            }
+            else if (_rpcMatchState != null && ZRoutedRpc.instance != null)
+            {
+                var pkg = new ZPackage();
+                pkg.Write(ClientHitHiderBotOpCode);
+                pkg.Write(botId);
+                pkg.Write(damage);
+                pkg.Write(true);
+                pkg.Write(applyFreezeSlow);
+                _rpcMatchState.SendPackage(ZRoutedRpc.instance.GetServerPeerID(), pkg);
+            }
+        }
+
+        private static void HandleHitHiderBotServer(
+            long senderPeerUid,
+            bool isServerLocal,
+            int botId,
+            float damage,
+            bool isUtility = false,
+            bool applyFreezeSlow = false)
         {
             if (ZNet.instance == null ||
                 !ZNet.instance.IsServer() ||
@@ -1374,13 +1451,21 @@ namespace ValheimPropHunt.Match
                 return;
             }
 
-            if ((attackerPos - bot.Position).sqrMagnitude > MaxHiderBotHitDistanceSq)
+            float maxDistSq = isUtility ? MaxUtilityHiderBotHitDistanceSq : MaxHiderBotHitDistanceSq;
+            if ((attackerPos - bot.Position).sqrMagnitude > maxDistSq)
             {
                 return;
             }
 
-            float maxAllowedDamage = Mathf.Max(20f, PropHuntConfig.EffectiveSeekerMeleeDamage * 2.5f);
+            float maxAllowedDamage = isUtility
+                ? SeekerWeaponCatalog.UtilityTagDamageHp
+                : Mathf.Max(20f, PropHuntConfig.EffectiveSeekerMeleeDamage * 2.5f);
             float safeDamage = Mathf.Clamp(damage, 1f, maxAllowedDamage);
+
+            if (applyFreezeSlow)
+            {
+                PropHuntBotController.ApplyFreezeSlowToHiderBotServer(botId, SeekerWeaponCatalog.UtilitySlowDurationSeconds);
+            }
 
             if (!PropHuntBotController.TryDamageHiderBotServer(botId, safeDamage, attacker.PeerUid, out bool eliminated, out string propName, out _))
             {
@@ -1389,7 +1474,7 @@ namespace ValheimPropHunt.Match
 
             float healAmount = eliminated
                 ? PropHuntConfig.EffectiveSeekerKillHealHp
-                : PropHuntConfig.EffectiveSeekerHitHealHp;
+                : (isUtility ? 0f : PropHuntConfig.EffectiveSeekerHitHealHp);
             HealParticipantServer(attacker, healAmount);
 
             BroadcastHiderBotSyncServer();
@@ -1485,6 +1570,9 @@ namespace ValheimPropHunt.Match
                 safeForward.Normalize();
             }
 
+            PropHuntBalanceData tackleBalance = PropHuntBalanceConfig.Current;
+            float tackleRadius = tackleBalance != null ? tackleBalance.TackleHitRadiusMeters : 3.2f;
+            float tackleRadiusSq = tackleRadius * tackleRadius;
             float stunSec = Mathf.Max(0.4f, PropHuntConfig.EffectiveAnkleBiterStunSeconds);
             int trippedCount = 0;
             string firstVictimName = null;
@@ -1510,7 +1598,7 @@ namespace ValheimPropHunt.Match
 
                 Vector3 delta = seekerPos - safeOrigin;
                 delta.y = 0f;
-                if (delta.sqrMagnitude > AnkleBiterTripRadiusSq)
+                if (delta.sqrMagnitude > tackleRadiusSq)
                 {
                     continue;
                 }
@@ -1530,7 +1618,8 @@ namespace ValheimPropHunt.Match
             if (trippedCount > 0)
             {
                 SessionEngine.RecordAnkleBiterTackle(hider.PlayerId);
-                SendModeEventForsakenChargeBonus(hider, 35f);
+                float tackleCharge = tackleBalance != null ? tackleBalance.ForsakenTackleChargeGain : 35f;
+                SendModeEventForsakenChargeBonus(hider, tackleCharge);
                 BroadcastSmokePuffVfxServer(safeOrigin);
                 string targetLabel = firstVictimName ?? (botsTripped == 1 ? "an AI Seeker Bot" : $"{botsTripped} AI Seeker Bots");
                 BroadcastKillFeed($"{hider.PlayerName} ANKLE-BIT {targetLabel}!", showCenterBanner: false);
@@ -1716,6 +1805,10 @@ namespace ValheimPropHunt.Match
         private static void TickClientVisualsAndTwists(float dt)
         {
             PropHuntBotController.TickClientVisuals(dt);
+            if (PropHuntState.CurrentMode == MatchMode.GuessWho && PropHuntState.IsRoundActive)
+            {
+                GuessWhoNpcController.TickClient(dt);
+            }
 
             // 60+ FPS Odin Storm Ring smooth interpolation between 0.5s server syncs
             if (PropHuntState.IsStormRingActive &&
@@ -1805,6 +1898,34 @@ namespace ValheimPropHunt.Match
             PropHuntState.LocalForsakenCharge = Mathf.Clamp(PropHuntState.LocalForsakenCharge + delta, 0f, 100f);
         }
 
+        public static void AddLocalSeekerForsakenHitCharge(float amount)
+        {
+            if (amount <= 0f ||
+                !PropHuntConfig.EffectiveForsakenSurgesEnabled ||
+                !PropHuntState.IsActiveHunt)
+            {
+                return;
+            }
+
+            Player local = Player.m_localPlayer;
+            if (local == null ||
+                local.IsDead() ||
+                !PropHuntState.IsAlive(local) ||
+                PropHuntState.GetRole(local) != PlayerRole.Seeker)
+            {
+                return;
+            }
+
+            float now = Time.unscaledTime;
+            if (now - _lastClientHiderHitChargeTime < 0.35f)
+            {
+                return;
+            }
+
+            _lastClientHiderHitChargeTime = now;
+            AddLocalForsakenCharge(amount);
+        }
+
         private static void TickClientForsakenSurge(float dt)
         {
             if (!PropHuntConfig.EffectiveForsakenSurgesEnabled || !PropHuntState.IsActiveHunt)
@@ -1813,7 +1934,6 @@ namespace ValheimPropHunt.Match
                 if (!PropHuntState.IsActiveHunt)
                 {
                     PropHuntState.LocalForsakenCharge = 0f;
-                    ClientLastObservedHiderHp.Clear();
                 }
 
                 return;
@@ -1833,68 +1953,24 @@ namespace ValheimPropHunt.Match
             PlayerRole role = PropHuntState.GetRole(local);
             if (PropHuntState.LocalForsakenActiveRemaining <= 0f)
             {
+                PropHuntBalanceData balance = PropHuntBalanceConfig.Current;
                 if (role == PlayerRole.Hider)
                 {
+                    float hiderRate = balance != null ? balance.ForsakenHiderNearChargePerSec : 4.0f;
                     Vector3 localPos = local.transform.position;
                     for (int i = 0; i < ScratchClientSeekerPositions.Count; i++)
                     {
                         if ((localPos - ScratchClientSeekerPositions[i]).sqrMagnitude <= PlainSightRadiusSq)
                         {
-                            AddLocalForsakenCharge(4.0f * dt);
+                            AddLocalForsakenCharge(hiderRate * dt);
                             break;
                         }
                     }
                 }
                 else if (role == PlayerRole.Seeker)
                 {
-                    AddLocalForsakenCharge(1.5f * dt);
-
-                    // Detect non-lethal melee/utility hits on nearby Hiders for +40% Seeker surge charge
-                    List<Player> players = Player.GetAllPlayers();
-                    if (players != null)
-                    {
-                        Vector3 seekerPos = local.transform.position;
-                        float now = Time.unscaledTime;
-                        for (int i = 0; i < players.Count; i++)
-                        {
-                            Player other = players[i];
-                            if (other == null || other == local || PropHuntState.GetRole(other) != PlayerRole.Hider)
-                            {
-                                continue;
-                            }
-
-                            long pid = other.GetPlayerID();
-                            if (pid == 0L)
-                            {
-                                continue;
-                            }
-
-                            float hp = other.GetHealth();
-                            if (ClientLastObservedHiderHp.TryGetValue(pid, out float prevHp) &&
-                                hp < prevHp - 1f &&
-                                (other.transform.position - seekerPos).sqrMagnitude <= 36f &&
-                                now - _lastClientHiderHitChargeTime >= 0.45f)
-                            {
-                                _lastClientHiderHitChargeTime = now;
-                                AddLocalForsakenCharge(40f);
-                            }
-
-                            ClientLastObservedHiderHp[pid] = hp;
-                        }
-                    }
-                }
-            }
-
-            // Allow Seekers (and Hiders as fallback) to activate a full Forsaken Surge via ForsakenSurgeKey
-            if (role == PlayerRole.Seeker &&
-                PropHuntState.LocalForsakenCharge >= 99.5f &&
-                PropHuntState.LocalForsakenActiveRemaining <= 0f &&
-                !IsUiBlockingLocalGameplay())
-            {
-                KeyCode surgeKey = PropHuntConfig.ForsakenSurgeKey != null ? PropHuntConfig.ForsakenSurgeKey.Value : KeyCode.U;
-                if (surgeKey != KeyCode.None && Input.GetKeyDown(surgeKey))
-                {
-                    HandleLocalRequestForsakenSurge();
+                    float seekerRate = balance != null ? balance.ForsakenSeekerPassiveChargePerSec : 1.5f;
+                    AddLocalForsakenCharge(seekerRate * dt);
                 }
             }
         }
@@ -1943,9 +2019,14 @@ namespace ValheimPropHunt.Match
                 return;
             }
 
+            PropHuntBalanceData balance = PropHuntBalanceConfig.Current;
+            float portalCooldown = balance != null ? balance.PortalCooldownSec : PortalCooldownSeconds;
+            float arrivalOffsetMeters = balance != null ? balance.PortalArrivalOffsetMeters : 2.2f;
+            float meadCooldown = balance != null ? balance.MeadCooldownSec : MeadCooldownSeconds;
+
             Vector3 pos = local.transform.position;
 
-            // Bifrost Portals (1.6m trigger, 12s cooldown)
+            // Bifrost Portals (1.6m trigger, offset arrival away from exit portal so [F]-locked props never auto-rewarp)
             if (PropHuntState.LocalPortalCooldownRemaining <= 0f &&
                 !CharacterSnapshotService.IsWarpHoldActive &&
                 _portalAPos.sqrMagnitude > 1f &&
@@ -1959,11 +2040,42 @@ namespace ValheimPropHunt.Match
 
                 if (nearA || nearB)
                 {
-                    Vector3 destination = (nearA ? _portalBPos : _portalAPos) + Vector3.up * 0.25f;
-                    PropHuntState.LocalPortalCooldownRemaining = PortalCooldownSeconds;
+                    Vector3 entryPortal = nearA ? _portalAPos : _portalBPos;
+                    Vector3 exitPortal = nearA ? _portalBPos : _portalAPos;
+                    Vector3 offsetDir = PropHuntState.ArenaOrigin - exitPortal;
+                    offsetDir.y = 0f;
+                    if (offsetDir.sqrMagnitude < 0.01f)
+                    {
+                        offsetDir = entryPortal - exitPortal;
+                        offsetDir.y = 0f;
+                    }
+
+                    if (offsetDir.sqrMagnitude < 0.01f)
+                    {
+                        offsetDir = Vector3.forward;
+                    }
+
+                    offsetDir.Normalize();
+                    float clampedOffset = Mathf.Clamp(arrivalOffsetMeters, 1.5f, 5.0f);
+                    Vector3 destination = exitPortal + offsetDir * clampedOffset + Vector3.up * 0.25f;
+
+                    // Keep arrival clamped safely within the arena perimeter
+                    Vector3 fromOrigin = destination - PropHuntState.ArenaOrigin;
+                    fromOrigin.y = 0f;
+                    float maxArrivalDist = Mathf.Max(6f, _activeArenaBotRadius * 0.90f);
+                    if (fromOrigin.sqrMagnitude > maxArrivalDist * maxArrivalDist)
+                    {
+                        fromOrigin = fromOrigin.normalized * maxArrivalDist;
+                        destination = new Vector3(
+                            PropHuntState.ArenaOrigin.x + fromOrigin.x,
+                            destination.y,
+                            PropHuntState.ArenaOrigin.z + fromOrigin.z);
+                    }
+
+                    PropHuntState.LocalPortalCooldownRemaining = portalCooldown;
                     PropOrbitCameraPatches.ForceUnlockPositionForPull(local);
                     CharacterSnapshotService.WarpPlayerImmediate(local, destination, local.transform.rotation);
-                    local.Message(MessageHud.MessageType.TopLeft, "Bifrost Portal Warp! (12s cooldown)", 0, null, false);
+                    local.Message(MessageHud.MessageType.TopLeft, $"Bifrost Portal Warp! ({portalCooldown:0}s cooldown)", 0, null, false);
 
                     if (ZNet.instance != null && ZNet.instance.IsServer())
                     {
@@ -1978,7 +2090,7 @@ namespace ValheimPropHunt.Match
                 }
             }
 
-            // Fermenter Mead Taps (2.0m trigger, 25s cooldown, 8s alternating Lightfoot / Ratatosk Mead)
+            // Fermenter Mead Taps (server-validated, shared 3D sfx_potion_health_medium broadcast)
             if (_localMeadCooldownRemaining <= 0f && ActiveFermenterPositions.Count > 0)
             {
                 for (int i = 0; i < ActiveFermenterPositions.Count; i++)
@@ -1987,23 +2099,19 @@ namespace ValheimPropHunt.Match
                     if (Mathf.Abs(pos.y - fermPos.y) <= 2.2f &&
                         HorizontalDistSq(pos, fermPos) <= FermenterTriggerRadiusSq)
                     {
-                        _localMeadCooldownRemaining = MeadCooldownSeconds;
-                        bool isLightfoot = _nextMeadIsLightfoot;
-                        _nextMeadIsLightfoot = !_nextMeadIsLightfoot;
+                        _localMeadCooldownRemaining = Mathf.Min(1.5f, meadCooldown);
+                        if (ZNet.instance != null && ZNet.instance.IsServer())
+                        {
+                            HandleMeadSipServer(0L, isServerLocal: true, fermPos);
+                        }
+                        else if (_rpcMatchState != null && ZRoutedRpc.instance != null)
+                        {
+                            var pkg = new ZPackage();
+                            pkg.Write(ClientMeadSipOpCode);
+                            pkg.Write(fermPos);
+                            _rpcMatchState.SendPackage(ZRoutedRpc.instance.GetServerPeerID(), pkg);
+                        }
 
-                        PropHuntState.LocalMeadBuffRemaining = MeadBuffDurationSeconds;
-                        PropHuntState.LocalMeadIsLightfoot = isLightfoot;
-                        PropHuntState.LocalMeadBuffLabel = isLightfoot
-                            ? "Lightfoot Mead (+Jump)"
-                            : "Ratatosk Mead (+Speed)";
-
-                        PlayGuardedLocalSfx(pos, "sfx_potion_health_medium", 3f);
-                        local.Message(
-                            MessageHud.MessageType.TopLeft,
-                            $"Tapped {PropHuntState.LocalMeadBuffLabel} ({MeadBuffDurationSeconds:0}s)!",
-                            0,
-                            null,
-                            false);
                         break;
                     }
                 }
@@ -2020,6 +2128,12 @@ namespace ValheimPropHunt.Match
             {
                 return;
             }
+
+            PropHuntBalanceData balance = PropHuntBalanceConfig.Current;
+            float campRadius = balance != null ? balance.MuninCampRadiusMeters : 2.5f;
+            float campRadiusSq = campRadius * campRadius;
+            float visitDurationSec = balance != null ? balance.MuninVisitDurationSec : RavenVisitDurationSec;
+            float survivalBonus = balance != null ? balance.MuninSurvivalScoreBonus : MuninSurvivalScoreBonus;
 
             float thresholdSec = Mathf.Max(5f, PropHuntConfig.EffectiveMuninCampThresholdSeconds);
             float now = Time.realtimeSinceStartup;
@@ -2063,7 +2177,7 @@ namespace ValheimPropHunt.Match
                     else if (now >= state.MuninSurviveUntil)
                     {
                         state.MuninSurviveUntil = 0f;
-                        SessionEngine.AddSurvivalScoreBonus(p.PlayerId, MuninSurvivalScoreBonus);
+                        SessionEngine.AddSurvivalScoreBonus(p.PlayerId, survivalBonus);
                         ServerBonusSmokeChargesByPlayerId.TryGetValue(p.PlayerId, out int curBonus);
                         ServerBonusSmokeChargesByPlayerId[p.PlayerId] = Math.Min(MaxSmokeChargeCap, curBonus + 1);
                         SendModeEventMuninSurvivalReward(p);
@@ -2077,16 +2191,17 @@ namespace ValheimPropHunt.Match
                     state.StationarySeconds = 0f;
                     state.HasAnchor = true;
                 }
-                else if ((pos - state.AnchorPos).sqrMagnitude <= MuninCampRadiusSq)
+                else if ((pos - state.AnchorPos).sqrMagnitude <= campRadiusSq)
                 {
                     state.StationarySeconds += dt;
                     if (state.StationarySeconds >= thresholdSec)
                     {
                         state.StationarySeconds = 0f;
                         state.AnchorPos = pos;
-                        state.MuninSurviveUntil = now + RavenVisitDurationSec;
+                        state.MuninSurviveUntil = now + visitDurationSec;
                         state.HealthAtMuninSpawn = currentHp;
-                        BroadcastModeEventRavenSync(isHugin: false, pos, RavenVisitDurationSec);
+                        BroadcastModeEventRavenSync(isHugin: false, pos, visitDurationSec);
+                        PropHuntBotController.NotifyBotOfTaunt(pos);
                         BroadcastKillFeed("Munin spotted a lingering prop!", showCenterBanner: false);
                     }
                 }
@@ -2139,9 +2254,13 @@ namespace ValheimPropHunt.Match
                 return;
             }
 
+            PropHuntBalanceData balance = PropHuntBalanceConfig.Current;
+            float huginCooldown = balance != null ? balance.HuginBaitCooldownSec : HuginBaitCooldownSec;
+            float visitDurationSec = balance != null ? balance.MuninVisitDurationSec : RavenVisitDurationSec;
+
             float now = Time.realtimeSinceStartup;
             if (ServerLastHuginBaitTimeByPlayerId.TryGetValue(hider.PlayerId, out float lastBaitTime) &&
-                now - lastBaitTime < HuginBaitCooldownSec)
+                now - lastBaitTime < huginCooldown)
             {
                 return;
             }
@@ -2152,7 +2271,7 @@ namespace ValheimPropHunt.Match
             }
 
             ServerLastHuginBaitTimeByPlayerId[hider.PlayerId] = now;
-            BroadcastModeEventRavenSync(isHugin: true, decoyPos, RavenVisitDurationSec);
+            BroadcastModeEventRavenSync(isHugin: true, decoyPos, visitDurationSec);
             PropHuntBotController.NotifyBotOfTaunt(decoyPos);
         }
 
@@ -2170,7 +2289,7 @@ namespace ValheimPropHunt.Match
                 local.IsDead() ||
                 !PropHuntState.IsAlive(local) ||
                 PropHuntState.IsPlayerPetrified(local) ||
-                PropHuntState.LocalForsakenCharge < 99.5f ||
+                PropHuntState.LocalForsakenCharge < PropHuntState.ForsakenReadyThreshold ||
                 PropHuntState.LocalForsakenActiveRemaining > 0f)
             {
                 return;
@@ -2227,7 +2346,8 @@ namespace ValheimPropHunt.Match
 
             ServerLastForsakenSurgeTimeByPlayerId[p.PlayerId] = now;
             SendModeEventForsakenSurgeGranted(p, duration);
-            BroadcastKillFeed($"{p.PlayerName} unleashed EIKTHYR'S FORSAKEN SURGE!", showCenterBanner: false);
+            string powerTitle = p.Role == PlayerRole.Seeker ? "BONEMASS'S RESOLVE!" : "EIKTHYR'S BOLT!";
+            BroadcastKillFeed($"{p.PlayerName} unleashed {powerTitle}", showCenterBanner: false);
         }
 
         private static void HandlePortalWarpServer(long senderPeerUid, bool isServerLocal)
@@ -2241,10 +2361,34 @@ namespace ValheimPropHunt.Match
                 return;
             }
 
+            if (!TryResolveParticipantAndPositionFromSender(senderPeerUid, isServerLocal, out MatchParticipant p, out Vector3 playerPos) ||
+                p == null ||
+                p.IsDisconnected ||
+                !p.Alive ||
+                p.IsFrozen ||
+                (p.Role != PlayerRole.Hider && p.Role != PlayerRole.Seeker))
+            {
+                return;
+            }
+
+            bool nearPortalA = _portalAPos.sqrMagnitude > 1f &&
+                               Mathf.Abs(playerPos.y - _portalAPos.y) <= 3.5f &&
+                               HorizontalDistSq(playerPos, _portalAPos) <= PortalServerValidateRadiusSq;
+            bool nearPortalB = _portalBPos.sqrMagnitude > 1f &&
+                               Mathf.Abs(playerPos.y - _portalBPos.y) <= 3.5f &&
+                               HorizontalDistSq(playerPos, _portalBPos) <= PortalServerValidateRadiusSq;
+            if (!nearPortalA && !nearPortalB)
+            {
+                return;
+            }
+
+            PropHuntBalanceData balance = PropHuntBalanceConfig.Current;
+            float portalCooldown = balance != null ? balance.PortalCooldownSec : PortalCooldownSeconds;
+
             long peerKey = isServerLocal ? 0L : senderPeerUid;
             float now = Time.realtimeSinceStartup;
             if (ServerLastPortalWarpTimeByPeer.TryGetValue(peerKey, out float prevWarp) &&
-                now - prevWarp < PortalCooldownSeconds * 0.75f)
+                now - prevWarp < portalCooldown * 0.75f)
             {
                 return;
             }
@@ -2261,6 +2405,374 @@ namespace ValheimPropHunt.Match
             pkg.Write(_portalAPos);
             pkg.Write(_portalBPos);
             BroadcastRpc(_rpcModeEvent, pkg, HandleModeEventClient);
+        }
+
+        private static void HandleMeadSipServer(long senderPeerUid, bool isServerLocal, Vector3 requestedPos)
+        {
+            _ = requestedPos;
+            if (ZNet.instance == null ||
+                !ZNet.instance.IsServer() ||
+                PropHuntState.CurrentPhase != PropHuntPhase.ActiveHunt ||
+                !_arenaGadgetsActive ||
+                !PropHuntConfig.EffectiveArenaPortalsAndMeadEnabled ||
+                ActiveFermenterPositions.Count == 0)
+            {
+                return;
+            }
+
+            if (!TryResolveParticipantAndPositionFromSender(senderPeerUid, isServerLocal, out MatchParticipant p, out Vector3 playerPos) ||
+                p == null ||
+                p.IsDisconnected ||
+                !p.Alive ||
+                p.IsFrozen ||
+                (p.Role != PlayerRole.Hider && p.Role != PlayerRole.Seeker))
+            {
+                return;
+            }
+
+            bool nearFermenter = false;
+            Vector3 matchedFermenterPos = Vector3.zero;
+            for (int i = 0; i < ActiveFermenterPositions.Count; i++)
+            {
+                Vector3 fermPos = ActiveFermenterPositions[i];
+                if (Mathf.Abs(playerPos.y - fermPos.y) <= 3.5f &&
+                    HorizontalDistSq(playerPos, fermPos) <= FermenterServerValidateRadiusSq)
+                {
+                    nearFermenter = true;
+                    matchedFermenterPos = fermPos;
+                    break;
+                }
+            }
+
+            if (!nearFermenter)
+            {
+                return;
+            }
+
+            PropHuntBalanceData balance = PropHuntBalanceConfig.Current;
+            float meadCooldown = balance != null ? balance.MeadCooldownSec : MeadCooldownSeconds;
+            float meadDuration = balance != null ? balance.MeadBuffDurationSec : MeadBuffDurationSeconds;
+
+            long peerKey = isServerLocal ? 0L : senderPeerUid;
+            float now = Time.realtimeSinceStartup;
+            if (ServerLastMeadSipTimeByPeer.TryGetValue(peerKey, out float prevSip) &&
+                now - prevSip < meadCooldown * 0.75f)
+            {
+                return;
+            }
+
+            ServerLastMeadSipTimeByPeer[peerKey] = now;
+
+            bool isLightfoot = !ServerNextMeadLightfootByPlayerId.TryGetValue(p.PlayerId, out bool nextLight) || nextLight;
+            ServerNextMeadLightfootByPlayerId[p.PlayerId] = !isLightfoot;
+
+            if (_rpcModeEvent == null)
+            {
+                return;
+            }
+
+            var pkg = new ZPackage();
+            pkg.Write(ModeEventMeadSip);
+            pkg.Write(p.PlayerId);
+            pkg.Write(matchedFermenterPos);
+            pkg.Write(isLightfoot);
+            pkg.Write(meadDuration);
+            pkg.Write(meadCooldown);
+            BroadcastRpc(_rpcModeEvent, pkg, HandleModeEventClient);
+        }
+
+        // -----------------------------------------------------------------
+        // v1.5.0 Guess Who Mode Server & Client Helpers
+        // -----------------------------------------------------------------
+
+        private static void ClearGuessWhoRoundServer()
+        {
+            bool wasActive = GuessWhoNpcController.IsServerRoundActive;
+            GuessWhoNpcController.ResetServer();
+            if (wasActive && _rpcModeEvent != null)
+            {
+                _scratchGuessWhoSyncPkg.Clear();
+                _scratchGuessWhoSyncPkg.Write(ModeEventGuessWhoNpcSync);
+                _scratchGuessWhoSyncPkg.Write((byte)0);
+                BroadcastRpc(_rpcModeEvent, _scratchGuessWhoSyncPkg, HandleModeEventClient);
+            }
+            else if (!GUIManager.IsHeadless())
+            {
+                GuessWhoNpcController.ClearClientVisuals();
+            }
+        }
+
+        private static void BroadcastGuessWhoNpcSyncServer()
+        {
+            if (_rpcModeEvent == null || !GuessWhoNpcController.IsServerRoundActive)
+            {
+                return;
+            }
+
+            _scratchGuessWhoSyncPkg.Clear();
+            _scratchGuessWhoSyncPkg.Write(ModeEventGuessWhoNpcSync);
+            GuessWhoNpcController.WriteNpcSyncPackageServer(_scratchGuessWhoSyncPkg);
+            BroadcastRpc(_rpcModeEvent, _scratchGuessWhoSyncPkg, HandleModeEventClient);
+        }
+
+        private static void BroadcastGuessWhoNpcSnapshotServer(ZPackage snapshotPkg)
+        {
+            _ = snapshotPkg;
+            BroadcastGuessWhoNpcSyncServer();
+        }
+
+        private static void SendGuessWhoHiderTasksServer(MatchParticipant hider)
+        {
+            if (_rpcModeEvent == null || hider == null || hider.Role != PlayerRole.Hider)
+            {
+                return;
+            }
+
+            var pkg = new ZPackage();
+            pkg.Write(ModeEventGuessWhoHiderTasks);
+            GuessWhoNpcController.WriteHiderTasksPackageServer(pkg, hider.PlayerId);
+
+            if (hider.PeerUid == 0L)
+            {
+                if (!GUIManager.IsHeadless())
+                {
+                    pkg.SetPos(0);
+                    HandleModeEventClient(pkg);
+                }
+            }
+            else
+            {
+                _rpcModeEvent.SendPackage(hider.PeerUid, pkg);
+            }
+        }
+
+        private static void SendGuessWhoBodySwapGrantServer(MatchParticipant hider, Vector3 newPos, byte newVariantId, float cooldownSec)
+        {
+            if (_rpcModeEvent == null || hider == null)
+            {
+                return;
+            }
+
+            var pkg = new ZPackage();
+            pkg.Write(ModeEventGuessWhoBodySwapGrant);
+            pkg.Write(newPos);
+            pkg.Write(newVariantId);
+            pkg.Write(cooldownSec);
+
+            if (hider.PeerUid == 0L)
+            {
+                if (!GUIManager.IsHeadless())
+                {
+                    pkg.SetPos(0);
+                    HandleModeEventClient(pkg);
+                }
+            }
+            else
+            {
+                _rpcModeEvent.SendPackage(hider.PeerUid, pkg);
+            }
+        }
+
+        private static void SendGuessWhoTaskRewardServer(MatchParticipant hider, int completedCount, int totalCount, float bonusScore)
+        {
+            if (_rpcModeEvent == null || hider == null)
+            {
+                return;
+            }
+
+            var pkg = new ZPackage();
+            pkg.Write(ModeEventGuessWhoTaskReward);
+            pkg.Write(completedCount);
+            pkg.Write(totalCount);
+            pkg.Write(bonusScore);
+
+            if (hider.PeerUid == 0L)
+            {
+                if (!GUIManager.IsHeadless())
+                {
+                    pkg.SetPos(0);
+                    HandleModeEventClient(pkg);
+                }
+            }
+            else
+            {
+                _rpcModeEvent.SendPackage(hider.PeerUid, pkg);
+            }
+        }
+
+        private static void HandleLocalRequestGuessWhoSwap()
+        {
+            if (ZNet.instance == null ||
+                !PropHuntState.IsRoundActive ||
+                PropHuntState.CurrentMode != MatchMode.GuessWho)
+            {
+                return;
+            }
+
+            if (ZNet.instance.IsServer())
+            {
+                HandleGuessWhoBodySwapServer(0L, isServerLocal: true);
+            }
+            else if (_rpcMatchState != null && ZRoutedRpc.instance != null)
+            {
+                var pkg = new ZPackage();
+                pkg.Write(ClientGuessWhoBodySwapOpCode);
+                _rpcMatchState.SendPackage(ZRoutedRpc.instance.GetServerPeerID(), pkg);
+            }
+        }
+
+        private static void HandleLocalRequestGuessWhoTask()
+        {
+            if (ZNet.instance == null ||
+                !PropHuntState.IsActiveHunt ||
+                PropHuntState.CurrentMode != MatchMode.GuessWho)
+            {
+                return;
+            }
+
+            if (ZNet.instance.IsServer())
+            {
+                HandleGuessWhoTaskCompleteServer(0L, isServerLocal: true);
+            }
+            else if (_rpcMatchState != null && ZRoutedRpc.instance != null)
+            {
+                var pkg = new ZPackage();
+                pkg.Write(ClientGuessWhoTaskCompleteOpCode);
+                _rpcMatchState.SendPackage(ZRoutedRpc.instance.GetServerPeerID(), pkg);
+            }
+        }
+
+        private static void HandleLocalHitGuessWhoNpc(byte npcId)
+        {
+            if (ZNet.instance == null ||
+                !PropHuntState.IsActiveHunt ||
+                PropHuntState.CurrentMode != MatchMode.GuessWho)
+            {
+                return;
+            }
+
+            if (ZNet.instance.IsServer())
+            {
+                HandleGuessWhoNpcHitServer(0L, isServerLocal: true, npcId);
+            }
+            else if (_rpcMatchState != null && ZRoutedRpc.instance != null)
+            {
+                var pkg = new ZPackage();
+                pkg.Write(ClientGuessWhoNpcHitOpCode);
+                pkg.Write(npcId);
+                _rpcMatchState.SendPackage(ZRoutedRpc.instance.GetServerPeerID(), pkg);
+            }
+        }
+
+        private static void HandleGuessWhoBodySwapServer(long senderPeerUid, bool isServerLocal)
+        {
+            if (ZNet.instance == null ||
+                !ZNet.instance.IsServer() ||
+                !PropHuntState.IsRoundActive ||
+                PropHuntState.CurrentMode != MatchMode.GuessWho ||
+                !GuessWhoNpcController.IsServerRoundActive)
+            {
+                return;
+            }
+
+            if (!TryResolveParticipantAndPositionFromSender(senderPeerUid, isServerLocal, out MatchParticipant hider, out Vector3 hiderPos) ||
+                hider == null ||
+                hider.IsDisconnected ||
+                !hider.Alive ||
+                hider.IsFrozen ||
+                hider.Role != PlayerRole.Hider)
+            {
+                return;
+            }
+
+            if (GuessWhoNpcController.TryHandleBodySwapServer(
+                    hider.PlayerId,
+                    hiderPos,
+                    Time.realtimeSinceStartup,
+                    out _,
+                    out Vector3 newHiderPos,
+                    out byte newVariantId,
+                    out _))
+            {
+                PropHuntBalanceData balance = PropHuntBalanceConfig.Current;
+                float cooldownSec = balance != null ? balance.GuessWhoBodySwapCooldownSec : 4.0f;
+                SendGuessWhoBodySwapGrantServer(hider, newHiderPos, newVariantId, cooldownSec);
+                BroadcastGuessWhoNpcSyncServer();
+            }
+        }
+
+        private static void HandleGuessWhoTaskCompleteServer(long senderPeerUid, bool isServerLocal)
+        {
+            if (ZNet.instance == null ||
+                !ZNet.instance.IsServer() ||
+                PropHuntState.CurrentPhase != PropHuntPhase.ActiveHunt ||
+                PropHuntState.CurrentMode != MatchMode.GuessWho ||
+                !GuessWhoNpcController.IsServerRoundActive)
+            {
+                return;
+            }
+
+            if (!TryResolveParticipantAndPositionFromSender(senderPeerUid, isServerLocal, out MatchParticipant hider, out Vector3 hiderPos) ||
+                hider == null ||
+                hider.IsDisconnected ||
+                !hider.Alive ||
+                hider.IsFrozen ||
+                hider.Role != PlayerRole.Hider)
+            {
+                return;
+            }
+
+            if (GuessWhoNpcController.TryHandleTaskInteractServer(
+                    hider.PlayerId,
+                    hiderPos,
+                    out int completedCount,
+                    out int totalCount))
+            {
+                PropHuntBalanceData balance = PropHuntBalanceConfig.Current;
+                float bonusScore = balance != null ? balance.GuessWhoTaskScoreBonus : 30f;
+
+                SessionEngine.RecordGuessWhoTaskCompleted(hider.PlayerId, bonusScore);
+                ServerBonusSmokeChargesByPlayerId.TryGetValue(hider.PlayerId, out int curBonus);
+                ServerBonusSmokeChargesByPlayerId[hider.PlayerId] = Math.Min(MaxSmokeChargeCap, curBonus + 1);
+
+                SendGuessWhoHiderTasksServer(hider);
+                SendGuessWhoTaskRewardServer(hider, completedCount, totalCount, bonusScore);
+                BroadcastScoreboard();
+            }
+        }
+
+        private static void HandleGuessWhoNpcHitServer(long senderPeerUid, bool isServerLocal, byte npcId)
+        {
+            if (ZNet.instance == null ||
+                !ZNet.instance.IsServer() ||
+                PropHuntState.CurrentPhase != PropHuntPhase.ActiveHunt ||
+                PropHuntState.CurrentMode != MatchMode.GuessWho ||
+                !GuessWhoNpcController.IsServerRoundActive)
+            {
+                return;
+            }
+
+            if (!TryResolveParticipantAndPositionFromSender(senderPeerUid, isServerLocal, out MatchParticipant seeker, out Vector3 seekerPos) ||
+                seeker == null ||
+                seeker.IsDisconnected ||
+                !seeker.Alive ||
+                seeker.Role != PlayerRole.Seeker)
+            {
+                return;
+            }
+
+            if (GuessWhoNpcController.TryHandleSeekerNpcHitServer(
+                    npcId,
+                    seekerPos,
+                    Time.realtimeSinceStartup,
+                    out int startledCount))
+            {
+                BroadcastGuessWhoNpcSyncServer();
+                if (startledCount > 0)
+                {
+                    BroadcastKillFeed($"{seeker.PlayerName} struck an innocent villager! ({startledCount} startled)", showCenterBanner: false);
+                }
+            }
         }
 
         private static void BroadcastModeEventRavenSync(bool isHugin, Vector3 pos, float duration)
@@ -2404,25 +2916,30 @@ namespace ValheimPropHunt.Match
             return dx * dx + dz * dz;
         }
 
-        private static bool IsUiBlockingLocalGameplay()
-        {
-            return PropHuntMenuPanel.IsMenuOpen ||
-                   global::Console.IsVisible() ||
-                   TextInput.IsVisible() ||
-                   Menu.IsVisible() ||
-                   InventoryGui.IsVisible() ||
-                   Minimap.IsOpen() ||
-                   (Chat.instance != null && Chat.instance.HasFocus());
-        }
-
         private static void PlayGuardedLocalSfx(Vector3 worldPos, string prefabName, float lifetimeSeconds)
         {
-            if (GUIManager.IsHeadless() || ZNetScene.instance == null || string.IsNullOrEmpty(prefabName))
+            PlayGuardedLocalSfxWithFallback(worldPos, prefabName, null, lifetimeSeconds);
+        }
+
+        private static void PlayGuardedLocalSfxWithFallback(
+            Vector3 worldPos,
+            string primaryPrefabName,
+            string fallbackPrefabName,
+            float lifetimeSeconds)
+        {
+            if (GUIManager.IsHeadless() || ZNetScene.instance == null)
             {
                 return;
             }
 
-            GameObject prefab = ZNetScene.instance.GetPrefab(prefabName);
+            GameObject prefab = !string.IsNullOrEmpty(primaryPrefabName)
+                ? ZNetScene.instance.GetPrefab(primaryPrefabName)
+                : null;
+            if (prefab == null && !string.IsNullOrEmpty(fallbackPrefabName))
+            {
+                prefab = ZNetScene.instance.GetPrefab(fallbackPrefabName);
+            }
+
             if (prefab == null || prefab.GetComponent<ZNetView>() != null)
             {
                 return;
@@ -3003,7 +3520,7 @@ namespace ValheimPropHunt.Match
                 return;
             }
 
-            SendModeEventBotHit(target.PeerUid, target.PlayerId, bot.Position, PropHuntBotController.BotMeleeDamage);
+            SendModeEventBotHit(target.PeerUid, target.PlayerId, bot.Position, PropHuntBotController.EffectiveBotMeleeDamage);
         }
 
         private static void HandleBotMeleeHitDecoyServer(
@@ -3358,7 +3875,7 @@ namespace ValheimPropHunt.Match
                     ClearArenaGadgetsServer();
                 }
 
-                if (configuredHiderBots > 0)
+                if (configuredHiderBots > 0 && effectiveMode != MatchMode.GuessWho)
                 {
                     PropHuntBotController.SpawnHiderBotsServer(
                         configuredHiderBots,
@@ -3373,11 +3890,52 @@ namespace ValheimPropHunt.Match
                     BroadcastHiderBotSyncServer();
                 }
 
+                if (effectiveMode == MatchMode.GuessWho)
+                {
+                    var guessWhoHiderIds = new List<long>(SessionEngine.Participants.Count);
+                    IReadOnlyList<MatchParticipant> allForGuessWho = SessionEngine.Participants;
+                    for (int i = 0; i < allForGuessWho.Count; i++)
+                    {
+                        if (allForGuessWho[i].Alive && allForGuessWho[i].Role == PlayerRole.Hider)
+                        {
+                            guessWhoHiderIds.Add(allForGuessWho[i].PlayerId);
+                        }
+                    }
+
+                    PropHuntBalanceData gwBalance = PropHuntBalanceConfig.Current;
+                    int taskCount = gwBalance != null ? gwBalance.GuessWhoTaskCount : 3;
+                    GuessWhoNpcController.StartRoundServer(
+                        builtOrigin,
+                        _activeArenaBotRadius,
+                        null,
+                        guessWhoHiderIds,
+                        PropHuntConfig.EffectiveGuessWhoNpcCount,
+                        taskCount,
+                        SessionRng.Next());
+                }
+                else
+                {
+                    ClearGuessWhoRoundServer();
+                }
+
                 UpdateAliveCountsFromServerParticipants();
 
                 // Broadcast roles & PreHide phase BEFORE warping clients
                 BroadcastMatchState();
                 BroadcastScoreboard();
+
+                if (effectiveMode == MatchMode.GuessWho && GuessWhoNpcController.IsServerRoundActive)
+                {
+                    BroadcastGuessWhoNpcSyncServer();
+                    IReadOnlyList<MatchParticipant> gwParts = SessionEngine.Participants;
+                    for (int i = 0; i < gwParts.Count; i++)
+                    {
+                        if (gwParts[i].Alive && gwParts[i].Role == PlayerRole.Hider)
+                        {
+                            SendGuessWhoHiderTasksServer(gwParts[i]);
+                        }
+                    }
+                }
 
                 // Warp every participant to their spawn inside the completed sky arena
                 IReadOnlyList<MatchParticipant> participants = SessionEngine.Participants;
@@ -3540,6 +4098,19 @@ namespace ValheimPropHunt.Match
             UpdateAliveCountsFromServerParticipants();
             BroadcastMatchState();
             BroadcastScoreboard();
+
+            if (PropHuntState.CurrentMode == MatchMode.GuessWho && GuessWhoNpcController.IsServerRoundActive)
+            {
+                BroadcastGuessWhoNpcSyncServer();
+                IReadOnlyList<MatchParticipant> gwParts = SessionEngine.Participants;
+                for (int i = 0; i < gwParts.Count; i++)
+                {
+                    if (gwParts[i].Alive && gwParts[i].Role == PlayerRole.Hider)
+                    {
+                        SendGuessWhoHiderTasksServer(gwParts[i]);
+                    }
+                }
+            }
         }
 
         private static void EvaluateWinConditionsServer()
@@ -3581,6 +4152,7 @@ namespace ValheimPropHunt.Match
             PropHuntBotController.ClearHiderBotsServer();
             BroadcastBotSyncServer();
             BroadcastHiderBotSyncServer();
+            ClearGuessWhoRoundServer();
             ClearOdinStormRingServer();
             ClearArenaGadgetsServer();
             LastMapVoteTimeByPeer.Clear();
@@ -3671,6 +4243,7 @@ namespace ValheimPropHunt.Match
             PropHuntBotController.ClearHiderBotsServer();
             BroadcastBotSyncServer();
             BroadcastHiderBotSyncServer();
+            ClearGuessWhoRoundServer();
             ClearOdinStormRingServer();
             ClearArenaGadgetsServer();
             _soloBotMatchActive = false;
@@ -3839,6 +4412,11 @@ namespace ValheimPropHunt.Match
                 return;
             }
 
+            PropHuntBalanceData balance = PropHuntBalanceConfig.Current;
+            float thawRadius = balance != null ? balance.FreezeTagThawRadiusMeters : 3.0f;
+            float thawRadiusSq = thawRadius * thawRadius;
+            float thawDurationSec = Mathf.Max(0.5f, balance != null ? balance.FreezeTagThawDurationSec : FreezeRescueDurationSec);
+
             IReadOnlyList<MatchParticipant> participants = SessionEngine.Participants;
             ScratchFreezeRescuePeers.Clear();
 
@@ -3860,7 +4438,7 @@ namespace ValheimPropHunt.Match
                 }
 
                 MatchParticipant closestRescuer = null;
-                float bestDistSq = FreezeRescueRadiusSq;
+                float bestDistSq = thawRadiusSq;
 
                 for (int j = 0; j < participants.Count; j++)
                 {
@@ -3890,8 +4468,8 @@ namespace ValheimPropHunt.Match
                     FreezeRescueTimersByVictimId[victim.PlayerId] = elapsed;
                     FreezeLastRescuerByVictimId[victim.PlayerId] = closestRescuer.PlayerId;
 
-                    float progress01 = Mathf.Clamp01(elapsed / FreezeRescueDurationSec);
-                    if (elapsed >= FreezeRescueDurationSec)
+                    float progress01 = Mathf.Clamp01(elapsed / thawDurationSec);
+                    if (elapsed >= thawDurationSec)
                     {
                         FreezeRescueTimersByVictimId.Remove(victim.PlayerId);
                         FreezeLastRescuerByVictimId.Remove(victim.PlayerId);
@@ -4236,7 +4814,26 @@ namespace ValheimPropHunt.Match
             var pkg = new ZPackage();
             PropHuntConfig.WriteSyncedConfig(pkg);
             BroadcastRpc(_rpcConfigSync, pkg, HandleConfigSyncClient);
+            BroadcastServerBalanceToAll();
             BroadcastArenaListToAll();
+        }
+
+        public static void BroadcastServerBalanceToAll()
+        {
+            if (_rpcBalanceSync == null || ZNet.instance == null || !ZNet.instance.IsServer())
+            {
+                return;
+            }
+
+            byte[] compressed = PropHuntBalanceConfig.ToCompressedBytes();
+            if (compressed == null || compressed.Length == 0)
+            {
+                return;
+            }
+
+            var pkg = new ZPackage();
+            pkg.Write(compressed);
+            BroadcastRpc(_rpcBalanceSync, pkg, HandleBalanceSyncClient);
         }
 
         private static ZPackage BuildArenaListPackage(IReadOnlyList<string> arenas)
@@ -4344,6 +4941,17 @@ namespace ValheimPropHunt.Match
                 _rpcConfigSync.SendPackage(peerUid, cfgPkg);
             }
 
+            if (_rpcBalanceSync != null)
+            {
+                byte[] balanceBytes = PropHuntBalanceConfig.ToCompressedBytes();
+                if (balanceBytes != null && balanceBytes.Length > 0)
+                {
+                    var balPkg = new ZPackage();
+                    balPkg.Write(balanceBytes);
+                    _rpcBalanceSync.SendPackage(peerUid, balPkg);
+                }
+            }
+
             if (_rpcAdminCommand != null)
             {
                 List<string> arenas = GetAvailableArenas();
@@ -4412,6 +5020,16 @@ namespace ValheimPropHunt.Match
             if (_rpcModeEvent != null && _arenaGadgetsActive)
             {
                 _rpcModeEvent.SendPackage(peerUid, BuildArenaGadgetsPackage(true, _portalAPos, _portalBPos, ActiveFermenterPositions));
+            }
+
+            if (_rpcModeEvent != null &&
+                PropHuntState.CurrentMode == MatchMode.GuessWho &&
+                GuessWhoNpcController.IsServerRoundActive)
+            {
+                var gwPkg = new ZPackage();
+                gwPkg.Write(ModeEventGuessWhoNpcSync);
+                GuessWhoNpcController.WriteNpcSyncPackageServer(gwPkg);
+                _rpcModeEvent.SendPackage(peerUid, gwPkg);
             }
         }
 
@@ -4739,7 +5357,7 @@ namespace ValheimPropHunt.Match
                         SendCommandReply(
                             peer,
                             isServerLocal,
-                            $"[PropHunt] Current mode: {PropHuntConfig.EffectiveSelectedMatchMode.ToDisplayName()}. Usage: /ph mode <standard|infected|proproulette|doppelganger|tagswap|freezetag|hunterrevenge|stormroyale|wisphunt>");
+                            $"[PropHunt] Current mode: {PropHuntConfig.EffectiveSelectedMatchMode.ToDisplayName()}. Usage: /ph mode <standard|infected|proproulette|doppelganger|tagswap|freezetag|hunterrevenge|stormroyale|wisphunt|guesswho>");
                         break;
                     }
 
@@ -4778,17 +5396,103 @@ namespace ValheimPropHunt.Match
 
                 case "reload":
                 {
-                    if (PropHuntConfig.ReloadFromDisk(out string reloadFeedback))
+                    bool cfgOk = PropHuntConfig.ReloadFromDisk(out string reloadFeedback);
+                    bool balOk = PropHuntBalanceConfig.ReloadFromDisk(out string balFeedback);
+                    if (cfgOk || balOk)
                     {
                         PropWhitelist.Initialize();
                         SyncServerConfigToAll();
+                        BroadcastServerBalanceToAll();
                         if (PropHuntState.IsInMatch)
                         {
                             BroadcastMatchState();
                         }
                     }
 
-                    SendCommandReply(peer, isServerLocal, "[PropHunt] " + reloadFeedback);
+                    SendCommandReply(peer, isServerLocal, $"[PropHunt] {reloadFeedback} | {balFeedback}");
+                    break;
+                }
+
+                case "profile":
+                {
+                    string action = parts.Length >= 2 ? parts[1].Trim().ToLowerInvariant() : "list";
+                    string profileName = parts.Length >= 3
+                        ? string.Join("_", parts, 2, parts.Length - 2).Trim()
+                        : string.Empty;
+
+                    if (action == "list")
+                    {
+                        List<string> profiles = PropHuntProfileManager.ListProfiles();
+                        string msg = profiles.Count == 0
+                            ? "[PropHunt] No saved profiles."
+                            : "[PropHunt] Saved profiles: " + string.Join(", ", profiles);
+                        SendCommandReply(peer, isServerLocal, msg);
+                    }
+                    else if (action == "save")
+                    {
+                        if (string.IsNullOrWhiteSpace(profileName))
+                        {
+                            SendCommandReply(peer, isServerLocal, "[PropHunt] Usage: /ph profile save <name>");
+                            break;
+                        }
+
+                        Dictionary<string, string> exportedRules = PropHuntConfig.ExportRuleKeyValues();
+                        PropHuntProfileManager.SaveProfile(
+                            profileName,
+                            exportedRules,
+                            PropHuntBalanceConfig.Current,
+                            out string saveFeedback);
+                        SendCommandReply(peer, isServerLocal, "[PropHunt] " + saveFeedback);
+                    }
+                    else if (action == "load")
+                    {
+                        if (string.IsNullOrWhiteSpace(profileName))
+                        {
+                            SendCommandReply(peer, isServerLocal, "[PropHunt] Usage: /ph profile load <name>");
+                            break;
+                        }
+
+                        if (!PropHuntProfileManager.TryLoadProfile(
+                                profileName,
+                                out Dictionary<string, string> loadedRules,
+                                out PropHuntBalanceData loadedBalance,
+                                out string loadFeedback))
+                        {
+                            SendCommandReply(peer, isServerLocal, "[PropHunt] " + loadFeedback);
+                            break;
+                        }
+
+                        PropHuntConfig.ApplyRuleKeyValues(loadedRules);
+                        PropHuntBalanceConfig.ApplyData(loadedBalance, saveToDisk: true, out _);
+                        PropWhitelist.Initialize();
+                        SyncServerConfigToAll();
+                        BroadcastServerBalanceToAll();
+                        if (PropHuntState.IsInMatch)
+                        {
+                            BroadcastMatchState();
+                        }
+
+                        SendCommandReply(peer, isServerLocal, "[PropHunt] " + loadFeedback);
+                    }
+                    else if (action == "reset")
+                    {
+                        PropHuntBalanceConfig.ResetToDefaults(saveToDisk: true, out _);
+                        PropHuntConfig.TryApplyRulePreset("classic", out _);
+                        PropWhitelist.Initialize();
+                        SyncServerConfigToAll();
+                        BroadcastServerBalanceToAll();
+                        if (PropHuntState.IsInMatch)
+                        {
+                            BroadcastMatchState();
+                        }
+
+                        SendCommandReply(peer, isServerLocal, "[PropHunt] Reset rules and balance config to defaults.");
+                    }
+                    else
+                    {
+                        SendCommandReply(peer, isServerLocal, "[PropHunt] Usage: /ph profile <save <name>|load <name>|list|reset>");
+                    }
+
                     break;
                 }
 
@@ -4974,7 +5678,9 @@ namespace ValheimPropHunt.Match
                 {
                     int botId = pkg.ReadInt();
                     float damage = pkg.ReadSingle();
-                    HandleHitHiderBotServer(sender, isServerLocal: false, botId, damage);
+                    bool isUtility = pkg.GetPos() < pkg.Size() && pkg.ReadBool();
+                    bool applyFreezeSlow = pkg.GetPos() < pkg.Size() && pkg.ReadBool();
+                    HandleHitHiderBotServer(sender, isServerLocal: false, botId, damage, isUtility, applyFreezeSlow);
                 }
                 else if (opCode == ClientAnkleBiterOpCode)
                 {
@@ -4993,6 +5699,24 @@ namespace ValheimPropHunt.Match
                 else if (opCode == ClientPortalWarpOpCode)
                 {
                     HandlePortalWarpServer(sender, isServerLocal: false);
+                }
+                else if (opCode == ClientMeadSipOpCode)
+                {
+                    Vector3 fermPos = pkg.GetPos() < pkg.Size() ? pkg.ReadVector3() : Vector3.zero;
+                    HandleMeadSipServer(sender, isServerLocal: false, fermPos);
+                }
+                else if (opCode == ClientGuessWhoBodySwapOpCode)
+                {
+                    HandleGuessWhoBodySwapServer(sender, isServerLocal: false);
+                }
+                else if (opCode == ClientGuessWhoTaskCompleteOpCode)
+                {
+                    HandleGuessWhoTaskCompleteServer(sender, isServerLocal: false);
+                }
+                else if (opCode == ClientGuessWhoNpcHitOpCode)
+                {
+                    byte npcId = pkg.GetPos() < pkg.Size() ? pkg.ReadByte() : (byte)0;
+                    HandleGuessWhoNpcHitServer(sender, isServerLocal: false, npcId);
                 }
             }
 
@@ -5104,6 +5828,41 @@ namespace ValheimPropHunt.Match
 
             HandleConfigSyncClient(pkg);
             yield break;
+        }
+
+        private static IEnumerator OnBalanceSyncServer(long sender, ZPackage pkg)
+        {
+            yield break;
+        }
+
+        private static IEnumerator OnBalanceSyncClient(long sender, ZPackage pkg)
+        {
+            if (!IsFromAuthoritativeServer(sender))
+            {
+                yield break;
+            }
+
+            HandleBalanceSyncClient(pkg);
+            yield break;
+        }
+
+        private static void HandleBalanceSyncClient(ZPackage pkg)
+        {
+            if (pkg == null || pkg.Size() == 0)
+            {
+                return;
+            }
+
+            if (ZNet.instance != null && ZNet.instance.IsServer())
+            {
+                return;
+            }
+
+            byte[] compressed = pkg.ReadByteArray();
+            if (compressed != null && compressed.Length > 0)
+            {
+                PropHuntBalanceConfig.ApplyCompressedBytes(compressed);
+            }
         }
 
         private static IEnumerator OnAdminCommandServer(long sender, ZPackage pkg)
@@ -5303,6 +6062,58 @@ namespace ValheimPropHunt.Match
                 return;
             }
 
+            if (opCode == ModeEventMeadSip)
+            {
+                long targetPlayerId = pkg.ReadLong();
+                Vector3 fermPos = pkg.ReadVector3();
+                bool isLightfoot = pkg.ReadBool();
+                float duration = pkg.GetPos() < pkg.Size() ? pkg.ReadSingle() : MeadBuffDurationSeconds;
+                float cooldown = pkg.GetPos() < pkg.Size() ? pkg.ReadSingle() : MeadCooldownSeconds;
+
+                PlayGuardedLocalSfx(fermPos, "sfx_potion_health_medium", 3.5f);
+
+                Player meadLocal = Player.m_localPlayer;
+                if (meadLocal != null && meadLocal.GetPlayerID() == targetPlayerId)
+                {
+                    _localMeadCooldownRemaining = Mathf.Max(1f, cooldown);
+                    PropHuntState.LocalMeadBuffRemaining = Mathf.Max(1f, duration);
+                    PropHuntState.LocalMeadIsLightfoot = isLightfoot;
+                    PropHuntState.LocalMeadBuffLabel = isLightfoot
+                        ? "Lightfoot Mead (+Jump)"
+                        : "Ratatosk Mead (+Speed)";
+                    meadLocal.Message(
+                        MessageHud.MessageType.TopLeft,
+                        $"Tapped {PropHuntState.LocalMeadBuffLabel} ({duration:0}s)!",
+                        0,
+                        null,
+                        false);
+                }
+
+                return;
+            }
+
+            if (opCode == ModeEventGuessWhoNpcSync)
+            {
+                GuessWhoNpcController.ApplyNpcSyncClient(pkg);
+                return;
+            }
+
+            if (opCode == ModeEventGuessWhoHiderTasks)
+            {
+                GuessWhoNpcController.ApplyHiderTasksClient(pkg);
+                Player taskLocal = Player.m_localPlayer;
+                if (taskLocal != null &&
+                    PropHuntState.IsRoundActive &&
+                    PropHuntState.CurrentMode == MatchMode.GuessWho &&
+                    PropHuntState.GetRole(taskLocal) == PlayerRole.Hider &&
+                    PropHuntState.IsAlive(taskLocal))
+                {
+                    DisguiseVisualController.ApplyGuessWhoVariantVisual(taskLocal, (byte)PropHuntState.LocalGuessWhoVariantId);
+                }
+
+                return;
+            }
+
             Player local = Player.m_localPlayer;
             if (local == null)
             {
@@ -5311,6 +6122,53 @@ namespace ValheimPropHunt.Match
 
             switch (opCode)
             {
+                case ModeEventGuessWhoBodySwapGrant:
+                {
+                    Vector3 newPos = pkg.ReadVector3();
+                    byte newVariantId = pkg.ReadByte();
+                    float cooldownSec = pkg.GetPos() < pkg.Size() ? pkg.ReadSingle() : 4.0f;
+
+                    if (!PropHuntState.IsRoundActive ||
+                        PropHuntState.CurrentMode != MatchMode.GuessWho ||
+                        PropHuntState.GetRole(local) != PlayerRole.Hider ||
+                        !PropHuntState.IsAlive(local))
+                    {
+                        return;
+                    }
+
+                    PropHuntState.LocalGuessWhoVariantId = newVariantId;
+                    PropHuntState.LocalGuessWhoSwapCooldownRemaining = Mathf.Max(0f, cooldownSec);
+                    PropOrbitCameraPatches.ForceUnlockPositionForPull(local);
+                    CharacterSnapshotService.WarpPlayerImmediate(local, newPos + Vector3.up * 0.1f, local.transform.rotation);
+                    DisguiseVisualController.ApplyGuessWhoVariantVisual(local, newVariantId);
+                    HiderAbilityController.PlaySmokePuffAt(newPos);
+                    local.Message(
+                        MessageHud.MessageType.TopLeft,
+                        $"Body-Swapped into villager! ({cooldownSec:0.#}s cooldown)",
+                        0,
+                        null,
+                        false);
+                    break;
+                }
+
+                case ModeEventGuessWhoTaskReward:
+                {
+                    int completed = pkg.ReadInt();
+                    int total = pkg.ReadInt();
+                    float bonusScore = pkg.GetPos() < pkg.Size() ? pkg.ReadSingle() : 30f;
+
+                    PropHuntState.LocalGuessWhoTasksCompleted = completed;
+                    PropHuntState.LocalGuessWhoTasksTotal = total;
+                    PropHuntState.LocalSmokeCharges = Mathf.Min(MaxSmokeChargeCap, PropHuntState.LocalSmokeCharges + 1);
+                    AddLocalForsakenCharge(25f);
+                    local.Message(
+                        MessageHud.MessageType.TopLeft,
+                        $"Task Complete ({completed}/{total})! (+{bonusScore:0} pts, +1 Smoke Puff)",
+                        0,
+                        null,
+                        false);
+                    break;
+                }
                 case ModeEventRouletteMorph:
                 {
                     if (PropHuntState.IsActiveHunt &&
@@ -5361,6 +6219,12 @@ namespace ValheimPropHunt.Match
                     PropHuntState.SetDisguiseHash(local, 0);
                     PropHuntState.SetPositionLocked(local, false);
                     PropHuntState.SetHoverText(local, string.Empty);
+
+                    PropHuntState.LocalForsakenCharge = 0f;
+                    PropHuntState.LocalForsakenActiveRemaining = 0f;
+                    PropHuntState.LocalMeadBuffRemaining = 0f;
+                    PropHuntState.LocalMeadBuffLabel = string.Empty;
+                    PropHuntState.LocalMeadIsLightfoot = false;
 
                     HiderAbilityController.ResetLocalRoundCharges();
                     PropSampler.ResetCooldown();
@@ -5500,10 +6364,22 @@ namespace ValheimPropHunt.Match
                     float duration = pkg.GetPos() < pkg.Size()
                         ? pkg.ReadSingle()
                         : PropHuntConfig.EffectiveForsakenSurgeDurationSeconds;
+                    PlayerRole localRole = PropHuntState.GetRole(local);
                     PropHuntState.LocalForsakenCharge = 0f;
                     PropHuntState.LocalForsakenActiveRemaining = Mathf.Max(1f, duration);
-                    PlayGuardedLocalSfx(local.transform.position, "sfx_power_eikthyr", 4f);
-                    PropHuntHud.ShowCenterNotification($"EIKTHYR FORSAKEN SURGE! ({duration:0.#}s)");
+
+                    if (localRole == PlayerRole.Seeker)
+                    {
+                        PlayGuardedLocalSfxWithFallback(local.transform.position, "sfx_power_bonemass", "sfx_GP_Activation", 4f);
+                        PropHuntHud.ShowCenterNotification($"BONEMASS'S RESOLVE! ({duration:0.#}s)");
+                    }
+                    else
+                    {
+                        PlayGuardedLocalSfxWithFallback(local.transform.position, "sfx_power_eikthyr", "sfx_GP_Activation", 4f);
+                        PropHuntHud.ShowCenterNotification($"EIKTHYR'S BOLT! ({duration:0.#}s)");
+                    }
+
+                    HiderAbilityController.PlayLocalForsakenSurgeVfx(localRole);
                     break;
                 }
 
@@ -5878,12 +6754,16 @@ namespace ValheimPropHunt.Match
                                                 ? "ODIN'S STORM ROYALE! Hunt props as the storm ring closes in!"
                                                 : nextMode == MatchMode.WispHunt
                                                     ? "WISPLIGHT HUNT! Your Wisplight pierces the Mistlands shroud!"
-                                                    : "HUNT STARTED! Find and eliminate the disguised props!";
+                                                    : nextMode == MatchMode.GuessWho
+                                                        ? "GUESS WHO! Spot the impostor Hiders in the villager crowd — hitting innocents hurts 1.5x!"
+                                                        : "HUNT STARTED! Find and eliminate the disguised props!";
                             PropHuntHud.ShowCenterNotification(msg);
                         }
                         else if (currentRole == PlayerRole.Hider)
                         {
-                            if (PropHuntState.IsAlive(local) && PropHuntState.GetDisguiseHash(local) == 0)
+                            if (nextMode != MatchMode.GuessWho &&
+                                PropHuntState.IsAlive(local) &&
+                                PropHuntState.GetDisguiseHash(local) == 0)
                             {
                                 PropSampler.TryApplyFallbackDisguise(local);
                             }
@@ -5902,7 +6782,9 @@ namespace ValheimPropHunt.Match
                                                     ? "ODIN'S STORM ROYALE! Stay inside the shrinking lightning ring!"
                                                     : nextMode == MatchMode.WispHunt
                                                         ? "WISPLIGHT HUNT! Hide in the shroud — watch out for approaching Wisplights!"
-                                                        : "Seekers released! Stay hidden!";
+                                                        : nextMode == MatchMode.GuessWho
+                                                            ? "GUESS WHO! Blend into the crowd — [G] Body-Swap with NPCs, [E] complete glowing tasks!"
+                                                            : "Seekers released! Stay hidden!";
                             PropHuntHud.ShowCenterNotification(msg);
                         }
                     }
@@ -5922,6 +6804,7 @@ namespace ValheimPropHunt.Match
                 PropHuntState.IsLocalSpectatingLateJoin = false;
                 PropHuntState.SetCrossModActiveFlag(false);
                 PropHuntBotController.ClearClientBots();
+                GuessWhoNpcController.ClearClientVisuals();
                 SkyArenaManager.ClearOdinStormRingVisual();
                 SkyArenaManager.ClearWisplightShroudVisual();
                 SkyArenaManager.ClearOdinRavenVisuals();
@@ -5963,6 +6846,7 @@ namespace ValheimPropHunt.Match
             PropOrbitCameraPatches.ReleaseAllBodyLocks();
             HoverSpoofPatches.ClearAllSpoofProxies();
             PropHuntBotController.ClearClientBots();
+            GuessWhoNpcController.ClearClientVisuals();
             SkyArenaManager.ClearOdinStormRingVisual();
             SkyArenaManager.ClearWisplightShroudVisual();
             SkyArenaManager.ClearOdinRavenVisuals();
@@ -6038,6 +6922,7 @@ namespace ValheimPropHunt.Match
             DisguiseVisualController.ClearAllDisguises();
             PropColliderController.RestoreAllColliders();
             PropHuntBotController.ClearClientBots();
+            GuessWhoNpcController.ClearClientVisuals();
             SkyArenaManager.ClearOdinStormRingVisual();
             SkyArenaManager.ClearWisplightShroudVisual();
             SkyArenaManager.ClearOdinRavenVisuals();
@@ -6186,6 +7071,7 @@ namespace ValheimPropHunt.Match
                 case MatchMode.HunterRevenge:
                 case MatchMode.StormRoyale:
                 case MatchMode.WispHunt:
+                case MatchMode.GuessWho:
                     return (MatchMode)value;
                 default:
                     return MatchMode.Standard;

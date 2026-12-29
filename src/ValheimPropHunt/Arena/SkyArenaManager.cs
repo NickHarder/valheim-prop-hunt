@@ -91,6 +91,22 @@ namespace ValheimPropHunt.Arena
             "fermenter"
         };
 
+        private static readonly string[] TwistAndExpansionAuditPrefabs =
+        {
+            "vfx_GP_Eikthyr",
+            "vfx_GP_Bonemass",
+            "sfx_GP_Activation",
+            "sfx_power_eikthyr",
+            "sfx_potion_health_medium",
+            "vfx_portal",
+            "sfx_portal_pass",
+            "Hugin",
+            "Munin",
+            "portal_wood",
+            "vfx_ice_hit",
+            "Dverger"
+        };
+
         private static readonly List<ZDOID> ActiveDecoyZdoIds = new List<ZDOID>();
         private static readonly List<ZDOID> ActiveMimicZdoIds = new List<ZDOID>();
         private static readonly List<ZDOID> ActiveServerArenaZdoIds = new List<ZDOID>();
@@ -2246,6 +2262,17 @@ namespace ValheimPropHunt.Arena
                 }
             }
 
+            int twistsTotal = TwistAndExpansionAuditPrefabs.Length;
+            var missingTwists = new List<string>();
+            for (int i = 0; i < TwistAndExpansionAuditPrefabs.Length; i++)
+            {
+                string prefabName = TwistAndExpansionAuditPrefabs[i];
+                if (ZNetScene.instance.GetPrefab(prefabName) == null)
+                {
+                    missingTwists.Add(prefabName);
+                }
+            }
+
             int weaponTotal = 0;
             var missingWeapons = new List<string>();
             if (PropCatalog.VerifiedWeaponAndUtilityPrefabs != null)
@@ -2341,6 +2368,7 @@ namespace ValheimPropHunt.Arena
             sb.Append($"Structural {structuralTotal - missingStructural.Count}/{structuralTotal} OK, ");
             sb.Append($"Taunts {tauntTotal - missingTaunts.Count}/{tauntTotal} OK, ");
             sb.Append($"VFX {vfxTotal - missingVfx.Count}/{vfxTotal} OK, ");
+            sb.Append($"Twists {twistsTotal - missingTwists.Count}/{twistsTotal} OK, ");
             sb.Append($"Weapons {weaponTotal - missingWeapons.Count}/{weaponTotal} OK, ");
             sb.Append($"Blueprints {blueprintsChecked}/{BuiltInArenaNames.Length} checked, ");
             sb.Append($"CustomBlueprints {customBlueprintsChecked}/{customBlueprintsTotal} checked");
@@ -2349,6 +2377,7 @@ namespace ValheimPropHunt.Arena
                 missingStructural.Count == 0 &&
                 missingTaunts.Count == 0 &&
                 missingVfx.Count == 0 &&
+                missingTwists.Count == 0 &&
                 missingWeapons.Count == 0 &&
                 missingBlueprintPrefabs.Count == 0 &&
                 blueprintErrors.Count == 0 &&
@@ -2385,6 +2414,13 @@ namespace ValheimPropHunt.Arena
                 {
                     sb.Append(" VFX=[");
                     sb.Append(string.Join(", ", missingVfx));
+                    sb.Append(']');
+                }
+
+                if (missingTwists.Count > 0)
+                {
+                    sb.Append(" Twists=[");
+                    sb.Append(string.Join(", ", missingTwists));
                     sb.Append(']');
                 }
 
