@@ -61,6 +61,12 @@ namespace ValheimPropHunt.Core
         public static bool IsStormRingActive { get; set; }
         public static Vector3 StormRingCenter { get; set; } = Vector3.zero;
         public static float StormRingRadius { get; set; }
+        public static float LocalForsakenCharge { get; set; }
+        public static float LocalForsakenActiveRemaining { get; set; }
+        public static float LocalMeadBuffRemaining { get; set; }
+        public static string LocalMeadBuffLabel { get; set; } = string.Empty;
+        public static float LocalPortalCooldownRemaining { get; set; }
+        public static bool LocalMeadIsLightfoot { get; set; }
 
         public static void SetCrossModActiveFlag(bool active)
         {
@@ -409,6 +415,12 @@ namespace ValheimPropHunt.Core
             IsStormRingActive = false;
             StormRingCenter = Vector3.zero;
             StormRingRadius = 0f;
+            LocalForsakenCharge = 0f;
+            LocalForsakenActiveRemaining = 0f;
+            LocalMeadBuffRemaining = 0f;
+            LocalMeadBuffLabel = string.Empty;
+            LocalPortalCooldownRemaining = 0f;
+            LocalMeadIsLightfoot = false;
             SetCrossModActiveFlag(false);
             SyncedRolesByPlayerId.Clear();
 

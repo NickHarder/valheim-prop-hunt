@@ -24,6 +24,8 @@ namespace ValheimPropHunt.UI
         private static readonly Color PetrifiedHintColor = new Color(0.45f, 0.92f, 1.0f, 1f);
         private static readonly Color RescueHintColor = new Color(0.48f, 1.0f, 0.58f, 1f);
         private static readonly Color LateJoinBannerColor = new Color(0.96f, 0.88f, 0.66f, 0.96f);
+        private static readonly Color StatusPillGoldColor = new Color(1.0f, 0.88f, 0.36f, 1f);
+        private static readonly Color StatusPillCyanColor = new Color(0.55f, 0.94f, 1.0f, 1f);
 
         private static bool _initialized;
         private static bool _isHudHidden;
@@ -32,6 +34,8 @@ namespace ValheimPropHunt.UI
         private static Text _blindfoldText;
         private static GameObject _topBarObj;
         private static Text _topBarText;
+        private static GameObject _statusPillObj;
+        private static Text _statusPillText;
         private static GameObject _lateJoinBannerObj;
         private static Text _lateJoinBannerText;
         private static GameObject _controlsHintObj;
@@ -44,6 +48,7 @@ namespace ValheimPropHunt.UI
         private static readonly List<ScoreboardEntry> ScoreboardEntries = new List<ScoreboardEntry>();
         private static readonly StringBuilder BlindfoldSb = new StringBuilder(256);
         private static readonly StringBuilder TopBarSb = new StringBuilder(256);
+        private static readonly StringBuilder StatusPillSb = new StringBuilder(192);
         private static readonly StringBuilder LateJoinSb = new StringBuilder(96);
         private static readonly StringBuilder ControlsHintSb = new StringBuilder(320);
         private static readonly StringBuilder RoundBannerSb = new StringBuilder(384);
@@ -79,7 +84,18 @@ namespace ValheimPropHunt.UI
         private static string _cachedMenuKeyLabel;
         private static KeyCode _cachedScoreboardKey = KeyCode.None;
         private static string _cachedScoreboardKeyLabel;
+        private static KeyCode _cachedForsakenKey = KeyCode.None;
+        private static string _cachedForsakenKeyLabel;
         private static KeyCode _lastLateJoinMenuKey = KeyCode.None;
+
+        // Dirty-state caches for HUD status pill (Forsaken Surge / Mead Buff / Wisplight Shroud / Portal CD)
+        private static bool _lastPillWisp;
+        private static int _lastPillForsakenMode = -1; // 0=none, 1=charging, 2=ready, 3=active
+        private static int _lastPillForsakenValue = -1;
+        private static KeyCode _lastPillForsakenKey = KeyCode.None;
+        private static int _lastPillMeadTenths = -1;
+        private static bool _lastPillMeadIsLightfoot;
+        private static int _lastPillPortalSec = -1;
 
         // Dirty-state caches for HUD texts
         private static int _lastBlindfoldSec = -1;
@@ -270,6 +286,7 @@ namespace ValheimPropHunt.UI
             {
                 SetActiveSafe(_blindfoldObj, false);
                 SetActiveSafe(_topBarObj, false);
+                SetActiveSafe(_statusPillObj, false);
                 SetActiveSafe(_controlsHintObj, false);
                 SetActiveSafe(_roundBannerObj, false);
                 SetActiveSafe(_scoreboardObj, false);
@@ -519,6 +536,9 @@ namespace ValheimPropHunt.UI
                     _topBarText.text = TopBarSb.ToString();
                 }
             }
+
+            // 2b. Compact Twist Status Pill (Forsaken Surge, Mead Buff, Wisplight Shroud, Portal CD)
+            UpdateTwistStatusPill(phase, mode, local, localRole);
 
             // 3. Bottom-Left Hider / Seeker / Spectator Controls Hint
             KeyCode scoreboardKey = PropHuntConfig.ScoreboardKey != null ? PropHuntConfig.ScoreboardKey.Value : KeyCode.F3;
@@ -1006,7 +1026,7 @@ namespace ValheimPropHunt.UI
                 string menuKeyLabel = GetCachedKeyLabel(ref _cachedMenuKey, ref _cachedMenuKeyLabel, menuKey);
                 local.Message(
                     MessageHud.MessageType.TopLeft,
-                    $"Valheim Prop Hunt v1.2 ready! Press [{menuKeyLabel}] for Quick Start, Bots, Loadouts & Rules",
+                    $"Valheim Prop Hunt v1.4 ready! Press [{menuKeyLabel}] for Quick Start, Bots, Loadouts & Rules",
                     0,
                     null,
                     false);
@@ -1093,14 +1113,20 @@ namespace ValheimPropHunt.UI
 
             try
             {
+                GameObject instance = null;
                 ZNetView.m_forceDisableInit = true;
                 try
                 {
-                    UnityEngine.Object.Instantiate(prefab, position, Quaternion.identity);
+                    instance = UnityEngine.Object.Instantiate(prefab, position, Quaternion.identity);
                 }
                 finally
                 {
                     ZNetView.m_forceDisableInit = false;
+                }
+
+                if (instance != null)
+                {
+                    UnityEngine.Object.Destroy(instance, 5f);
                 }
             }
             catch (Exception ex)
@@ -1130,10 +1156,164 @@ namespace ValheimPropHunt.UI
             }
         }
 
+        private static void UpdateTwistStatusPill(PropHuntPhase phase, MatchMode mode, Player local, PlayerRole localRole)
+        {
+            if (_statusPillObj == null || _statusPillText == null)
+            {
+                return;
+            }
+
+            bool isActiveHunt = phase == PropHuntPhase.ActiveHunt;
+            bool isAliveCombatant = local != null &&
+                                    (localRole == PlayerRole.Hider || localRole == PlayerRole.Seeker) &&
+                                    PropHuntState.IsAlive(local);
+
+            bool showWisp = isActiveHunt && (PropHuntConfig.EffectiveWisplightActive || mode == MatchMode.WispHunt);
+
+            int forsakenMode = 0;
+            int forsakenVal = 0;
+            KeyCode forsakenKey = PropHuntConfig.ForsakenSurgeKey != null ? PropHuntConfig.ForsakenSurgeKey.Value : KeyCode.U;
+            if (isActiveHunt && isAliveCombatant && PropHuntConfig.EffectiveForsakenSurgesEnabled)
+            {
+                if (PropHuntState.LocalForsakenActiveRemaining > 0.05f)
+                {
+                    forsakenMode = 3;
+                    forsakenVal = Mathf.Max(1, Mathf.RoundToInt(PropHuntState.LocalForsakenActiveRemaining * 10f));
+                }
+                else if (PropHuntState.LocalForsakenCharge >= 99.5f)
+                {
+                    forsakenMode = 2;
+                    forsakenVal = 100;
+                }
+                else
+                {
+                    forsakenMode = 1;
+                    forsakenVal = Mathf.Clamp(Mathf.RoundToInt(PropHuntState.LocalForsakenCharge), 0, 99);
+                }
+            }
+
+            int meadTenths = (isActiveHunt && isAliveCombatant && PropHuntState.LocalMeadBuffRemaining > 0.05f)
+                ? Mathf.Max(1, Mathf.RoundToInt(PropHuntState.LocalMeadBuffRemaining * 10f))
+                : 0;
+            bool meadIsLightfoot = PropHuntState.LocalMeadIsLightfoot;
+
+            int portalSec = (isActiveHunt && isAliveCombatant && PropHuntState.LocalPortalCooldownRemaining > 0.5f)
+                ? Mathf.CeilToInt(PropHuntState.LocalPortalCooldownRemaining)
+                : 0;
+
+            bool anyVisible = showWisp || forsakenMode != 0 || meadTenths > 0 || portalSec > 0;
+            SetActiveSafe(_statusPillObj, anyVisible);
+            if (!anyVisible)
+            {
+                return;
+            }
+
+            Color targetColor = (forsakenMode == 2 || forsakenMode == 3)
+                ? StatusPillGoldColor
+                : StatusPillCyanColor;
+            if (_statusPillText.color != targetColor)
+            {
+                _statusPillText.color = targetColor;
+            }
+
+            if (_lastPillWisp == showWisp &&
+                _lastPillForsakenMode == forsakenMode &&
+                _lastPillForsakenValue == forsakenVal &&
+                _lastPillForsakenKey == forsakenKey &&
+                _lastPillMeadTenths == meadTenths &&
+                _lastPillMeadIsLightfoot == meadIsLightfoot &&
+                _lastPillPortalSec == portalSec)
+            {
+                return;
+            }
+
+            _lastPillWisp = showWisp;
+            _lastPillForsakenMode = forsakenMode;
+            _lastPillForsakenValue = forsakenVal;
+            _lastPillForsakenKey = forsakenKey;
+            _lastPillMeadTenths = meadTenths;
+            _lastPillMeadIsLightfoot = meadIsLightfoot;
+            _lastPillPortalSec = portalSec;
+
+            StatusPillSb.Clear();
+            bool hasSegment = false;
+
+            if (forsakenMode != 0)
+            {
+                if (forsakenMode == 3)
+                {
+                    StatusPillSb.Append("EIKTHYR ");
+                    AppendTenthsSeconds(StatusPillSb, forsakenVal);
+                }
+                else if (forsakenMode == 2)
+                {
+                    string keyStr = GetCachedKeyLabel(ref _cachedForsakenKey, ref _cachedForsakenKeyLabel, forsakenKey);
+                    StatusPillSb.Append('[');
+                    StatusPillSb.Append(keyStr);
+                    StatusPillSb.Append("] EIKTHYR READY!");
+                }
+                else
+                {
+                    StatusPillSb.Append("Forsaken: ");
+                    StatusPillSb.Append(forsakenVal);
+                    StatusPillSb.Append('%');
+                }
+
+                hasSegment = true;
+            }
+
+            if (meadTenths > 0)
+            {
+                if (hasSegment)
+                {
+                    StatusPillSb.Append("   |   ");
+                }
+
+                StatusPillSb.Append(meadIsLightfoot ? "Lightfoot Mead " : "Ratatosk Mead ");
+                AppendTenthsSeconds(StatusPillSb, meadTenths);
+                hasSegment = true;
+            }
+
+            if (showWisp)
+            {
+                if (hasSegment)
+                {
+                    StatusPillSb.Append("   |   ");
+                }
+
+                StatusPillSb.Append("Wisplight Shroud");
+                hasSegment = true;
+            }
+
+            if (portalSec > 0)
+            {
+                if (hasSegment)
+                {
+                    StatusPillSb.Append("   |   ");
+                }
+
+                StatusPillSb.Append("Portal CD: ");
+                StatusPillSb.Append(portalSec);
+                StatusPillSb.Append('s');
+            }
+
+            _statusPillText.text = StatusPillSb.ToString();
+        }
+
+        private static void AppendTenthsSeconds(StringBuilder sb, int tenths)
+        {
+            int safe = Math.Max(0, tenths);
+            sb.Append(safe / 10);
+            sb.Append('.');
+            sb.Append(safe % 10);
+            sb.Append('s');
+        }
+
         private static void HideAllPanels()
         {
             SetActiveSafe(_blindfoldObj, false);
             SetActiveSafe(_topBarObj, false);
+            SetActiveSafe(_statusPillObj, false);
             SetActiveSafe(_lateJoinBannerObj, false);
             SetActiveSafe(_controlsHintObj, false);
             SetActiveSafe(_roundBannerObj, false);
@@ -1211,6 +1391,14 @@ namespace ValheimPropHunt.UI
             _lastBannerSummary = null;
             _lastBannerVoteLine = null;
             _lastBannerSec = -1;
+
+            _lastPillWisp = false;
+            _lastPillForsakenMode = -1;
+            _lastPillForsakenValue = -1;
+            _lastPillForsakenKey = KeyCode.None;
+            _lastPillMeadTenths = -1;
+            _lastPillMeadIsLightfoot = false;
+            _lastPillPortalSec = -1;
         }
 
         private static void ResetCountdownTrackers()
@@ -1291,6 +1479,30 @@ namespace ValheimPropHunt.UI
             _topBarText.resizeTextForBestFit = true;
             _topBarText.resizeTextMinSize = 13;
             _topBarText.resizeTextMaxSize = 20;
+
+            // Compact top-center twist status pill (Forsaken Surge / Mead Buff / Wisplight Shroud)
+            _statusPillObj = CreatePanel(
+                "PropHuntStatusPill",
+                _rootObj.transform,
+                new Vector2(0.5f, 1f),
+                new Vector2(0.5f, 1f),
+                new Vector2(-460f, -84f),
+                new Vector2(460f, -56f),
+                new Color(0.05f, 0.06f, 0.10f, 0.72f));
+            _statusPillText = CreateTextElement(
+                "StatusPillText",
+                _statusPillObj.transform,
+                font,
+                15,
+                StatusPillCyanColor,
+                TextAnchor.MiddleCenter,
+                Vector2.zero,
+                Vector2.one,
+                new Vector2(10f, 2f),
+                new Vector2(-10f, -2f));
+            _statusPillText.resizeTextForBestFit = true;
+            _statusPillText.resizeTextMinSize = 11;
+            _statusPillText.resizeTextMaxSize = 15;
 
             // Subtle top-center pill for non-participating players when a match is in progress
             _lateJoinBannerObj = CreatePanel(
@@ -1408,6 +1620,8 @@ namespace ValheimPropHunt.UI
             _blindfoldText = null;
             _topBarObj = null;
             _topBarText = null;
+            _statusPillObj = null;
+            _statusPillText = null;
             _lateJoinBannerObj = null;
             _lateJoinBannerText = null;
             _controlsHintObj = null;
@@ -1560,18 +1774,67 @@ namespace ValheimPropHunt.UI
             for (int i = 0; i < ScoreboardEntries.Count; i++)
             {
                 ScoreboardEntry e = ScoreboardEntries[i];
-                string name = (e.PlayerName ?? "Viking").PadRight(22);
-                if (name.Length > 22)
-                {
-                    name = name.Substring(0, 22);
-                }
-
-                string role = PropHuntState.RoleToString(e.Role).PadRight(11);
-                string status = e.Alive ? "Alive" : "Out";
-                ScoreboardSb.AppendLine($"{name} {role} {e.Wins,4}  {e.Eliminations,5}  {e.SurvivalScore,5}  {status}");
+                AppendPaddedLeft(ScoreboardSb, e.PlayerName ?? "Viking", 22);
+                ScoreboardSb.Append(' ');
+                AppendPaddedLeft(ScoreboardSb, PropHuntState.RoleToString(e.Role), 11);
+                ScoreboardSb.Append(' ');
+                AppendPaddedIntRight(ScoreboardSb, e.Wins, 4);
+                ScoreboardSb.Append("  ");
+                AppendPaddedIntRight(ScoreboardSb, e.Eliminations, 5);
+                ScoreboardSb.Append("  ");
+                AppendPaddedIntRight(ScoreboardSb, e.SurvivalScore, 5);
+                ScoreboardSb.Append("  ");
+                ScoreboardSb.Append(e.Alive ? "Alive" : "Out");
+                ScoreboardSb.AppendLine();
             }
 
             return ScoreboardSb.ToString();
+        }
+
+        private static void AppendPaddedLeft(StringBuilder sb, string value, int width)
+        {
+            string text = value ?? string.Empty;
+            int copyLen = text.Length < width ? text.Length : width;
+            if (copyLen > 0)
+            {
+                sb.Append(text, 0, copyLen);
+            }
+
+            int pad = width - copyLen;
+            if (pad > 0)
+            {
+                sb.Append(' ', pad);
+            }
+        }
+
+        private static void AppendPaddedIntRight(StringBuilder sb, int value, int width)
+        {
+            int digits = CountIntDigits(value);
+            int pad = width - digits;
+            if (pad > 0)
+            {
+                sb.Append(' ', pad);
+            }
+
+            sb.Append(value);
+        }
+
+        private static int CountIntDigits(int value)
+        {
+            if (value == 0)
+            {
+                return 1;
+            }
+
+            int digits = value < 0 ? 1 : 0;
+            uint mag = value < 0 ? (uint)(-(long)value) : (uint)value;
+            while (mag > 0u)
+            {
+                mag /= 10u;
+                digits++;
+            }
+
+            return digits;
         }
 
         [HarmonyPatch(typeof(InventoryGui), nameof(InventoryGui.Show), new[] { typeof(Container), typeof(int) })]

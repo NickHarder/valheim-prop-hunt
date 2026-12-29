@@ -545,6 +545,37 @@ namespace ValheimPropHunt.Match
             }
         }
 
+        [HarmonyPatch(typeof(Game), nameof(Game.Logout))]
+        private static class GameLogoutRecoveryPatch
+        {
+            private static bool _didBypassSaveBlock;
+
+            [HarmonyPrefix]
+            private static void Prefix()
+            {
+                _didBypassSaveBlock = false;
+                CancelWarpHold();
+
+                Player local = Player.m_localPlayer;
+                if (local != null && HasActiveSnapshot)
+                {
+                    RestoreAndSaveOnDisconnect(local);
+                    StatNormalizationPatches.BypassSaveBlock = true;
+                    _didBypassSaveBlock = true;
+                }
+            }
+
+            [HarmonyFinalizer]
+            private static void Finalizer()
+            {
+                if (_didBypassSaveBlock)
+                {
+                    StatNormalizationPatches.BypassSaveBlock = false;
+                    _didBypassSaveBlock = false;
+                }
+            }
+        }
+
         [HarmonyPatch(typeof(Game), nameof(Game.Shutdown), new[] { typeof(bool) })]
         private static class GameShutdownRecoveryPatch
         {

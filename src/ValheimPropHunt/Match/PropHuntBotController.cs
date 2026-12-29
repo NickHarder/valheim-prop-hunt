@@ -68,6 +68,8 @@ namespace ValheimPropHunt.Match
         {
             public int BotId;
             public GameObject Root;
+            public Transform BodyPivot;
+            public Transform LeftArmPivot;
             public Transform SwordArmPivot;
             public Transform LeftLegPivot;
             public Transform RightLegPivot;
@@ -76,7 +78,9 @@ namespace ValheimPropHunt.Match
             public float TargetYaw;
             public float SwingTimer;
             public float StridePhase;
+            public float StunWobblePhase;
             public bool IsSlowed;
+            public bool IsStunned;
         }
 
         private sealed class ClientHiderBotVisual
@@ -84,8 +88,10 @@ namespace ValheimPropHunt.Match
             public int BotId;
             public int PropPrefabHash;
             public GameObject Root;
+            public Transform PropHolder;
             public Vector3 TargetPos;
             public float TargetYaw;
+            public float HopPhase;
         }
 
         private const float BaseSeekerSpeed = 5.8f;
@@ -137,6 +143,7 @@ namespace ValheimPropHunt.Match
         private static readonly List<BotDecoyInfo> TrackedDecoys = new List<BotDecoyInfo>(16);
         private static readonly Dictionary<int, ClientBotVisual> ClientVisuals = new Dictionary<int, ClientBotVisual>();
         private static readonly Dictionary<int, ClientHiderBotVisual> ClientHiderVisuals = new Dictionary<int, ClientHiderBotVisual>();
+        private static readonly HashSet<int> ScratchSeenBotIds = new HashSet<int>();
         private static readonly List<int> ScratchRemoveBotIds = new List<int>(8);
         private static readonly System.Random BotRng = new System.Random();
 
@@ -605,6 +612,68 @@ namespace ValheimPropHunt.Match
             }
         }
 
+        public static void AppendClientSeekerBotPositions(List<Vector3> targetList)
+        {
+            if (targetList == null)
+            {
+                return;
+            }
+
+            if (ZNet.instance != null && ZNet.instance.IsServer() && ServerBots.Count > 0)
+            {
+                for (int i = 0; i < ServerBots.Count; i++)
+                {
+                    targetList.Add(ServerBots[i].Position);
+                }
+
+                return;
+            }
+
+            foreach (ClientBotVisual vis in ClientVisuals.Values)
+            {
+                if (vis != null && vis.Root != null)
+                {
+                    targetList.Add(vis.Root.transform.position);
+                }
+            }
+        }
+
+        public static bool TryGetLatestDecoyPositionForOwner(long ownerPlayerId, out Vector3 pos)
+        {
+            pos = Vector3.zero;
+            if (ownerPlayerId == 0L || TrackedDecoys.Count == 0)
+            {
+                return false;
+            }
+
+            for (int i = TrackedDecoys.Count - 1; i >= 0; i--)
+            {
+                BotDecoyInfo info = TrackedDecoys[i];
+                if (info.OwnerPlayerId != ownerPlayerId)
+                {
+                    continue;
+                }
+
+                if (!info.ZdoId.IsNone() && ZDOMan.instance != null)
+                {
+                    ZDO zdo = ZDOMan.instance.GetZDO(info.ZdoId);
+                    if (zdo == null || !zdo.IsValid())
+                    {
+                        TrackedDecoys.RemoveAt(i);
+                        continue;
+                    }
+
+                    pos = zdo.GetPosition();
+                    return true;
+                }
+
+                pos = info.Position;
+                return true;
+            }
+
+            return false;
+        }
+
         public static void TickBotsServer(float dt, Vector3 arenaCenter, float arenaRadius)
         {
             if (ServerBots.Count == 0 || dt <= 0f)
@@ -782,6 +851,7 @@ namespace ValheimPropHunt.Match
                 pkg.Write(bot.Yaw);
                 pkg.Write(bot.SwingAnimTimer > 0f);
                 pkg.Write(now < bot.SlowUntilTime);
+                pkg.Write(now < bot.StunUntilTime);
             }
         }
 
@@ -799,7 +869,7 @@ namespace ValheimPropHunt.Match
                 return;
             }
 
-            var seenIds = new HashSet<int>();
+            ScratchSeenBotIds.Clear();
             for (int i = 0; i < count; i++)
             {
                 int botId = pkg.ReadInt();
@@ -807,8 +877,9 @@ namespace ValheimPropHunt.Match
                 float yaw = pkg.ReadSingle();
                 bool isSwinging = pkg.ReadBool();
                 bool isSlowed = pkg.GetPos() < pkg.Size() && pkg.ReadBool();
+                bool isStunned = pkg.GetPos() < pkg.Size() && pkg.ReadBool();
 
-                seenIds.Add(botId);
+                ScratchSeenBotIds.Add(botId);
                 if (!ClientVisuals.TryGetValue(botId, out ClientBotVisual vis) || vis.Root == null)
                 {
                     vis = CreateClientBotVisual(botId, pos, yaw);
@@ -818,6 +889,7 @@ namespace ValheimPropHunt.Match
                 vis.TargetPos = pos;
                 vis.TargetYaw = yaw;
                 vis.IsSlowed = isSlowed;
+                vis.IsStunned = isStunned;
                 if (isSwinging && vis.SwingTimer <= 0.05f)
                 {
                     vis.SwingTimer = SwingAnimDurationSec;
@@ -827,7 +899,7 @@ namespace ValheimPropHunt.Match
             ScratchRemoveBotIds.Clear();
             foreach (KeyValuePair<int, ClientBotVisual> kvp in ClientVisuals)
             {
-                if (!seenIds.Contains(kvp.Key))
+                if (!ScratchSeenBotIds.Contains(kvp.Key))
                 {
                     ScratchRemoveBotIds.Add(kvp.Key);
                 }
@@ -845,6 +917,7 @@ namespace ValheimPropHunt.Match
             }
 
             ScratchRemoveBotIds.Clear();
+            ScratchSeenBotIds.Clear();
         }
 
         public static void TickClientVisuals(float dt)
@@ -862,11 +935,31 @@ namespace ValheimPropHunt.Match
                     continue;
                 }
 
-                Vector3 nextHiderPos = Vector3.Lerp(hvis.Root.transform.position, hvis.TargetPos, lerpFactor);
+                Vector3 prevHiderPos = hvis.Root.transform.position;
+                Vector3 nextHiderPos = Vector3.Lerp(prevHiderPos, hvis.TargetPos, lerpFactor);
                 hvis.Root.transform.position = nextHiderPos;
                 float currentHiderYaw = hvis.Root.transform.eulerAngles.y;
                 float nextHiderYaw = Mathf.LerpAngle(currentHiderYaw, hvis.TargetYaw, lerpFactor);
                 hvis.Root.transform.rotation = Quaternion.Euler(0f, nextHiderYaw, 0f);
+
+                if (hvis.PropHolder != null)
+                {
+                    float hiderHorizSpeed = new Vector3(nextHiderPos.x - prevHiderPos.x, 0f, nextHiderPos.z - prevHiderPos.z).magnitude / Mathf.Max(0.001f, dt);
+                    if (hiderHorizSpeed > 0.30f)
+                    {
+                        hvis.HopPhase += dt * Mathf.Clamp(hiderHorizSpeed * 2.6f, 6f, 16f);
+                        float hopY = Mathf.Abs(Mathf.Sin(hvis.HopPhase)) * 0.08f;
+                        float tiltZ = Mathf.Sin(hvis.HopPhase) * 6.5f;
+                        hvis.PropHolder.localPosition = new Vector3(0f, hopY, 0f);
+                        hvis.PropHolder.localRotation = Quaternion.Euler(0f, 0f, tiltZ);
+                    }
+                    else
+                    {
+                        hvis.HopPhase = 0f;
+                        hvis.PropHolder.localPosition = Vector3.zero;
+                        hvis.PropHolder.localRotation = Quaternion.identity;
+                    }
+                }
             }
 
             foreach (ClientBotVisual vis in ClientVisuals.Values)
@@ -885,39 +978,86 @@ namespace ValheimPropHunt.Match
                 vis.Root.transform.rotation = Quaternion.Euler(0f, nextYaw, 0f);
 
                 float horizSpeed = (new Vector3(nextPos.x - prevPos.x, 0f, nextPos.z - prevPos.z).magnitude) / Mathf.Max(0.001f, dt);
-                if (horizSpeed > 0.25f)
+                if (vis.IsStunned)
                 {
-                    vis.StridePhase += dt * Mathf.Clamp(horizSpeed * 2.2f, 4f, 14f);
+                    vis.StunWobblePhase += dt * 11f;
+                    float wobbleZ = Mathf.Sin(vis.StunWobblePhase) * 8f;
+                    if (vis.BodyPivot != null)
+                    {
+                        vis.BodyPivot.localPosition = Vector3.zero;
+                        vis.BodyPivot.localRotation = Quaternion.Euler(22f, 0f, wobbleZ);
+                    }
+
+                    if (vis.LeftLegPivot != null)
+                    {
+                        vis.LeftLegPivot.localRotation = Quaternion.Euler(-10f, 0f, 0f);
+                    }
+
+                    if (vis.RightLegPivot != null)
+                    {
+                        vis.RightLegPivot.localRotation = Quaternion.Euler(10f, 0f, 0f);
+                    }
+
+                    if (vis.LeftArmPivot != null)
+                    {
+                        vis.LeftArmPivot.localRotation = Quaternion.Euler(-35f + wobbleZ * 1.5f, 0f, 0f);
+                    }
+
+                    if (vis.SwordArmPivot != null)
+                    {
+                        vis.SwordArmPivot.localRotation = Quaternion.Euler(-35f - wobbleZ * 1.5f, 0f, 0f);
+                    }
                 }
                 else
                 {
-                    vis.StridePhase = Mathf.Lerp(vis.StridePhase, 0f, dt * 6f);
-                }
-
-                float legAngle = horizSpeed > 0.25f ? Mathf.Sin(vis.StridePhase) * 32f : 0f;
-                if (vis.LeftLegPivot != null)
-                {
-                    vis.LeftLegPivot.localRotation = Quaternion.Euler(legAngle, 0f, 0f);
-                }
-
-                if (vis.RightLegPivot != null)
-                {
-                    vis.RightLegPivot.localRotation = Quaternion.Euler(-legAngle, 0f, 0f);
-                }
-
-                if (vis.SwordArmPivot != null)
-                {
-                    if (vis.SwingTimer > 0f)
+                    vis.StunWobblePhase = 0f;
+                    if (horizSpeed > 0.25f)
                     {
-                        vis.SwingTimer = Mathf.Max(0f, vis.SwingTimer - dt);
-                        float t = 1f - (vis.SwingTimer / SwingAnimDurationSec);
-                        float swingPitch = Mathf.Sin(t * Mathf.PI) * 105f - 20f;
-                        vis.SwordArmPivot.localRotation = Quaternion.Euler(swingPitch, 0f, 0f);
+                        vis.StridePhase += dt * Mathf.Clamp(horizSpeed * 2.2f, 4f, 14f);
                     }
                     else
                     {
-                        float idleAngle = -12f + Mathf.Sin(vis.StridePhase) * 10f;
-                        vis.SwordArmPivot.localRotation = Quaternion.Euler(idleAngle, 0f, 0f);
+                        vis.StridePhase = Mathf.Lerp(vis.StridePhase, 0f, dt * 6f);
+                    }
+
+                    float bobY = horizSpeed > 0.25f ? Mathf.Abs(Mathf.Sin(vis.StridePhase)) * 0.06f : 0f;
+                    if (vis.BodyPivot != null)
+                    {
+                        vis.BodyPivot.localPosition = new Vector3(0f, bobY, 0f);
+                        vis.BodyPivot.localRotation = Quaternion.identity;
+                    }
+
+                    float legAngle = horizSpeed > 0.25f ? Mathf.Sin(vis.StridePhase) * 32f : 0f;
+                    if (vis.LeftLegPivot != null)
+                    {
+                        vis.LeftLegPivot.localRotation = Quaternion.Euler(legAngle, 0f, 0f);
+                    }
+
+                    if (vis.RightLegPivot != null)
+                    {
+                        vis.RightLegPivot.localRotation = Quaternion.Euler(-legAngle, 0f, 0f);
+                    }
+
+                    if (vis.LeftArmPivot != null)
+                    {
+                        float leftArmAngle = horizSpeed > 0.25f ? -Mathf.Sin(vis.StridePhase) * 28f : 0f;
+                        vis.LeftArmPivot.localRotation = Quaternion.Euler(leftArmAngle, 0f, 0f);
+                    }
+
+                    if (vis.SwordArmPivot != null)
+                    {
+                        if (vis.SwingTimer > 0f)
+                        {
+                            vis.SwingTimer = Mathf.Max(0f, vis.SwingTimer - dt);
+                            float t = 1f - (vis.SwingTimer / SwingAnimDurationSec);
+                            float swingPitch = Mathf.Sin(t * Mathf.PI) * 105f - 20f;
+                            vis.SwordArmPivot.localRotation = Quaternion.Euler(swingPitch, 0f, 0f);
+                        }
+                        else
+                        {
+                            float idleAngle = -12f + Mathf.Sin(vis.StridePhase) * 10f;
+                            vis.SwordArmPivot.localRotation = Quaternion.Euler(idleAngle, 0f, 0f);
+                        }
                     }
                 }
 
@@ -975,7 +1115,7 @@ namespace ValheimPropHunt.Match
                 return;
             }
 
-            var seenIds = new HashSet<int>();
+            ScratchSeenBotIds.Clear();
             for (int i = 0; i < count; i++)
             {
                 int botId = pkg.ReadInt();
@@ -983,7 +1123,7 @@ namespace ValheimPropHunt.Match
                 Vector3 pos = pkg.ReadVector3();
                 float yaw = pkg.ReadSingle();
 
-                seenIds.Add(botId);
+                ScratchSeenBotIds.Add(botId);
                 if (!ClientHiderVisuals.TryGetValue(botId, out ClientHiderBotVisual vis) ||
                     vis == null ||
                     vis.Root == null ||
@@ -1005,7 +1145,7 @@ namespace ValheimPropHunt.Match
             ScratchRemoveBotIds.Clear();
             foreach (KeyValuePair<int, ClientHiderBotVisual> kvp in ClientHiderVisuals)
             {
-                if (!seenIds.Contains(kvp.Key))
+                if (!ScratchSeenBotIds.Contains(kvp.Key))
                 {
                     ScratchRemoveBotIds.Add(kvp.Key);
                 }
@@ -1023,6 +1163,7 @@ namespace ValheimPropHunt.Match
             }
 
             ScratchRemoveBotIds.Clear();
+            ScratchSeenBotIds.Clear();
         }
 
         public static bool TryFindClientHiderBotNear(Vector3 hitPos, float radius, out int botId, out Vector3 botPos)
@@ -1123,55 +1264,54 @@ namespace ValheimPropHunt.Match
 
             bool periodicTrigger = _practiceFleeTimer >= PracticeMimicPeriodicFleeSec;
             bool proximityTrigger = false;
-
-            if (!SkyArenaManager.TryGetRandomDecoyPosition(out Vector3 candidatePos))
-            {
-                return;
-            }
-
-            if (hasSeekerPos && _practiceProximityCooldown <= 0f &&
-                HorizontalDistSq(seekerPos, candidatePos) <= PracticeMimicProximityFleeRadiusSq)
-            {
-                proximityTrigger = true;
-            }
-
-            if (!periodicTrigger && !proximityTrigger)
-            {
-                return;
-            }
-
-            // Locate the loaded practice decoy ZDO near candidatePos without creating any new ZDOs
             ZDO targetZdo = null;
-            ZNetView targetView = null;
-            float bestDistSq = 1.5f * 1.5f;
+            GameObject targetInstance = null;
 
-            Dictionary<ZDO, ZNetView> instances = ZNetScene.instance.m_instances;
-            if (instances != null)
+            int maxSlots = Math.Max(6, PropHuntState.DecoysTotal);
+            int validFoundCount = 0;
+            ZDOID periodicZdoId = ZDOID.None;
+            GameObject periodicInst = null;
+
+            for (int i = 0; i < maxSlots; i++)
             {
-                foreach (KeyValuePair<ZDO, ZNetView> kvp in instances)
+                if (!SkyArenaManager.TryGetPracticeDecoyInstance(i, out ZDOID candidateZdoId, out GameObject candidateInst) ||
+                    candidateZdoId.IsNone() ||
+                    candidateInst == null)
                 {
-                    ZDO zdo = kvp.Key;
-                    if (zdo == null || !zdo.IsValid())
-                    {
-                        continue;
-                    }
+                    continue;
+                }
 
-                    if (!PropWhitelist.IsWhitelisted(zdo.GetPrefab()))
-                    {
-                        continue;
-                    }
+                validFoundCount++;
+                if (hasSeekerPos &&
+                    _practiceProximityCooldown <= 0f &&
+                    !proximityTrigger &&
+                    HorizontalDistSq(seekerPos, candidateInst.transform.position) <= PracticeMimicProximityFleeRadiusSq)
+                {
+                    proximityTrigger = true;
+                    targetZdo = ZDOMan.instance.GetZDO(candidateZdoId);
+                    targetInstance = candidateInst;
+                    break;
+                }
 
-                    float dSq = (zdo.GetPosition() - candidatePos).sqrMagnitude;
-                    if (dSq < bestDistSq)
-                    {
-                        bestDistSq = dSq;
-                        targetZdo = zdo;
-                        targetView = kvp.Value;
-                    }
+                if (periodicTrigger && BotRng.Next(0, validFoundCount) == 0)
+                {
+                    periodicZdoId = candidateZdoId;
+                    periodicInst = candidateInst;
                 }
             }
 
-            if (targetZdo == null)
+            if (!proximityTrigger)
+            {
+                if (!periodicTrigger || periodicZdoId.IsNone() || periodicInst == null)
+                {
+                    return;
+                }
+
+                targetZdo = ZDOMan.instance.GetZDO(periodicZdoId);
+                targetInstance = periodicInst;
+            }
+
+            if (targetZdo == null || !targetZdo.IsValid())
             {
                 return;
             }
@@ -1193,9 +1333,9 @@ namespace ValheimPropHunt.Match
             newPos = SnapToArenaFloor(newPos, arenaCenter.y);
             targetZdo.SetOwner(ZDOMan.GetSessionID());
             targetZdo.SetPosition(newPos);
-            if (targetView != null)
+            if (targetInstance != null)
             {
-                targetView.transform.position = newPos;
+                targetInstance.transform.position = newPos;
             }
 
             _practiceFleeTimer = 0f;
@@ -1319,6 +1459,26 @@ namespace ValheimPropHunt.Match
             _matVisor = CreateMaterial(shader, new Color(1.0f, 0.82f, 0.25f, 1f));
         }
 
+        public static void DestroyMaterials()
+        {
+            DestroyMaterial(ref _matCloakNormal);
+            DestroyMaterial(ref _matCloakSlowed);
+            DestroyMaterial(ref _matArmor);
+            DestroyMaterial(ref _matSkin);
+            DestroyMaterial(ref _matBlade);
+            DestroyMaterial(ref _matHorn);
+            DestroyMaterial(ref _matVisor);
+        }
+
+        private static void DestroyMaterial(ref Material mat)
+        {
+            if (mat != null)
+            {
+                UnityEngine.Object.Destroy(mat);
+                mat = null;
+            }
+        }
+
         private static Material CreateMaterial(Shader shader, Color color)
         {
             var mat = shader != null ? new Material(shader) : new Material(Shader.Find("Hidden/Internal-Colored"));
@@ -1333,39 +1493,47 @@ namespace ValheimPropHunt.Match
             var root = new GameObject($"PH_BotSeeker_{botId}");
             root.transform.SetPositionAndRotation(pos, Quaternion.Euler(0f, yaw, 0f));
 
+            var bodyPivot = new GameObject("BodyPivot");
+            bodyPivot.transform.SetParent(root.transform, false);
+            bodyPivot.transform.localPosition = Vector3.zero;
+            bodyPivot.transform.localRotation = Quaternion.identity;
+
             // Torso & red seeker cloak
-            GameObject torso = CreateVisualPart(PrimitiveType.Cube, "Torso", root.transform, new Vector3(0f, 1.05f, 0f), new Vector3(0.56f, 0.72f, 0.34f), _matArmor);
+            GameObject torso = CreateVisualPart(PrimitiveType.Cube, "Torso", bodyPivot.transform, new Vector3(0f, 1.05f, 0f), new Vector3(0.56f, 0.72f, 0.34f), _matArmor);
             _ = torso;
-            GameObject cloak = CreateVisualPart(PrimitiveType.Cube, "SeekerCloak", root.transform, new Vector3(0f, 0.98f, -0.20f), new Vector3(0.62f, 0.95f, 0.08f), _matCloakNormal);
+            GameObject cloak = CreateVisualPart(PrimitiveType.Cube, "SeekerCloak", bodyPivot.transform, new Vector3(0f, 0.98f, -0.20f), new Vector3(0.62f, 0.95f, 0.08f), _matCloakNormal);
             Renderer cloakRenderer = cloak.GetComponent<Renderer>();
 
             // Head, Viking helmet, visor & horns
-            CreateVisualPart(PrimitiveType.Sphere, "Head", root.transform, new Vector3(0f, 1.60f, 0f), new Vector3(0.36f, 0.36f, 0.36f), _matSkin);
-            CreateVisualPart(PrimitiveType.Sphere, "Helmet", root.transform, new Vector3(0f, 1.68f, 0f), new Vector3(0.42f, 0.28f, 0.42f), _matArmor);
-            CreateVisualPart(PrimitiveType.Cube, "Visor", root.transform, new Vector3(0f, 1.60f, 0.16f), new Vector3(0.24f, 0.07f, 0.06f), _matVisor);
+            CreateVisualPart(PrimitiveType.Sphere, "Head", bodyPivot.transform, new Vector3(0f, 1.60f, 0f), new Vector3(0.36f, 0.36f, 0.36f), _matSkin);
+            CreateVisualPart(PrimitiveType.Sphere, "Helmet", bodyPivot.transform, new Vector3(0f, 1.68f, 0f), new Vector3(0.42f, 0.28f, 0.42f), _matArmor);
+            CreateVisualPart(PrimitiveType.Cube, "Visor", bodyPivot.transform, new Vector3(0f, 1.60f, 0.16f), new Vector3(0.24f, 0.07f, 0.06f), _matVisor);
 
-            GameObject leftHorn = CreateVisualPart(PrimitiveType.Cylinder, "LeftHorn", root.transform, new Vector3(-0.24f, 1.78f, 0f), new Vector3(0.06f, 0.16f, 0.06f), _matHorn);
+            GameObject leftHorn = CreateVisualPart(PrimitiveType.Cylinder, "LeftHorn", bodyPivot.transform, new Vector3(-0.24f, 1.78f, 0f), new Vector3(0.06f, 0.16f, 0.06f), _matHorn);
             leftHorn.transform.localRotation = Quaternion.Euler(0f, 0f, 38f);
-            GameObject rightHorn = CreateVisualPart(PrimitiveType.Cylinder, "RightHorn", root.transform, new Vector3(0.24f, 1.78f, 0f), new Vector3(0.06f, 0.16f, 0.06f), _matHorn);
+            GameObject rightHorn = CreateVisualPart(PrimitiveType.Cylinder, "RightHorn", bodyPivot.transform, new Vector3(0.24f, 1.78f, 0f), new Vector3(0.06f, 0.16f, 0.06f), _matHorn);
             rightHorn.transform.localRotation = Quaternion.Euler(0f, 0f, -38f);
 
             // Animated Legs
             var leftLegPivot = new GameObject("LeftLegPivot");
-            leftLegPivot.transform.SetParent(root.transform, false);
+            leftLegPivot.transform.SetParent(bodyPivot.transform, false);
             leftLegPivot.transform.localPosition = new Vector3(-0.15f, 0.68f, 0f);
             CreateVisualPart(PrimitiveType.Capsule, "LeftLeg", leftLegPivot.transform, new Vector3(0f, -0.34f, 0f), new Vector3(0.18f, 0.34f, 0.18f), _matArmor);
 
             var rightLegPivot = new GameObject("RightLegPivot");
-            rightLegPivot.transform.SetParent(root.transform, false);
+            rightLegPivot.transform.SetParent(bodyPivot.transform, false);
             rightLegPivot.transform.localPosition = new Vector3(0.15f, 0.68f, 0f);
             CreateVisualPart(PrimitiveType.Capsule, "RightLeg", rightLegPivot.transform, new Vector3(0f, -0.34f, 0f), new Vector3(0.18f, 0.34f, 0.18f), _matArmor);
 
-            // Left arm
-            CreateVisualPart(PrimitiveType.Capsule, "LeftArm", root.transform, new Vector3(-0.36f, 1.05f, 0f), new Vector3(0.15f, 0.32f, 0.15f), _matArmor);
+            // Animated Left Arm (counter-swing pivot)
+            var leftArmPivot = new GameObject("LeftArmPivot");
+            leftArmPivot.transform.SetParent(bodyPivot.transform, false);
+            leftArmPivot.transform.localPosition = new Vector3(-0.36f, 1.32f, 0f);
+            CreateVisualPart(PrimitiveType.Capsule, "LeftArm", leftArmPivot.transform, new Vector3(0f, -0.27f, 0f), new Vector3(0.15f, 0.32f, 0.15f), _matArmor);
 
             // Swinging Right Sword Arm
             var swordArmPivot = new GameObject("SwordArmPivot");
-            swordArmPivot.transform.SetParent(root.transform, false);
+            swordArmPivot.transform.SetParent(bodyPivot.transform, false);
             swordArmPivot.transform.localPosition = new Vector3(0.36f, 1.32f, 0f);
             CreateVisualPart(PrimitiveType.Capsule, "RightArm", swordArmPivot.transform, new Vector3(0f, -0.26f, 0.06f), new Vector3(0.15f, 0.28f, 0.15f), _matArmor);
             CreateVisualPart(PrimitiveType.Cube, "SwordHilt", swordArmPivot.transform, new Vector3(0f, -0.46f, 0.22f), new Vector3(0.22f, 0.06f, 0.06f), _matArmor);
@@ -1375,6 +1543,8 @@ namespace ValheimPropHunt.Match
             {
                 BotId = botId,
                 Root = root,
+                BodyPivot = bodyPivot.transform,
+                LeftArmPivot = leftArmPivot.transform,
                 SwordArmPivot = swordArmPivot.transform,
                 LeftLegPivot = leftLegPivot.transform,
                 RightLegPivot = rightLegPivot.transform,
@@ -1383,7 +1553,9 @@ namespace ValheimPropHunt.Match
                 TargetYaw = yaw,
                 SwingTimer = 0f,
                 StridePhase = 0f,
-                IsSlowed = false
+                StunWobblePhase = 0f,
+                IsSlowed = false,
+                IsStunned = false
             };
         }
 
@@ -1453,8 +1625,10 @@ namespace ValheimPropHunt.Match
                 BotId = botId,
                 PropPrefabHash = propPrefabHash,
                 Root = root,
+                PropHolder = holder.transform,
                 TargetPos = pos,
-                TargetYaw = yaw
+                TargetYaw = yaw,
+                HopPhase = 0f
             };
         }
 

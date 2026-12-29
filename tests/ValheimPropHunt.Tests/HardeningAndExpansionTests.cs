@@ -76,6 +76,11 @@ namespace ValheimPropHunt.Tests
         [InlineData("Odin's Storm", MatchMode.StormRoyale)]
         [InlineData("odinstorm", MatchMode.StormRoyale)]
         [InlineData("storm", MatchMode.StormRoyale)]
+        [InlineData("WispHunt", MatchMode.WispHunt)]
+        [InlineData("Wisplight Hunt", MatchMode.WispHunt)]
+        [InlineData("wisplight", MatchMode.WispHunt)]
+        [InlineData("shroud", MatchMode.WispHunt)]
+        [InlineData("10", MatchMode.WispHunt)]
         public void PropCatalog_TryParseCompetitiveMode_ParsesValidTokensAndNumbers(string raw, MatchMode expected)
         {
             Assert.True(PropCatalog.TryParseCompetitiveMode(raw, out MatchMode parsed));
@@ -305,6 +310,18 @@ namespace ValheimPropHunt.Tests
         }
 
         [Fact]
+        public void PropCatalog_GetModeDescription_ReturnsNonEmptyDistinctDescriptionForWispHunt()
+        {
+            string wispDesc = PropCatalog.GetModeDescription(MatchMode.WispHunt);
+            string standardDesc = PropCatalog.GetModeDescription(MatchMode.Standard);
+            string stormDesc = PropCatalog.GetModeDescription(MatchMode.StormRoyale);
+
+            Assert.False(string.IsNullOrWhiteSpace(wispDesc));
+            Assert.NotEqual(wispDesc.Trim(), standardDesc.Trim(), StringComparer.OrdinalIgnoreCase);
+            Assert.NotEqual(wispDesc.Trim(), stormDesc.Trim(), StringComparer.OrdinalIgnoreCase);
+        }
+
+        [Fact]
         public void PropCatalog_ComputeOdinStormRadius_InterpolatesLinearlyAndClampsEdgesSafely()
         {
             const float stormStartSeconds = 60f;
@@ -394,6 +411,25 @@ namespace ValheimPropHunt.Tests
 
             Assert.Equal(expectedAnkleBiter, values.AnkleBiterEnabled);
             Assert.Equal(expectedOdinStormRing, values.OdinStormRingEnabled);
+        }
+
+        [Theory]
+        [InlineData(RulePreset.Classic, false, false, false)]
+        [InlineData(RulePreset.PartyChaos, true, true, true)]
+        [InlineData(RulePreset.Hardcore, false, false, false)]
+        [InlineData(RulePreset.NightHunt, true, false, false)]
+        [InlineData(RulePreset.TinyTerror, false, false, false)]
+        public void PropCatalog_RulePresets_ExposeExpectedV140OdinRavensForsakenSurgesAndPortalsDefaults(
+            RulePreset preset,
+            bool expectedOdinRavens,
+            bool expectedForsakenSurges,
+            bool expectedArenaPortalsAndMead)
+        {
+            RulePresetValues values = PropCatalog.GetRulePresetValues(preset);
+
+            Assert.Equal(expectedOdinRavens, values.OdinRavensEnabled);
+            Assert.Equal(expectedForsakenSurges, values.ForsakenSurgesEnabled);
+            Assert.Equal(expectedArenaPortalsAndMead, values.ArenaPortalsAndMeadEnabled);
         }
 
         // -----------------------------------------------------------------
@@ -685,6 +721,101 @@ namespace ValheimPropHunt.Tests
             Assert.DoesNotContain(
                 engine.BuildPartyAwards(),
                 a => a.Contains("Ankle Breaker", StringComparison.OrdinalIgnoreCase));
+        }
+
+        // -----------------------------------------------------------------
+        // MatchSessionEngine: v1.4.0 Disconnect/Reconnect, PreHide Abort,
+        // Disguise Name Sanitization, and TagSwap Range Hardening
+        // -----------------------------------------------------------------
+
+        [Fact]
+        public void MatchSessionEngine_MarkDisconnectedAndReconnect_RebindsPeerUidAndClearsFlag()
+        {
+            var engine = new MatchSessionEngine();
+            engine.AssignRoles(MakePlayers(3), MatchMode.Standard, new Random(1401));
+
+            MatchParticipant remote = engine.Participants.First(p => p.PeerUid != 0L);
+            long originalPeerUid = remote.PeerUid;
+            long reconnectedPeerUid = originalPeerUid + 50000L;
+            int participantCount = engine.Participants.Count;
+
+            Assert.False(remote.IsDisconnected);
+            Assert.True(engine.MarkDisconnected(originalPeerUid));
+            Assert.True(remote.IsDisconnected);
+            Assert.False(remote.Alive);
+            Assert.Equal(PlayerRole.Spectator, remote.Role);
+
+            // Reconnecting with the same PlayerId and a new PeerUid re-binds PeerUid and clears IsDisconnected
+            engine.AddLateSpectator(reconnectedPeerUid, remote.PlayerId, remote.PlayerName);
+
+            Assert.Equal(participantCount, engine.Participants.Count);
+            Assert.Equal(reconnectedPeerUid, remote.PeerUid);
+            Assert.False(remote.IsDisconnected);
+            Assert.Equal(PlayerRole.Spectator, remote.Role);
+        }
+
+        [Fact]
+        public void MatchSessionEngine_ShouldAbortPreHideForDisconnects_DetectsEmptyTeamWithoutBots()
+        {
+            // Case 1: All Seekers disconnect during PreHide with 0 bots
+            var seekerDropEngine = new MatchSessionEngine();
+            seekerDropEngine.AssignRoles(MakePlayers(3), MatchMode.Standard, new Random(1402));
+            Assert.False(seekerDropEngine.ShouldAbortPreHideForDisconnects(PropHuntPhase.PreHide, MatchMode.Standard, 0, 0));
+
+            foreach (MatchParticipant seeker in seekerDropEngine.Participants.Where(p => p.Role == PlayerRole.Seeker).ToList())
+            {
+                seekerDropEngine.MarkDisconnected(seeker.PeerUid);
+            }
+
+            Assert.True(seekerDropEngine.ShouldAbortPreHideForDisconnects(PropHuntPhase.PreHide, MatchMode.Standard, 0, 0));
+            Assert.False(seekerDropEngine.ShouldAbortPreHideForDisconnects(PropHuntPhase.PreHide, MatchMode.Standard, 1, 0));
+
+            // Case 2: All Hiders disconnect during PreHide with 0 bots
+            var hiderDropEngine = new MatchSessionEngine();
+            hiderDropEngine.AssignRoles(MakePlayers(3), MatchMode.Standard, new Random(1403));
+            Assert.False(hiderDropEngine.ShouldAbortPreHideForDisconnects(PropHuntPhase.PreHide, MatchMode.Standard, 0, 0));
+
+            foreach (MatchParticipant hider in hiderDropEngine.Participants.Where(p => p.Role == PlayerRole.Hider).ToList())
+            {
+                hiderDropEngine.MarkDisconnected(hider.PeerUid);
+            }
+
+            Assert.True(hiderDropEngine.ShouldAbortPreHideForDisconnects(PropHuntPhase.PreHide, MatchMode.Standard, 0, 0));
+            Assert.False(hiderDropEngine.ShouldAbortPreHideForDisconnects(PropHuntPhase.PreHide, MatchMode.Standard, 0, 1));
+        }
+
+        [Fact]
+        public void MatchSessionEngine_SanitizeDisguiseName_ClampsLengthAndStripsMarkupAndNewlines()
+        {
+            Assert.Equal(string.Empty, MatchSessionEngine.SanitizeDisguiseName(null!));
+            Assert.Equal(string.Empty, MatchSessionEngine.SanitizeDisguiseName(string.Empty));
+            Assert.Equal("piece_chair", MatchSessionEngine.SanitizeDisguiseName("piece_chair"));
+
+            string dirty = "<color=red>Oak\r\nTable</color>";
+            string cleaned = MatchSessionEngine.SanitizeDisguiseName(dirty);
+            Assert.DoesNotContain("<", cleaned);
+            Assert.DoesNotContain(">", cleaned);
+            Assert.DoesNotContain("\r", cleaned);
+            Assert.DoesNotContain("\n", cleaned);
+
+            string overlong = new string('A', 80);
+            string clamped = MatchSessionEngine.SanitizeDisguiseName(overlong);
+            Assert.Equal(48, clamped.Length);
+        }
+
+        [Theory]
+        [InlineData(0f, true)]
+        [InlineData(4.5f, true)]
+        [InlineData(9.5f, true)]
+        [InlineData(-1f, false)]
+        [InlineData(12f, false)]
+        [InlineData(float.NaN, false)]
+        [InlineData(float.PositiveInfinity, false)]
+        public void MatchSessionEngine_IsTagSwapRangeValid_AcceptsZeroToNinePointFiveAndRejectsOutOfRange(
+            float distanceMeters,
+            bool expectedValid)
+        {
+            Assert.Equal(expectedValid, MatchSessionEngine.IsTagSwapRangeValid(distanceMeters));
         }
     }
 }

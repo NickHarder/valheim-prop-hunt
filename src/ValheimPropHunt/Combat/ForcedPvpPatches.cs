@@ -28,8 +28,11 @@ namespace ValheimPropHunt.Combat
         private const float AnkleBiterTripPushForce = 12f;
         private const float EchoVeryCloseDistance = 8f;
         private const float EchoNearbyDistance = 18f;
+        private const float BonemassWhiffPenaltyMultiplier = 0.40f;
+        private const float EchoVfxLifetimeSeconds = 4.0f;
 
         private static readonly int s_hashSfxDvergerHealStart = "sfx_dverger_heal_start".GetStableHashCode();
+        private static readonly int s_hashVfxDvergerHealStart = "vfx_dverger_heal_start".GetStableHashCode();
         private static readonly int s_hashSfxGuiButton = "sfx_gui_button".GetStableHashCode();
         private static readonly int s_hashSfxBoarAlert = "sfx_boar_alert".GetStableHashCode();
         private static readonly int s_hashSfxGreydwarfAlert = "sfx_greydwarf_alert".GetStableHashCode();
@@ -38,6 +41,7 @@ namespace ValheimPropHunt.Combat
 
         private static bool s_bypassSetPvpGuard;
         private static bool s_lockedPvpToggle;
+        private static bool s_suppressWhiffDeathOnce;
         private static long s_lastKillHealVictimId;
         private static float s_lastKillHealTime = -10f;
         private static float s_localSeekerEchoCooldownUntil;
@@ -62,8 +66,23 @@ namespace ValheimPropHunt.Combat
             return Mathf.Max(0f, s_localSeekerEchoCooldownUntil - Time.unscaledTime);
         }
 
+        public static bool IsLocalSeekerBonemassActive =>
+            PropHuntState.IsActiveHunt &&
+            PropHuntState.IsLocalSeeker &&
+            PropHuntState.LocalForsakenActiveRemaining > 0f;
+
+        public static float GetWhiffPenaltyMultiplier()
+        {
+            return IsLocalSeekerBonemassActive ? BonemassWhiffPenaltyMultiplier : 1f;
+        }
+
         public static float GetLocalDecoySlowMultiplier()
         {
+            if (IsLocalSeekerBonemassActive)
+            {
+                return 1f;
+            }
+
             if (IsLocalSeekerTripped)
             {
                 return AnkleBiterTripSlowMultiplier;
@@ -86,6 +105,21 @@ namespace ValheimPropHunt.Combat
 
         public static void ApplyLocalAnkleBiterTrip(Vector3 pushDir, float stunSeconds)
         {
+            if (IsLocalSeekerBonemassActive)
+            {
+                Player bonemassLocal = Player.m_localPlayer;
+                if (bonemassLocal != null)
+                {
+                    bonemassLocal.Message(
+                        MessageHud.MessageType.TopLeft,
+                        "BONEMASS'S RESOLVE! Resisted Ankle-Biter trip!",
+                        0,
+                        null,
+                        false);
+                }
+                return;
+            }
+
             float duration = Mathf.Clamp(stunSeconds, 0.5f, 4f);
             _localTripSlowUntil = Mathf.Max(_localTripSlowUntil, Time.time + duration);
 
@@ -121,6 +155,21 @@ namespace ValheimPropHunt.Combat
         {
             if (durationSeconds <= 0f)
             {
+                return;
+            }
+
+            if (IsLocalSeekerBonemassActive)
+            {
+                Player bonemassLocal = Player.m_localPlayer;
+                if (bonemassLocal != null)
+                {
+                    bonemassLocal.Message(
+                        MessageHud.MessageType.TopLeft,
+                        "BONEMASS'S RESOLVE! Resisted Decoy slow!",
+                        0,
+                        null,
+                        false);
+                }
                 return;
             }
 
@@ -245,6 +294,7 @@ namespace ValheimPropHunt.Combat
 
             local.Message(MessageHud.MessageType.Center, msg, 0, null, false);
             PlayGuardedLocalSfx(localPos, s_hashSfxDvergerHealStart, s_hashSfxGuiButton);
+            SpawnGuardedLocalVfx(localPos, s_hashVfxDvergerHealStart, EchoVfxLifetimeSeconds);
 
             s_localSeekerEchoCooldownUntil = Time.unscaledTime + cooldownSec;
             OnLocalSeekerEchoPulse?.Invoke(localPos);
@@ -312,6 +362,36 @@ namespace ValheimPropHunt.Combat
             UnityEngine.Object.Destroy(instance, 3.5f);
         }
 
+        private static void SpawnGuardedLocalVfx(Vector3 worldPos, int prefabHash, float lifetime)
+        {
+            if (ZNetScene.instance == null || prefabHash == 0)
+            {
+                return;
+            }
+
+            GameObject prefab = ZNetScene.instance.GetPrefab(prefabHash);
+            if (prefab == null)
+            {
+                return;
+            }
+
+            GameObject instance = null;
+            ZNetView.m_forceDisableInit = true;
+            try
+            {
+                instance = UnityEngine.Object.Instantiate(prefab, worldPos, Quaternion.identity);
+            }
+            finally
+            {
+                ZNetView.m_forceDisableInit = false;
+            }
+
+            if (instance != null)
+            {
+                UnityEngine.Object.Destroy(instance, lifetime);
+            }
+        }
+
         public static void ResetFrostSlow()
         {
             LocalFrostSlowUntil = 0f;
@@ -325,6 +405,7 @@ namespace ValheimPropHunt.Combat
             }
 
             s_lockedPvpToggle = false;
+            s_suppressWhiffDeathOnce = false;
             s_lastKillHealVictimId = 0L;
             s_lastKillHealTime = -10f;
             LocalFrostSlowUntil = 0f;
@@ -942,8 +1023,62 @@ namespace ValheimPropHunt.Combat
         }
 
         // -----------------------------------------------------------------
-        // Booby-Trap Decoy Speed Multiplier Hook
+        // Bonemass's Resolve Whiff Penalty Mitigation & Booby-Trap Slow Hook
         // -----------------------------------------------------------------
+
+        [HarmonyPatch(typeof(Character), nameof(Character.SetHealth), new[] { typeof(float) })]
+        [HarmonyPrefix]
+        private static void Character_SetHealth_BonemassWhiff_Prefix(
+            Character __instance,
+            [HarmonyArgument(0)] ref float health)
+        {
+            if (!SwingWrongHitDebouncer.IsApplyingWhiffPenalty ||
+                !IsLocalSeekerBonemassActive ||
+                __instance == null ||
+                __instance != Player.m_localPlayer)
+            {
+                return;
+            }
+
+            float currentHp = __instance.GetHealth();
+            if (health >= currentHp)
+            {
+                return;
+            }
+
+            if (health > 0f)
+            {
+                float rawPenalty = currentHp - health;
+                health = Mathf.Max(0f, currentHp - rawPenalty * BonemassWhiffPenaltyMultiplier);
+                s_suppressWhiffDeathOnce = false;
+            }
+            else
+            {
+                float fallbackReduced = Mathf.Max(0.5f, PropHuntConfig.EffectiveWrongHitPenaltyHp * BonemassWhiffPenaltyMultiplier);
+                if (currentHp > fallbackReduced)
+                {
+                    health = currentHp - fallbackReduced;
+                    s_suppressWhiffDeathOnce = true;
+                }
+            }
+        }
+
+        [HarmonyPatch(typeof(Player), nameof(Player.OnDeath), new Type[0])]
+        [HarmonyPrefix]
+        [HarmonyPriority(Priority.High)]
+        private static bool Player_OnDeath_BonemassWhiff_Prefix(Player __instance)
+        {
+            if (s_suppressWhiffDeathOnce &&
+                SwingWrongHitDebouncer.IsApplyingWhiffPenalty &&
+                __instance != null &&
+                __instance == Player.m_localPlayer)
+            {
+                s_suppressWhiffDeathOnce = false;
+                return false;
+            }
+
+            return true;
+        }
 
         [HarmonyPatch(
             typeof(SEMan),
@@ -953,7 +1088,8 @@ namespace ValheimPropHunt.Combat
         [HarmonyPostfix]
         private static void SEMan_ApplyStatusEffectSpeedMods_Postfix(SEMan __instance, ref float speed)
         {
-            if ((IsLocalSeekerTripped || IsLocalSeekerBoobyTrapped) &&
+            if (!IsLocalSeekerBonemassActive &&
+                (IsLocalSeekerTripped || IsLocalSeekerBoobyTrapped) &&
                 __instance != null &&
                 __instance.m_character is Player p &&
                 p == Player.m_localPlayer &&

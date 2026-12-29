@@ -15,6 +15,18 @@ namespace ValheimPropHunt.Disguise
     public static class DisguiseVisualController
     {
         private const float SuppressSweepIntervalSeconds = 0.25f;
+        private const float LandingSquashDuration = 0.14f;
+        private const float TauntBounceDuration = 0.24f;
+        private const float WispSparkIntervalSeconds = 0.28f;
+        private const float WispSparkLifetimeSeconds = 0.45f;
+        private const float IceVfxLifetimeSeconds = 3.0f;
+
+        private static readonly int HashVfxIceHit = "vfx_ice_hit".GetStableHashCode();
+        private static readonly int HashSfxIceHit = "sfx_ice_hit".GetStableHashCode();
+        private static readonly int ShaderPropColor = Shader.PropertyToID("_Color");
+        private static readonly int ShaderPropEmissionColor = Shader.PropertyToID("_EmissionColor");
+        private static readonly Color PetrifiedTintColor = new Color(0.55f, 0.88f, 1.0f, 1.0f);
+        private static readonly Color PetrifiedEmissionColor = new Color(0.12f, 0.35f, 0.55f, 1.0f);
 
         private sealed class DisguiseVisualState
         {
@@ -26,10 +38,33 @@ namespace ValheimPropHunt.Disguise
             public bool HasCapturedAnimatorState;
             public AnimatorCullingMode OriginalCullingMode;
 
+            public bool WasPetrified;
+            public bool HasLastWorldPos;
+            public Vector3 LastWorldPos;
+            public bool WasGrounded = true;
+            public float MovePhase;
+            public float LandingSquashTimer;
+            public float TauntBounceTimer;
+            public float NextWispSparkTime;
+
             public readonly Dictionary<Renderer, RendererSnapshot> RendererSnapshots = new Dictionary<Renderer, RendererSnapshot>();
             public readonly Dictionary<GameObject, bool> EquipmentObjectStates = new Dictionary<GameObject, bool>();
             public readonly Dictionary<Light, bool> LightStates = new Dictionary<Light, bool>();
             public readonly Dictionary<ParticleSystem, ParticleSnapshot> ParticleStates = new Dictionary<ParticleSystem, ParticleSnapshot>();
+        }
+
+        private sealed class WispSparkFader : MonoBehaviour
+        {
+            private float _elapsed;
+
+            private void Update()
+            {
+                _elapsed += Time.deltaTime;
+                transform.position += Vector3.up * (0.55f * Time.deltaTime);
+                float t = Mathf.Clamp01(_elapsed / WispSparkLifetimeSeconds);
+                float s = Mathf.Lerp(0.14f, 0.005f, t);
+                transform.localScale = new Vector3(s, s, s);
+            }
         }
 
         private readonly struct RendererSnapshot
@@ -68,8 +103,13 @@ namespace ValheimPropHunt.Disguise
 
         private static readonly List<Renderer> SharedRenderers = new List<Renderer>(64);
         private static readonly List<Renderer> SharedEquipRenderers = new List<Renderer>(16);
+        private static readonly List<Renderer> SharedHolderRenderers = new List<Renderer>(32);
         private static readonly List<Light> SharedLights = new List<Light>(8);
         private static readonly List<ParticleSystem> SharedParticles = new List<ParticleSystem>(16);
+        private static readonly List<Player> SharedTickPlayers = new List<Player>(16);
+
+        private static MaterialPropertyBlock _petrifiedPropertyBlock;
+        private static Material _sharedWispSparkMaterial;
 
         internal static bool HasActiveDisguises => _trackedDisguiseCount > 0;
 
@@ -141,6 +181,13 @@ namespace ValheimPropHunt.Disguise
             state.PrefabHash = prefabHash;
             state.PropFlags = propFlags;
             state.IsDisguised = true;
+            state.HasLastWorldPos = true;
+            state.LastWorldPos = player.transform.position;
+            state.WasGrounded = player.IsOnGround();
+            state.MovePhase = 0f;
+            state.LandingSquashTimer = 0f;
+
+            ApplyPetrifiedVisualOnNewHolder(player, state);
 
             SuppressPlayerVisuals(player, state);
             state.NextSuppressSweepTime = Time.unscaledTime + SuppressSweepIntervalSeconds;
@@ -165,8 +212,14 @@ namespace ValheimPropHunt.Disguise
 
             DisguiseVisualState state = GetOrCreateState(player);
             int propFlags = PropHuntState.GetPropFlags(player);
-            if (state.IsDisguised && state.PrefabHash == prefabHash && state.PropFlags == propFlags && state.VisualHolder != null)
+            int visualCloneFlags = propFlags & ~PropHuntState.PropFlagPetrified;
+            int currentCloneFlags = state.PropFlags & ~PropHuntState.PropFlagPetrified;
+
+            if (state.IsDisguised && state.PrefabHash == prefabHash && currentCloneFlags == visualCloneFlags && state.VisualHolder != null)
             {
+                state.PropFlags = propFlags;
+                SyncPetrifiedVisualState(player, state);
+
                 if (Time.unscaledTime >= state.NextSuppressSweepTime)
                 {
                     SuppressPlayerVisuals(player, state);
@@ -193,6 +246,13 @@ namespace ValheimPropHunt.Disguise
             state.PrefabHash = prefabHash;
             state.PropFlags = propFlags;
             state.IsDisguised = true;
+            state.HasLastWorldPos = true;
+            state.LastWorldPos = player.transform.position;
+            state.WasGrounded = player.IsOnGround();
+            state.MovePhase = 0f;
+            state.LandingSquashTimer = 0f;
+
+            ApplyPetrifiedVisualOnNewHolder(player, state);
 
             SuppressPlayerVisuals(player, state);
             state.NextSuppressSweepTime = Time.unscaledTime + SuppressSweepIntervalSeconds;
@@ -221,6 +281,12 @@ namespace ValheimPropHunt.Disguise
             state.PrefabHash = 0;
             state.PropFlags = 0;
             state.NextSuppressSweepTime = 0f;
+            state.WasPetrified = false;
+            state.HasLastWorldPos = false;
+            state.MovePhase = 0f;
+            state.LandingSquashTimer = 0f;
+            state.TauntBounceTimer = 0f;
+            state.NextWispSparkTime = 0f;
 
             if (state.VisualHolder != null)
             {
@@ -348,6 +414,372 @@ namespace ValheimPropHunt.Disguise
             }
 
             HoverSpoofPatches.ClearAllSpoofProxies();
+        }
+
+        public static void TriggerLocalTauntBounce(Player player)
+        {
+            if (player == null)
+            {
+                return;
+            }
+
+            if (States.TryGetValue(player, out DisguiseVisualState state) && state.IsDisguised)
+            {
+                state.TauntBounceTimer = TauntBounceDuration;
+            }
+        }
+
+        public static void TickDisguiseVisuals(float dt)
+        {
+            if (dt <= 0f || !HasActiveDisguises)
+            {
+                return;
+            }
+
+            float safeDt = Mathf.Min(dt, 0.25f);
+            SharedTickPlayers.Clear();
+
+            lock (TrackLock)
+            {
+                for (int i = TrackedPlayers.Count - 1; i >= 0; i--)
+                {
+                    if (TrackedPlayers[i].TryGetTarget(out Player p) && p != null)
+                    {
+                        SharedTickPlayers.Add(p);
+                    }
+                    else
+                    {
+                        TrackedPlayers.RemoveAt(i);
+                    }
+                }
+
+                _trackedDisguiseCount = TrackedPlayers.Count;
+            }
+
+            float now = Time.unscaledTime;
+            bool wisplightActive = PropHuntConfig.EffectiveWisplightActive;
+
+            for (int i = 0; i < SharedTickPlayers.Count; i++)
+            {
+                Player p = SharedTickPlayers[i];
+                if (p == null ||
+                    !States.TryGetValue(p, out DisguiseVisualState state) ||
+                    !state.IsDisguised ||
+                    state.VisualHolder == null)
+                {
+                    continue;
+                }
+
+                int liveFlags = PropHuntState.GetPropFlags(p);
+                if (liveFlags != state.PropFlags)
+                {
+                    state.PropFlags = liveFlags;
+                }
+                SyncPetrifiedVisualState(p, state);
+
+                Transform holderTf = state.VisualHolder.transform;
+                Vector3 currentPos = p.transform.position;
+                Vector3 planarVel = Vector3.zero;
+                if (state.HasLastWorldPos)
+                {
+                    Vector3 delta = currentPos - state.LastWorldPos;
+                    delta.y = 0f;
+                    planarVel = delta / safeDt;
+                }
+                else
+                {
+                    state.HasLastWorldPos = true;
+                    state.WasGrounded = p.IsOnGround();
+                }
+
+                state.LastWorldPos = currentPos;
+                float planarSpeed = planarVel.magnitude;
+
+                bool grounded = p.IsOnGround();
+                bool isLocked = PropHuntState.IsPositionLocked(p);
+                bool isPetrified = (state.PropFlags & PropHuntState.PropFlagPetrified) != 0;
+
+                if (!state.WasGrounded && grounded && !isLocked && !isPetrified)
+                {
+                    state.LandingSquashTimer = LandingSquashDuration;
+                }
+                state.WasGrounded = grounded;
+
+                if (state.LandingSquashTimer > 0f)
+                {
+                    state.LandingSquashTimer = Mathf.Max(0f, state.LandingSquashTimer - safeDt);
+                }
+
+                if (state.TauntBounceTimer > 0f)
+                {
+                    state.TauntBounceTimer = Mathf.Max(0f, state.TauntBounceTimer - safeDt);
+                }
+
+                if (isLocked ||
+                    isPetrified ||
+                    (grounded && planarSpeed <= 0.25f && state.LandingSquashTimer <= 0f && state.TauntBounceTimer <= 0f))
+                {
+                    state.MovePhase = 0f;
+                    if (holderTf.localPosition != Vector3.zero)
+                    {
+                        holderTf.localPosition = Vector3.zero;
+                    }
+                    if (holderTf.localRotation != Quaternion.identity)
+                    {
+                        holderTf.localRotation = Quaternion.identity;
+                    }
+                    if (holderTf.localScale != Vector3.one)
+                    {
+                        holderTf.localScale = Vector3.one;
+                    }
+                    continue;
+                }
+
+                float hopY = 0f;
+                Quaternion targetLocalRot = Quaternion.identity;
+                Vector3 targetLocalScale = Vector3.one;
+
+                if (grounded && planarSpeed > 0.25f)
+                {
+                    float speedFactor = Mathf.Clamp01(planarSpeed / 6.5f);
+                    state.MovePhase += safeDt * Mathf.Lerp(7.5f, 13.5f, speedFactor);
+                    if (state.MovePhase > Mathf.PI * 200f)
+                    {
+                        state.MovePhase -= Mathf.PI * 200f;
+                    }
+
+                    hopY = Mathf.Abs(Mathf.Sin(state.MovePhase)) * 0.09f * Mathf.Clamp01(planarSpeed / 1.5f);
+
+                    Vector3 localVel = p.transform.InverseTransformDirection(planarVel);
+                    float pitchDeg = Mathf.Clamp(localVel.z * 1.15f, -8f, 8f);
+                    float rollDeg = Mathf.Clamp(-localVel.x * 1.15f + Mathf.Sin(state.MovePhase) * 3.5f * speedFactor, -8f, 8f);
+                    targetLocalRot = Quaternion.Euler(pitchDeg, 0f, rollDeg);
+                }
+                else
+                {
+                    state.MovePhase = 0f;
+                }
+
+                if (state.LandingSquashTimer > 0f)
+                {
+                    float squashT = 1f - (state.LandingSquashTimer / LandingSquashDuration);
+                    Vector3 squashScale = Vector3.Lerp(new Vector3(1.12f, 0.86f, 1.12f), Vector3.one, squashT);
+                    targetLocalScale = Vector3.Scale(targetLocalScale, squashScale);
+                }
+
+                if (state.TauntBounceTimer > 0f)
+                {
+                    float bounceT = 1f - (state.TauntBounceTimer / TauntBounceDuration);
+                    float arc = Mathf.Sin(bounceT * Mathf.PI);
+                    hopY += arc * 0.14f;
+                    float xzScale = 1f + arc * 0.14f;
+                    float yScale = 1f + arc * 0.20f;
+                    targetLocalScale = Vector3.Scale(targetLocalScale, new Vector3(xzScale, yScale, xzScale));
+                }
+
+                holderTf.localPosition = new Vector3(0f, hopY, 0f);
+                holderTf.localRotation = Quaternion.Slerp(holderTf.localRotation, targetLocalRot, Mathf.Clamp01(safeDt * 14f));
+                holderTf.localScale = targetLocalScale;
+
+                if (wisplightActive && !isLocked && !isPetrified && planarSpeed > 3.5f && now >= state.NextWispSparkTime)
+                {
+                    state.NextWispSparkTime = now + WispSparkIntervalSeconds;
+                    SpawnWispSprintSpark(currentPos + Vector3.up * 0.25f);
+                }
+            }
+
+            SharedTickPlayers.Clear();
+        }
+
+        private static void ApplyPetrifiedVisualOnNewHolder(Player player, DisguiseVisualState state)
+        {
+            if (player == null || state == null || state.VisualHolder == null)
+            {
+                return;
+            }
+
+            bool isPetrified = (state.PropFlags & PropHuntState.PropFlagPetrified) != 0;
+            ApplyPetrifiedPropertyBlock(state.VisualHolder, isPetrified);
+
+            if (isPetrified && !state.WasPetrified)
+            {
+                SpawnPetrifiedIceFx(player.transform.position + Vector3.up * 0.5f);
+            }
+
+            state.WasPetrified = isPetrified;
+        }
+
+        private static void SyncPetrifiedVisualState(Player player, DisguiseVisualState state)
+        {
+            if (player == null || state == null || state.VisualHolder == null)
+            {
+                return;
+            }
+
+            bool isPetrified = (state.PropFlags & PropHuntState.PropFlagPetrified) != 0;
+            if (isPetrified == state.WasPetrified)
+            {
+                return;
+            }
+
+            ApplyPetrifiedPropertyBlock(state.VisualHolder, isPetrified);
+
+            if (isPetrified && !state.WasPetrified)
+            {
+                SpawnPetrifiedIceFx(player.transform.position + Vector3.up * 0.5f);
+            }
+
+            state.WasPetrified = isPetrified;
+        }
+
+        private static void ApplyPetrifiedPropertyBlock(GameObject visualHolder, bool petrified)
+        {
+            if (visualHolder == null)
+            {
+                return;
+            }
+
+            if (petrified && _petrifiedPropertyBlock == null)
+            {
+                _petrifiedPropertyBlock = new MaterialPropertyBlock();
+                _petrifiedPropertyBlock.SetColor(ShaderPropColor, PetrifiedTintColor);
+                _petrifiedPropertyBlock.SetColor(ShaderPropEmissionColor, PetrifiedEmissionColor);
+            }
+
+            SharedHolderRenderers.Clear();
+            try
+            {
+                visualHolder.GetComponentsInChildren(true, SharedHolderRenderers);
+                for (int i = 0; i < SharedHolderRenderers.Count; i++)
+                {
+                    Renderer r = SharedHolderRenderers[i];
+                    if (r == null)
+                    {
+                        continue;
+                    }
+
+                    r.SetPropertyBlock(petrified ? _petrifiedPropertyBlock : null);
+                }
+            }
+            finally
+            {
+                SharedHolderRenderers.Clear();
+            }
+        }
+
+        private static void SpawnPetrifiedIceFx(Vector3 worldPos)
+        {
+            SpawnGuardedPrefab(HashVfxIceHit, worldPos, IceVfxLifetimeSeconds, playAudio: false);
+            SpawnGuardedPrefab(HashSfxIceHit, worldPos, IceVfxLifetimeSeconds, playAudio: true);
+        }
+
+        private static void SpawnGuardedPrefab(int prefabHash, Vector3 worldPos, float lifetime, bool playAudio)
+        {
+            if (ZNetScene.instance == null || prefabHash == 0)
+            {
+                return;
+            }
+
+            GameObject prefab = ZNetScene.instance.GetPrefab(prefabHash);
+            if (prefab == null)
+            {
+                return;
+            }
+
+            GameObject instance = null;
+            ZNetView.m_forceDisableInit = true;
+            try
+            {
+                instance = UnityEngine.Object.Instantiate(prefab, worldPos, Quaternion.identity);
+            }
+            finally
+            {
+                ZNetView.m_forceDisableInit = false;
+            }
+
+            if (instance == null)
+            {
+                return;
+            }
+
+            if (playAudio)
+            {
+                ZSFX zsfx = instance.GetComponentInChildren<ZSFX>(true);
+                AudioSource source = instance.GetComponentInChildren<AudioSource>(true);
+                if (source == null || !source.isPlaying)
+                {
+                    if (zsfx != null)
+                    {
+                        zsfx.Play();
+                    }
+                    else if (source != null && source.clip != null)
+                    {
+                        source.Play();
+                    }
+                }
+            }
+
+            UnityEngine.Object.Destroy(instance, lifetime);
+        }
+
+        private static void SpawnWispSprintSpark(Vector3 worldPos)
+        {
+            GameObject spark = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            if (spark == null)
+            {
+                return;
+            }
+
+            spark.name = "PH_WispSpark";
+            Collider col = spark.GetComponent<Collider>();
+            if (col != null)
+            {
+                col.enabled = false;
+                UnityEngine.Object.Destroy(col);
+            }
+
+            spark.transform.position = worldPos;
+            spark.transform.localScale = new Vector3(0.14f, 0.14f, 0.14f);
+
+            Renderer r = spark.GetComponent<Renderer>();
+            if (r != null)
+            {
+                r.shadowCastingMode = ShadowCastingMode.Off;
+                r.receiveShadows = false;
+                Material mat = GetOrCreateWispSparkMaterial();
+                if (mat != null)
+                {
+                    r.sharedMaterial = mat;
+                }
+            }
+
+            spark.AddComponent<WispSparkFader>();
+            UnityEngine.Object.Destroy(spark, 0.5f);
+        }
+
+        private static Material GetOrCreateWispSparkMaterial()
+        {
+            if (_sharedWispSparkMaterial != null)
+            {
+                return _sharedWispSparkMaterial;
+            }
+
+            Shader shader = Shader.Find("Standard") ?? Shader.Find("Sprites/Default");
+            if (shader == null)
+            {
+                return null;
+            }
+
+            var mat = new Material(shader);
+            mat.color = new Color(0.45f, 0.94f, 1.0f, 0.95f);
+            if (mat.HasProperty(ShaderPropEmissionColor))
+            {
+                mat.EnableKeyword("_EMISSION");
+                mat.SetColor(ShaderPropEmissionColor, new Color(0.28f, 0.86f, 1.0f, 1.0f));
+            }
+
+            _sharedWispSparkMaterial = mat;
+            return _sharedWispSparkMaterial;
         }
 
         public static void SyncDisguiseVisuals(Player player)

@@ -27,6 +27,7 @@ namespace ValheimPropHunt.Disguise
         private static bool _cachedValid;
         private static PropWhitelistEntry _cachedEntry;
         private static string _cachedDisplayName = string.Empty;
+        private static ZNetView _cachedNview;
 
         public static event Action<ZDOID> OnLocalPossessPropRequested;
 
@@ -78,43 +79,62 @@ namespace ValheimPropHunt.Disguise
             entry = default;
             displayName = string.Empty;
 
-            if (!TryRaycastNearestZNetView(local, out ZNetView targetNview, out Collider targetCollider))
+            int hitCount = RaycastSortedHits(local);
+            if (hitCount <= 0)
             {
                 return false;
             }
 
-            int colliderId = targetCollider != null ? targetCollider.GetInstanceID() : 0;
             int whitelistGen = PropWhitelist.Generation;
 
-            if (colliderId != 0 && colliderId == _cachedColliderId && whitelistGen == _cachedWhitelistGen)
+            for (int i = 0; i < hitCount; i++)
             {
-                if (!_cachedValid)
+                Collider col = HitBuffer[i].collider;
+                if (col == null || col.transform.IsChildOf(local.transform))
                 {
+                    continue;
+                }
+
+                int colliderId = col.GetInstanceID();
+                if (colliderId != 0 && colliderId == _cachedColliderId && whitelistGen == _cachedWhitelistGen)
+                {
+                    if (!_cachedValid)
+                    {
+                        return false;
+                    }
+
+                    entry = _cachedEntry;
+                    displayName = _cachedDisplayName;
+                    return true;
+                }
+
+                ZNetView targetNview = col.GetComponentInParent<ZNetView>();
+                if (targetNview == null || !targetNview.IsValid() || targetNview.GetZDO() == null)
+                {
+                    continue;
+                }
+
+                _cachedColliderId = colliderId;
+                _cachedWhitelistGen = whitelistGen;
+                _cachedNview = targetNview;
+
+                int prefabHash = targetNview.GetZDO().GetPrefab();
+                if (!PropWhitelist.TryGetEntry(prefabHash, out entry))
+                {
+                    _cachedValid = false;
+                    _cachedEntry = default;
+                    _cachedDisplayName = string.Empty;
                     return false;
                 }
 
-                entry = _cachedEntry;
-                displayName = _cachedDisplayName;
+                displayName = ResolveDisplayName(targetNview, col, entry.PrefabName);
+                _cachedValid = true;
+                _cachedEntry = entry;
+                _cachedDisplayName = displayName;
                 return true;
             }
 
-            _cachedColliderId = colliderId;
-            _cachedWhitelistGen = whitelistGen;
-
-            int prefabHash = targetNview.GetZDO().GetPrefab();
-            if (!PropWhitelist.TryGetEntry(prefabHash, out entry))
-            {
-                _cachedValid = false;
-                _cachedEntry = default;
-                _cachedDisplayName = string.Empty;
-                return false;
-            }
-
-            displayName = ResolveDisplayName(targetNview, targetCollider, entry.PrefabName);
-            _cachedValid = true;
-            _cachedEntry = entry;
-            _cachedDisplayName = displayName;
-            return true;
+            return false;
         }
 
         public static bool TrySampleAndDisguiseLocalPlayer()
@@ -583,14 +603,11 @@ namespace ValheimPropHunt.Disguise
             return FormatFallbackPrefabName(prefabName);
         }
 
-        private static bool TryRaycastNearestZNetView(Player local, out ZNetView targetNview, out Collider targetCollider)
+        private static int RaycastSortedHits(Player local)
         {
-            targetNview = null;
-            targetCollider = null;
-
             if (local == null || GameCamera.instance == null)
             {
-                return false;
+                return 0;
             }
 
             Transform camTransform = GameCamera.instance.transform;
@@ -602,9 +619,9 @@ namespace ValheimPropHunt.Disguise
                 SampleLayerMask,
                 QueryTriggerInteraction.Ignore);
 
-            if (hitCount <= 0)
+            if (hitCount <= 1)
             {
-                return false;
+                return hitCount;
             }
 
             // Insertion sort nearest first within hitCount (zero allocation)
@@ -621,12 +638,38 @@ namespace ValheimPropHunt.Disguise
                 HitBuffer[j + 1] = key;
             }
 
+            return hitCount;
+        }
+
+        private static bool TryRaycastNearestZNetView(Player local, out ZNetView targetNview, out Collider targetCollider)
+        {
+            targetNview = null;
+            targetCollider = null;
+
+            int hitCount = RaycastSortedHits(local);
+            if (hitCount <= 0)
+            {
+                return false;
+            }
+
             for (int i = 0; i < hitCount; i++)
             {
                 Collider col = HitBuffer[i].collider;
                 if (col == null || col.transform.IsChildOf(local.transform))
                 {
                     continue;
+                }
+
+                int colliderId = col.GetInstanceID();
+                if (colliderId != 0 &&
+                    colliderId == _cachedColliderId &&
+                    _cachedNview != null &&
+                    _cachedNview.IsValid() &&
+                    _cachedNview.GetZDO() != null)
+                {
+                    targetNview = _cachedNview;
+                    targetCollider = col;
+                    return true;
                 }
 
                 ZNetView nview = col.GetComponentInParent<ZNetView>();
@@ -650,6 +693,7 @@ namespace ValheimPropHunt.Disguise
             _cachedValid = false;
             _cachedEntry = default;
             _cachedDisplayName = string.Empty;
+            _cachedNview = null;
         }
 
         private static void ApplyDisguiseHealth(Player player, float newMaxHp)

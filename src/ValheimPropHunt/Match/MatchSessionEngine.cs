@@ -22,6 +22,7 @@ namespace ValheimPropHunt.Match
         public float TinySurvivalSeconds { get; set; }
         public float DisguiseHoldSeconds { get; set; }
         public bool IsFrozen { get; set; }
+        public bool IsDisconnected { get; set; }
         public int RoundRescues { get; set; }
         public int AnkleBiterTackles { get; set; }
     }
@@ -56,7 +57,7 @@ namespace ValheimPropHunt.Match
                 int count = 0;
                 for (int i = 0; i < _participants.Count; i++)
                 {
-                    if (_participants[i].Alive && _participants[i].Role == PlayerRole.Hider)
+                    if (!_participants[i].IsDisconnected && _participants[i].Alive && _participants[i].Role == PlayerRole.Hider)
                     {
                         count++;
                     }
@@ -73,7 +74,7 @@ namespace ValheimPropHunt.Match
                 int count = 0;
                 for (int i = 0; i < _participants.Count; i++)
                 {
-                    if (_participants[i].Alive && _participants[i].Role == PlayerRole.Hider && !_participants[i].IsFrozen)
+                    if (!_participants[i].IsDisconnected && _participants[i].Alive && _participants[i].Role == PlayerRole.Hider && !_participants[i].IsFrozen)
                     {
                         count++;
                     }
@@ -90,7 +91,7 @@ namespace ValheimPropHunt.Match
                 int count = 0;
                 for (int i = 0; i < _participants.Count; i++)
                 {
-                    if (_participants[i].Alive && _participants[i].Role == PlayerRole.Hider && _participants[i].IsFrozen)
+                    if (!_participants[i].IsDisconnected && _participants[i].Alive && _participants[i].Role == PlayerRole.Hider && _participants[i].IsFrozen)
                     {
                         count++;
                     }
@@ -109,7 +110,7 @@ namespace ValheimPropHunt.Match
                 int count = 0;
                 for (int i = 0; i < _participants.Count; i++)
                 {
-                    if (_participants[i].Alive && _participants[i].Role == PlayerRole.Seeker)
+                    if (!_participants[i].IsDisconnected && _participants[i].Alive && _participants[i].Role == PlayerRole.Seeker)
                     {
                         count++;
                     }
@@ -228,8 +229,37 @@ namespace ValheimPropHunt.Match
 
         public bool AddLateSpectator(long peerUid, long playerId, string playerName)
         {
-            if (FindParticipant(playerId, peerUid, playerName) != null)
+            MatchParticipant existing = FindParticipant(playerId, peerUid, playerName);
+            if (existing == null && playerId == 0L && !string.IsNullOrEmpty(playerName))
             {
+                MatchParticipant byName = FindParticipant(0L, 0L, playerName);
+                if (byName != null && byName.IsDisconnected)
+                {
+                    existing = byName;
+                }
+            }
+
+            if (existing != null)
+            {
+                if (existing.IsDisconnected)
+                {
+                    existing.PeerUid = peerUid;
+                    existing.IsDisconnected = false;
+                    existing.Role = PlayerRole.Spectator;
+                    existing.Alive = false;
+                    existing.IsFrozen = false;
+                    if (!string.IsNullOrEmpty(playerName))
+                    {
+                        existing.PlayerName = playerName;
+                        if (playerId != 0L)
+                        {
+                            _latestNameByPlayerId[playerId] = playerName;
+                        }
+                    }
+
+                    return true;
+                }
+
                 return false;
             }
 
@@ -260,6 +290,7 @@ namespace ValheimPropHunt.Match
                 TinySurvivalSeconds = 0f,
                 DisguiseHoldSeconds = 0f,
                 IsFrozen = false,
+                IsDisconnected = false,
                 RoundRescues = 0,
                 AnkleBiterTackles = 0
             });
@@ -770,8 +801,9 @@ namespace ValheimPropHunt.Match
                     continue;
                 }
 
-                if (p.Alive || p.IsFrozen || p.Role == PlayerRole.Hider || p.Role == PlayerRole.Seeker)
+                if (!p.IsDisconnected || p.Alive || p.IsFrozen || p.Role == PlayerRole.Hider || p.Role == PlayerRole.Seeker)
                 {
+                    p.IsDisconnected = true;
                     p.Alive = false;
                     p.IsFrozen = false;
                     if (p.Role == PlayerRole.Hider || p.Role == PlayerRole.Seeker)
@@ -784,6 +816,88 @@ namespace ValheimPropHunt.Match
             }
 
             return changed;
+        }
+
+        public bool ShouldAbortPreHideForDisconnects(
+            PropHuntPhase phase,
+            MatchMode mode,
+            int botSeekerCount = 0,
+            int botHiderCount = 0)
+        {
+            if (phase != PropHuntPhase.PreHide || mode.IsPractice())
+            {
+                return false;
+            }
+
+            int connectedSeekers = 0;
+            int connectedHiders = 0;
+            for (int i = 0; i < _participants.Count; i++)
+            {
+                MatchParticipant p = _participants[i];
+                if (p.IsDisconnected || !p.Alive)
+                {
+                    continue;
+                }
+
+                if (p.Role == PlayerRole.Seeker)
+                {
+                    connectedSeekers++;
+                }
+                else if (p.Role == PlayerRole.Hider)
+                {
+                    connectedHiders++;
+                }
+            }
+
+            bool noSeekers = connectedSeekers == 0 && botSeekerCount <= 0;
+            bool noHiders = connectedHiders == 0 && botHiderCount <= 0;
+            return noSeekers || noHiders;
+        }
+
+        public static string SanitizeDisguiseName(string raw)
+        {
+            if (string.IsNullOrEmpty(raw))
+            {
+                return string.Empty;
+            }
+
+            const int maxLen = 48;
+            var chars = new char[Math.Min(raw.Length, maxLen)];
+            int len = 0;
+            for (int i = 0; i < raw.Length && len < maxLen; i++)
+            {
+                char c = raw[i];
+                if (c == '<' || c == '>' || c == '\r' || c == '\n')
+                {
+                    continue;
+                }
+
+                chars[len++] = c;
+            }
+
+            return new string(chars, 0, len).Trim();
+        }
+
+        public static bool IsTagSwapRangeValid(float distanceMeters)
+        {
+            return !float.IsNaN(distanceMeters) &&
+                   !float.IsInfinity(distanceMeters) &&
+                   distanceMeters >= 0f &&
+                   distanceMeters <= 9.5f;
+        }
+
+        public void AddSurvivalScoreBonus(long playerId, float bonusPoints)
+        {
+            if (playerId == 0L || bonusPoints <= 0f || float.IsNaN(bonusPoints) || float.IsInfinity(bonusPoints))
+            {
+                return;
+            }
+
+            MatchParticipant participant = FindParticipant(playerId);
+            if (participant != null && !participant.IsDisconnected && participant.Alive && participant.Role == PlayerRole.Hider)
+            {
+                participant.SurvivalScore += bonusPoints;
+            }
         }
 
         public bool EvaluateWinCondition(

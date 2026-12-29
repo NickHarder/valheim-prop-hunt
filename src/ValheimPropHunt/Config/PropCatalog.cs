@@ -56,7 +56,10 @@ namespace ValheimPropHunt.Config
             bool boobyTrapDecoys = true,
             float seekerEchoCooldownSeconds = 20f,
             bool ankleBiterEnabled = false,
-            bool odinStormRingEnabled = false)
+            bool odinStormRingEnabled = false,
+            bool odinRavensEnabled = false,
+            bool forsakenSurgesEnabled = false,
+            bool arenaPortalsAndMeadEnabled = false)
         {
             Preset = preset;
             DisplayName = displayName;
@@ -84,6 +87,9 @@ namespace ValheimPropHunt.Config
             SeekerEchoCooldownSeconds = seekerEchoCooldownSeconds;
             AnkleBiterEnabled = ankleBiterEnabled;
             OdinStormRingEnabled = odinStormRingEnabled;
+            OdinRavensEnabled = odinRavensEnabled;
+            ForsakenSurgesEnabled = forsakenSurgesEnabled;
+            ArenaPortalsAndMeadEnabled = arenaPortalsAndMeadEnabled;
         }
 
         public RulePreset Preset { get; }
@@ -112,6 +118,9 @@ namespace ValheimPropHunt.Config
         public float SeekerEchoCooldownSeconds { get; }
         public bool AnkleBiterEnabled { get; }
         public bool OdinStormRingEnabled { get; }
+        public bool OdinRavensEnabled { get; }
+        public bool ForsakenSurgesEnabled { get; }
+        public bool ArenaPortalsAndMeadEnabled { get; }
     }
 
     public static class PropCatalog
@@ -279,7 +288,10 @@ namespace ValheimPropHunt.Config
                         boobyTrapDecoys: true,
                         seekerEchoCooldownSeconds: 15f,
                         ankleBiterEnabled: true,
-                        odinStormRingEnabled: false);
+                        odinStormRingEnabled: false,
+                        odinRavensEnabled: true,
+                        forsakenSurgesEnabled: true,
+                        arenaPortalsAndMeadEnabled: true);
 
                 case RulePreset.Hardcore:
                     return new RulePresetValues(
@@ -308,7 +320,10 @@ namespace ValheimPropHunt.Config
                         boobyTrapDecoys: false,
                         seekerEchoCooldownSeconds: 0f,
                         ankleBiterEnabled: false,
-                        odinStormRingEnabled: false);
+                        odinStormRingEnabled: false,
+                        odinRavensEnabled: false,
+                        forsakenSurgesEnabled: false,
+                        arenaPortalsAndMeadEnabled: false);
 
                 case RulePreset.NightHunt:
                     return new RulePresetValues(
@@ -337,7 +352,10 @@ namespace ValheimPropHunt.Config
                         boobyTrapDecoys: true,
                         seekerEchoCooldownSeconds: 18f,
                         ankleBiterEnabled: false,
-                        odinStormRingEnabled: false);
+                        odinStormRingEnabled: false,
+                        odinRavensEnabled: true,
+                        forsakenSurgesEnabled: false,
+                        arenaPortalsAndMeadEnabled: false);
 
                 case RulePreset.TinyTerror:
                     return new RulePresetValues(
@@ -366,7 +384,10 @@ namespace ValheimPropHunt.Config
                         boobyTrapDecoys: true,
                         seekerEchoCooldownSeconds: 15f,
                         ankleBiterEnabled: true,
-                        odinStormRingEnabled: false);
+                        odinStormRingEnabled: false,
+                        odinRavensEnabled: false,
+                        forsakenSurgesEnabled: false,
+                        arenaPortalsAndMeadEnabled: false);
 
                 case RulePreset.Classic:
                 default:
@@ -396,7 +417,10 @@ namespace ValheimPropHunt.Config
                         boobyTrapDecoys: true,
                         seekerEchoCooldownSeconds: 20f,
                         ankleBiterEnabled: false,
-                        odinStormRingEnabled: false);
+                        odinStormRingEnabled: false,
+                        odinRavensEnabled: false,
+                        forsakenSurgesEnabled: false,
+                        arenaPortalsAndMeadEnabled: false);
             }
         }
 
@@ -424,6 +448,8 @@ namespace ValheimPropHunt.Config
                     return "Small-prop Hiders can Ankle-Biter Tackle Seekers to stun and fight back during the hunt.";
                 case MatchMode.StormRoyale:
                     return "Odin's closing storm ring forces Hiders and Seekers inward as the clock counts down.";
+                case MatchMode.WispHunt:
+                    return "Thick Mistlands fog blankets the arena while Seekers carry glowing Dvergr Wisplights that part the shroud.";
                 default:
                     return "Prop Hunt match mode.";
             }
@@ -560,6 +586,12 @@ namespace ValheimPropHunt.Config
                 case "storm":
                 case "royale":
                     mode = MatchMode.StormRoyale;
+                    return true;
+                case "wisphunt":
+                case "wisplight":
+                case "wisplighthunt":
+                case "shroud":
+                    mode = MatchMode.WispHunt;
                     return true;
                 default:
                     return false;

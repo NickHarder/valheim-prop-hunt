@@ -34,6 +34,8 @@ namespace ValheimPropHunt.Stealth
             }
         }
 
+        private const int MaxSpoofedHoverLength = 48;
+
         public string GetHoverText()
         {
             Player target = TargetPlayer;
@@ -42,8 +44,49 @@ namespace ValheimPropHunt.Stealth
                 return string.Empty;
             }
 
-            string cached = PropHuntState.GetHoverText(target);
-            return string.IsNullOrEmpty(cached) ? string.Empty : cached;
+            return SanitizeSpoofedHoverText(PropHuntState.GetHoverText(target));
+        }
+
+        internal static string SanitizeSpoofedHoverText(string raw)
+        {
+            if (string.IsNullOrEmpty(raw))
+            {
+                return string.Empty;
+            }
+
+            bool needsClean = raw.Length > MaxSpoofedHoverLength;
+            if (!needsClean)
+            {
+                for (int i = 0; i < raw.Length; i++)
+                {
+                    char c = raw[i];
+                    if (c == '<' || c == '>' || c == '\r' || c == '\n')
+                    {
+                        needsClean = true;
+                        break;
+                    }
+                }
+            }
+
+            if (!needsClean)
+            {
+                return raw;
+            }
+
+            char[] buffer = new char[MaxSpoofedHoverLength];
+            int count = 0;
+            for (int i = 0; i < raw.Length && count < MaxSpoofedHoverLength; i++)
+            {
+                char c = raw[i];
+                if (c == '<' || c == '>' || c == '\r' || c == '\n')
+                {
+                    continue;
+                }
+
+                buffer[count++] = c;
+            }
+
+            return count > 0 ? new string(buffer, 0, count) : string.Empty;
         }
 
         public string GetHoverName()
@@ -69,6 +112,10 @@ namespace ValheimPropHunt.Stealth
 
         private static readonly List<SpoofedPropHoverable> s_trackedProxies =
             new List<SpoofedPropHoverable>();
+
+        private static readonly Dictionary<(int, KeyCode), string> s_promptLineCache =
+            new Dictionary<(int, KeyCode), string>(64);
+        private static int s_promptCacheWhitelistGen = -1;
 
         // Zero-alloc steady-state cache for Hud.UpdateCrosshair_Postfix
         private static GameObject s_lastHoverObj;
@@ -180,6 +227,8 @@ namespace ValheimPropHunt.Stealth
             s_lastPromptDisplayName = string.Empty;
             s_lastKey = KeyCode.None;
             s_lastFinalText = string.Empty;
+            s_promptLineCache.Clear();
+            s_promptCacheWhitelistGen = -1;
         }
 
         [HarmonyPatch(typeof(Player), nameof(Player.UpdateHover), new Type[0])]
@@ -221,7 +270,7 @@ namespace ValheimPropHunt.Stealth
                         return;
                     }
 
-                    string spoof = PropHuntState.GetHoverText(hoveredPlayer);
+                    string spoof = SpoofedPropHoverable.SanitizeSpoofedHoverText(PropHuntState.GetHoverText(hoveredPlayer));
                     if (string.IsNullOrEmpty(spoof))
                     {
                         __instance.m_hovering = null;
@@ -311,7 +360,7 @@ namespace ValheimPropHunt.Stealth
 
             if (hasPrompt)
             {
-                promptPrefabHash = !string.IsNullOrEmpty(entry.PrefabName) ? entry.PrefabName.GetStableHashCode() : 0;
+                promptPrefabHash = entry != null ? entry.PrefabHash : 0;
                 promptDisplayName = displayName ?? string.Empty;
             }
 
@@ -327,11 +376,24 @@ namespace ValheimPropHunt.Stealth
                 s_lastPromptDisplayName = promptDisplayName;
                 s_lastKey = disguiseKey;
 
-                if (hasPrompt)
+                if (hasPrompt && entry != null)
                 {
-                    string keyName = disguiseKey.ToString();
-                    string promptLine =
-                        $"<color=#7CFC00>[{keyName}] Copy {promptDisplayName} ({entry.Tier} • {PropWhitelist.GetMaxHp(entry.Tier):0} HP)</color>";
+                    int whitelistGen = PropWhitelist.Generation;
+                    if (whitelistGen != s_promptCacheWhitelistGen)
+                    {
+                        s_promptLineCache.Clear();
+                        s_promptCacheWhitelistGen = whitelistGen;
+                    }
+
+                    var cacheKey = (promptPrefabHash, disguiseKey);
+                    if (!s_promptLineCache.TryGetValue(cacheKey, out string promptLine))
+                    {
+                        string keyName = disguiseKey.ToString();
+                        promptLine =
+                            $"<color=#7CFC00>[{keyName}] Copy {promptDisplayName} ({entry.Tier} • {PropWhitelist.GetMaxHp(entry.Tier):0} HP)</color>";
+                        s_promptLineCache[cacheKey] = promptLine;
+                    }
+
                     s_lastFinalText = string.IsNullOrEmpty(baseText)
                         ? promptLine
                         : baseText + "\n" + promptLine;

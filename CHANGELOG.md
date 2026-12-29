@@ -4,6 +4,22 @@ All notable changes to **Valheim Prop Hunt** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0]
+
+### Added
+- **Hugin & Munin — Odin's Tattletale & Bait Ravens**: Added `OdinRavensEnabled` and `MuninCampThresholdSeconds` (default `40s`; enabled by default in `PartyChaos` and `NightHunt`). Hiders camped within `2.5m` for `>40s` attract **Munin** circling and cawing overhead for `6s` (surviving earns `+40` Odin's Favor + `+1` Smoke Puff); double-tapping `[T]` dispatches **Hugin** to circle an active `[X]` Decoy Clone as bait (`20s` cooldown).
+- **Forsaken Altar Surges (`[U]`)**: Added `ForsakenSurgesEnabled`, `ForsakenSurgeDurationSeconds` (default `8s`), and `ForsakenSurgeKey = U` (enabled by default in `PartyChaos`). Active play fills a `0–100%` Forsaken Meter unleashing `8s` of **Eikthyr's Bolt** for Hiders (`0` stamina drain, `+22%` move speed, frost immunity) or **Bonemass's Resolve** for Seekers (`-60%` whiff penalty, immunity to Booby-Trap Decoy slow and Ankle-Biter stun).
+- **Mistlands "Wisplight & Shroud" Hunt (`MatchMode.WispHunt = 10`)**: Added the 11th match mode (`WispHunt`) plus the synced `WisplightHuntEnabled` mutator, blanketing the sky arena in dense Mistlands fog while Seekers carry orbiting cyan **Dvergr Wisplights** (`8.5m` clearing sphere) and sprinting Hiders shed faint cyan wisp sparks.
+- **Bifrost Portal Pairs & Mead Hall Fermenter Taps**: Added `ArenaPortalsAndMeadEnabled` (enabled by default in `PartyChaos`), spawning a linked `portal_wood` pair on opposite arena wings (`12s` cooldown, audible `sfx_portal_pass`) plus up to 2 active `fermenter` Mead Taps granting `8s` alternating **Lightfoot Mead** (`+45%` jump) or **Ratatosk Mead** (`+18%` speed).
+- **11 Match Modes, Sync Protocol v8 & 12 Conflict-Free Hotkeys**: Expanded to 11 total modes (9 competitive + 2 solo practice) across 8 built-in sky arenas, upgraded `PH_ConfigSync` to protocol v8, kept all 12 default hotkeys (`F4`, `F3`, `G`, `Q`, `E`, `F`, `T`, `X`, `C`, `R`, `K`, `U`) 100% conflict-free with `ValheimTTT`, and verified `0` build errors, `0` warnings in `ValheimPropHunt.dll`, and `387 / 387` passing xUnit + Valheim 1.0 `Mono.Cecil` static audit tests.
+
+### Changed
+- **Animations & VFX Polish**: Added smooth 60+ FPS Odin Storm Ring pillar rotation and radius interpolation; Freeze Tag petrified frost-cyan ice statue shaders with `vfx_ice_hit`/`sfx_ice_hit`; procedural local-space prop waddle, hop, landing-squash, and taunt-bounce (snapping strictly to zero when stationary or `[F]` locked); `0.12s` smooth Ankle-Biter lunge with `CapsuleCastNonAlloc`; Seeker bot `LeftArm` counter-swing, stride bob, and synced `isStunned` `22°` stagger wobble; Hider bot scurry hop; and `vfx_dverger_heal_start` on Seeker Echo `[R]`.
+- **Zero-GC Hot-Path Performance & Cleanup**: Reused static `HashSet<int>` and `ZPackage` buffers across 10–12 Hz bot and storm syncs, moved decoy and practice mimic lookups to O(1) `ZDOID` maps, cached collider IDs and `EnvSetup` weather lookups, switched scoreboard formatting to 0-alloc `StringBuilder`, added `Destroy(instance, 5f)` cleanup on victory horn SFX, and added `PropHuntBotController.DestroyMaterials()` teardown.
+
+### Fixed
+- **Multiplayer & Edge-Case Hardening**: Fixed stale `PeerUid` state on mid-round disconnect -> reconnect, immediate `PreHide` abort when a team disconnects, `PinnedArenaZdos` client cleanup, `Game.Logout` snapshot recovery, `2.5s` airborne-wedge unstuck nudge, `OverlapCapsuleNonAlloc` spawn jitter validation, `48`-char stripped `disguiseName` sanitization, `TagSwap` `<= 9.5m` range enforcement, and per-peer RPC cooldowns.
+
 ## [1.3.0]
 
 ### Added

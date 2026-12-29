@@ -19,8 +19,29 @@ namespace ValheimPropHunt.Match
         private const float TauntBurstSpeedMultiplier = 1.15f;
         private const float SmokeBurstSpeedMultiplier = 1.20f;
         private const float FrostSlowSpeedMultiplier = 0.60f;
+        private const float EikthyrBoltSpeedMultiplier = 1.22f;
+        private const float RatatoskMeadSpeedMultiplier = 1.18f;
+        private const float LightfootJumpMultiplier = 1.45f;
 
         internal static bool BypassSaveBlock { get; set; }
+
+        private static bool IsLocalEikthyrBoltActive(Player player)
+        {
+            return player != null &&
+                   player == Player.m_localPlayer &&
+                   PropHuntState.IsRoundActive &&
+                   PropHuntState.GetRole(player) == PlayerRole.Hider &&
+                   PropHuntState.LocalForsakenActiveRemaining > 0f;
+        }
+
+        private static bool IsLocalBonemassResolveActive(Player player)
+        {
+            return player != null &&
+                   player == Player.m_localPlayer &&
+                   PropHuntState.IsRoundActive &&
+                   PropHuntState.GetRole(player) == PlayerRole.Seeker &&
+                   PropHuntState.LocalForsakenActiveRemaining > 0f;
+        }
 
         [HarmonyPatch(typeof(Game), nameof(Game.SavePlayerProfile), new[] { typeof(bool), typeof(bool) })]
         [HarmonyPrefix]
@@ -152,9 +173,20 @@ namespace ValheimPropHunt.Match
                                 speed *= TauntBurstSpeedMultiplier;
                             }
 
-                            if (ForcedPvpPatches.IsLocalFrostSlowed)
+                            bool eikthyrActive = IsLocalEikthyrBoltActive(p);
+                            if (eikthyrActive)
+                            {
+                                speed *= EikthyrBoltSpeedMultiplier;
+                            }
+
+                            if (ForcedPvpPatches.IsLocalFrostSlowed && !eikthyrActive)
                             {
                                 speed *= FrostSlowSpeedMultiplier;
+                            }
+
+                            if (PropHuntState.LocalMeadBuffRemaining > 0f && !PropHuntState.LocalMeadIsLightfoot)
+                            {
+                                speed *= RatatoskMeadSpeedMultiplier;
                             }
                         }
                         else if (role == PlayerRole.Seeker && PropHuntState.IsActiveHunt)
@@ -166,9 +198,14 @@ namespace ValheimPropHunt.Match
                                 speed *= PropHuntConfig.EffectiveOverdriveSeekerSpeedBonus;
                             }
 
-                            if (PropHuntState.LocalRole == PlayerRole.Seeker)
+                            if (PropHuntState.LocalRole == PlayerRole.Seeker && !IsLocalBonemassResolveActive(p))
                             {
                                 speed *= ForcedPvpPatches.GetLocalDecoySlowMultiplier();
+                            }
+
+                            if (PropHuntState.LocalMeadBuffRemaining > 0f && !PropHuntState.LocalMeadIsLightfoot)
+                            {
+                                speed *= RatatoskMeadSpeedMultiplier;
                             }
                         }
                     }
@@ -182,9 +219,26 @@ namespace ValheimPropHunt.Match
 
         [HarmonyPatch(typeof(SEMan), nameof(SEMan.ApplyStatusEffectJumpMods), new[] { typeof(Vector3) }, new[] { ArgumentType.Ref })]
         [HarmonyPrefix]
-        private static bool SEMan_ApplyStatusEffectJumpMods_Prefix(SEMan __instance)
+        private static bool SEMan_ApplyStatusEffectJumpMods_Prefix(
+            SEMan __instance,
+            [HarmonyArgument(0)] ref Vector3 jump)
         {
-            return !(PropHuntState.IsInMatch && __instance != null && __instance.m_character is Player p && PropHuntState.IsParticipant(p));
+            if (PropHuntState.IsInMatch &&
+                __instance != null &&
+                __instance.m_character is Player p &&
+                PropHuntState.IsParticipant(p))
+            {
+                if (p == Player.m_localPlayer &&
+                    PropHuntState.LocalMeadBuffRemaining > 0f &&
+                    PropHuntState.LocalMeadIsLightfoot)
+                {
+                    jump *= LightfootJumpMultiplier;
+                }
+
+                return false;
+            }
+
+            return true;
         }
 
         [HarmonyPatch(typeof(Player), nameof(Player.UseStamina), new[] { typeof(float) })]
@@ -199,6 +253,12 @@ namespace ValheimPropHunt.Match
             PlayerRole role = PropHuntState.GetRole(__instance);
             if (role == PlayerRole.Hider)
             {
+                if (IsLocalEikthyrBoltActive(__instance))
+                {
+                    v = 0f;
+                    return;
+                }
+
                 v *= HiderStaminaScale;
             }
             else if (role == PlayerRole.Seeker)

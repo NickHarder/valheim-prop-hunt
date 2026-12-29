@@ -42,7 +42,8 @@ namespace ValheimPropHunt.Core
         TagSwap = 6,
         FreezeTag = 7,
         HunterRevenge = 8,
-        StormRoyale = 9
+        StormRoyale = 9,
+        WispHunt = 10
     }
 
     public static class MatchModeExtensions
@@ -81,6 +82,8 @@ namespace ValheimPropHunt.Core
                     return "Hunter Revenge";
                 case MatchMode.StormRoyale:
                     return "Odin's Storm";
+                case MatchMode.WispHunt:
+                    return "Wisplight Hunt";
                 default:
                     return mode.ToString();
             }

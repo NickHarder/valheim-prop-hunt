@@ -35,7 +35,8 @@ namespace ValheimPropHunt.UI
             MatchMode.TagSwap,
             MatchMode.FreezeTag,
             MatchMode.HunterRevenge,
-            MatchMode.StormRoyale
+            MatchMode.StormRoyale,
+            MatchMode.WispHunt
         };
 
         private static readonly RulePreset[] RulePresetCycle =
@@ -188,6 +189,9 @@ namespace ValheimPropHunt.UI
         private static LabelRef _echoCdRuleText;
         private static LabelRef _ankleBiterRuleText;
         private static LabelRef _stormRingRuleText;
+        private static LabelRef _odinRavensRuleText;
+        private static LabelRef _forsakenSurgesRuleText;
+        private static LabelRef _portalsMeadRuleText;
 
         // Tab 2 — Guide & Live Controls
         private static LabelRef _guideControlsBodyText;
@@ -251,6 +255,9 @@ namespace ValheimPropHunt.UI
         private static int _lastRenderedEchoCdSec = -1;
         private static bool _lastRenderedAnkleBiter;
         private static bool _lastRenderedStormRing;
+        private static bool _lastRenderedOdinRavens;
+        private static bool _lastRenderedForsakenSurges;
+        private static bool _lastRenderedPortalsMead;
 
         private static bool _hasRenderedGuide;
         private static KeyCode _lastGuideMenuKey = KeyCode.None;
@@ -264,6 +271,7 @@ namespace ValheimPropHunt.UI
         private static KeyCode _lastGuideSmokeKey = KeyCode.None;
         private static KeyCode _lastGuideReconKey = KeyCode.None;
         private static KeyCode _lastGuideTackleKey = KeyCode.None;
+        private static KeyCode _lastGuideForsakenKey = KeyCode.None;
 
         private static PropHuntPhase _lastRenderedPhase = (PropHuntPhase)(-1);
         private static string _lastRenderedArena;
@@ -1371,13 +1379,50 @@ namespace ValheimPropHunt.UI
                 () => RequestHostCommand("reload", closeAfter: false),
                 trackStaticLabel: true);
 
+            // Row 8 — v1.4 Valheim Twists
+            Button odinRavensBtn = CreateAdminButton(
+                "RuleOdinRavensButton",
+                "Odin Ravens: OFF",
+                root,
+                new Vector2(-230f, -148f),
+                220f,
+                34f,
+                12,
+                () => RequestHostCommand("set odinravens toggle", closeAfter: false),
+                trackStaticLabel: false);
+            _odinRavensRuleText = ExtractLabelRef(odinRavensBtn != null ? odinRavensBtn.gameObject : null);
+
+            Button forsakenSurgesBtn = CreateAdminButton(
+                "RuleForsakenSurgesButton",
+                "Forsaken Surges: OFF",
+                root,
+                new Vector2(0f, -148f),
+                220f,
+                34f,
+                12,
+                () => RequestHostCommand("set forsakensurge toggle", closeAfter: false),
+                trackStaticLabel: false);
+            _forsakenSurgesRuleText = ExtractLabelRef(forsakenSurgesBtn != null ? forsakenSurgesBtn.gameObject : null);
+
+            Button portalsMeadBtn = CreateAdminButton(
+                "RulePortalsMeadButton",
+                "Portals & Mead: OFF",
+                root,
+                new Vector2(230f, -148f),
+                220f,
+                34f,
+                12,
+                () => RequestHostCommand("set portalsmead toggle", closeAfter: false),
+                trackStaticLabel: false);
+            _portalsMeadRuleText = ExtractLabelRef(portalsMeadBtn != null ? portalsMeadBtn.gameObject : null);
+
             CreateMenuLabel(
                 "RulesTabInfoNote",
                 "Live rule changes sync immediately to all connected players.\nClient keybinds and Seeker Weapon Kits remain customizable per player.",
                 root,
-                new Vector2(0f, -175f),
+                new Vector2(0f, -210f),
                 680f,
-                44f,
+                40f,
                 font,
                 12,
                 FooterColor,
@@ -1404,8 +1449,8 @@ namespace ValheimPropHunt.UI
                 "GuideModesBody",
                 "• Standard / Infected / Prop Roulette / Doppelganger: Classic hunt, respawn-as-Seeker, timed auto-morphs, or decoy-recharging mimic chaos.\n" +
                 "• Tag Swap / Freeze Tag: Swap roles on tag before 0:00, or petrify Hiders while teammates stand near for 2s to rescue.\n" +
-                "• Hunter Revenge: Small-tier props can Ankle-Biter Tackle Seekers to trip & stun them!\n" +
-                "• Odin's Storm (Storm Royale): A shrinking lightning storm ring forces hidden props toward the arena center.\n" +
+                "• Hunter Revenge / Odin's Storm / Wisplight Hunt: Small-prop Ankle-Biter tackles, shrinking lightning ring, or Mistlands shroud + Wisplight lanterns!\n" +
+                "• Odin's Ravens, Forsaken Surges & Bifrost Portals/Mead: Toggleable Valheim twists in [2] Rules & Mutators.\n" +
                 "• Hider Bots & Seeker Bots: Spawn AI Hider Bots (1-6) that hide, taunt, and smoke-flee for solo/co-op hunts, or AI Seeker Bots (1-4)!",
                 root,
                 new Vector2(0f, 116f),
@@ -1568,6 +1613,9 @@ namespace ValheimPropHunt.UI
             _echoCdRuleText = default;
             _ankleBiterRuleText = default;
             _stormRingRuleText = default;
+            _odinRavensRuleText = default;
+            _forsakenSurgesRuleText = default;
+            _portalsMeadRuleText = default;
             _guideControlsBodyText = default;
 
             ResetDirtyCaches();
@@ -2363,6 +2411,9 @@ namespace ValheimPropHunt.UI
             int echoCdSec = Mathf.RoundToInt(PropHuntConfig.EffectiveSeekerEchoCooldownSeconds);
             bool ankleBiter = PropHuntConfig.EffectiveAnkleBiterEnabled;
             bool stormRing = PropHuntConfig.EffectiveOdinStormRingEnabled;
+            bool odinRavens = PropHuntConfig.EffectiveOdinRavensEnabled;
+            bool forsakenSurges = PropHuntConfig.EffectiveForsakenSurgesEnabled;
+            bool portalsMead = PropHuntConfig.EffectiveArenaPortalsAndMeadEnabled;
 
             if (!_hasRenderedRules || _lastRenderedWeather != weather)
             {
@@ -2678,6 +2729,42 @@ namespace ValheimPropHunt.UI
                 }
             }
 
+            if (!_hasRenderedRules || _lastRenderedOdinRavens != odinRavens)
+            {
+                _lastRenderedOdinRavens = odinRavens;
+                if (_odinRavensRuleText.IsValid)
+                {
+                    _odinRavensRuleText.SetText(odinRavens ? "Odin Ravens: ON" : "Odin Ravens: OFF");
+                    _odinRavensRuleText.SetColor(!isAdmin
+                        ? DisabledButtonTextColor
+                        : (odinRavens ? EnabledToggleTextColor : DefaultButtonTextColor));
+                }
+            }
+
+            if (!_hasRenderedRules || _lastRenderedForsakenSurges != forsakenSurges)
+            {
+                _lastRenderedForsakenSurges = forsakenSurges;
+                if (_forsakenSurgesRuleText.IsValid)
+                {
+                    _forsakenSurgesRuleText.SetText(forsakenSurges ? "Forsaken Surges: ON" : "Forsaken Surges: OFF");
+                    _forsakenSurgesRuleText.SetColor(!isAdmin
+                        ? DisabledButtonTextColor
+                        : (forsakenSurges ? EnabledToggleTextColor : DefaultButtonTextColor));
+                }
+            }
+
+            if (!_hasRenderedRules || _lastRenderedPortalsMead != portalsMead)
+            {
+                _lastRenderedPortalsMead = portalsMead;
+                if (_portalsMeadRuleText.IsValid)
+                {
+                    _portalsMeadRuleText.SetText(portalsMead ? "Portals & Mead: ON" : "Portals & Mead: OFF");
+                    _portalsMeadRuleText.SetColor(!isAdmin
+                        ? DisabledButtonTextColor
+                        : (portalsMead ? EnabledToggleTextColor : DefaultButtonTextColor));
+                }
+            }
+
             _hasRenderedRules = true;
         }
 
@@ -2699,6 +2786,7 @@ namespace ValheimPropHunt.UI
             KeyCode smokeKey = PropHuntConfig.SmokePuffKey != null ? PropHuntConfig.SmokePuffKey.Value : KeyCode.C;
             KeyCode reconKey = PropHuntConfig.ReconKey != null ? PropHuntConfig.ReconKey.Value : KeyCode.R;
             KeyCode tackleKey = PropHuntConfig.TackleKey != null ? PropHuntConfig.TackleKey.Value : KeyCode.K;
+            KeyCode forsakenKey = PropHuntConfig.ForsakenSurgeKey != null ? PropHuntConfig.ForsakenSurgeKey.Value : KeyCode.U;
 
             if (_hasRenderedGuide &&
                 _lastGuideMenuKey == menuKey &&
@@ -2711,7 +2799,8 @@ namespace ValheimPropHunt.UI
                 _lastGuideDecoyKey == decoyKey &&
                 _lastGuideSmokeKey == smokeKey &&
                 _lastGuideReconKey == reconKey &&
-                _lastGuideTackleKey == tackleKey)
+                _lastGuideTackleKey == tackleKey &&
+                _lastGuideForsakenKey == forsakenKey)
             {
                 return;
             }
@@ -2728,6 +2817,7 @@ namespace ValheimPropHunt.UI
             _lastGuideSmokeKey = smokeKey;
             _lastGuideReconKey = reconKey;
             _lastGuideTackleKey = tackleKey;
+            _lastGuideForsakenKey = forsakenKey;
 
             GuideSb.Clear();
             GuideSb.Append('[');
@@ -2748,13 +2838,15 @@ namespace ValheimPropHunt.UI
 
             GuideSb.Append("Hider Abilities:  [");
             GuideSb.Append(tauntKey);
-            GuideSb.Append("] Taunt  |  [");
+            GuideSb.Append("] Taunt (2x Hugin Bait)  |  [");
             GuideSb.Append(decoyKey);
             GuideSb.Append("] Decoy  |  [");
             GuideSb.Append(smokeKey);
             GuideSb.Append("] Smoke  |  [");
             GuideSb.Append(tackleKey);
-            GuideSb.AppendLine("] Ankle-Biter Tackle (Small Props)");
+            GuideSb.Append("] Tackle  |  [");
+            GuideSb.Append(forsakenKey);
+            GuideSb.AppendLine("] Forsaken Surge");
 
             GuideSb.Append("Seekers:  [1] Melee ([MMB] Special)  |  [2] Utility Gadget  |  [3] Lantern  |  [");
             GuideSb.Append(reconKey);
@@ -2801,6 +2893,9 @@ namespace ValheimPropHunt.UI
             _lastRenderedEchoCdSec = -1;
             _lastRenderedAnkleBiter = false;
             _lastRenderedStormRing = false;
+            _lastRenderedOdinRavens = false;
+            _lastRenderedForsakenSurges = false;
+            _lastRenderedPortalsMead = false;
 
             _hasRenderedGuide = false;
             _lastGuideMenuKey = KeyCode.None;
@@ -2814,6 +2909,7 @@ namespace ValheimPropHunt.UI
             _lastGuideSmokeKey = KeyCode.None;
             _lastGuideReconKey = KeyCode.None;
             _lastGuideTackleKey = KeyCode.None;
+            _lastGuideForsakenKey = KeyCode.None;
 
             _lastRenderedPhase = (PropHuntPhase)(-1);
             _lastRenderedArena = null;
@@ -3033,6 +3129,8 @@ namespace ValheimPropHunt.UI
                     return "hunterrevenge";
                 case MatchMode.StormRoyale:
                     return "stormroyale";
+                case MatchMode.WispHunt:
+                    return "wisphunt";
                 default:
                     return "standard";
             }

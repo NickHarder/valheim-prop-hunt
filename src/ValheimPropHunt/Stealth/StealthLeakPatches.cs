@@ -19,7 +19,10 @@ namespace ValheimPropHunt.Stealth
     [HarmonyPatch]
     public static class StealthLeakPatches
     {
+        private const float EnemyHudPurgeIntervalSeconds = 0.25f;
+
         private static readonly List<Character> s_hudRemovalBuffer = new List<Character>(16);
+        private static float _nextPurgeTime;
 
         private static bool ShouldHideEnemyHud(Character c)
         {
@@ -212,8 +215,16 @@ namespace ValheimPropHunt.Stealth
         [HarmonyPrefix]
         private static void EnemyHud_UpdateHuds_Prefix()
         {
-            if (PropHuntState.IsInMatch)
+            if (!PropHuntState.IsInMatch)
             {
+                _nextPurgeTime = 0f;
+                return;
+            }
+
+            float now = Time.unscaledTime;
+            if (now >= _nextPurgeTime)
+            {
+                _nextPurgeTime = now + EnemyHudPurgeIntervalSeconds;
                 PurgeHiderEnemyHuds();
             }
         }

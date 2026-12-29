@@ -27,7 +27,7 @@ namespace ValheimPropHunt
     {
         public const string PluginGuid = "com.nharder.valheimprophunt";
         public const string PluginName = "ValheimPropHunt";
-        public const string PluginVersion = "1.3.0";
+        public const string PluginVersion = "1.4.0";
 
         public static Plugin Instance { get; private set; }
 
@@ -72,6 +72,7 @@ namespace ValheimPropHunt
             {
                 PropSampler.Update();
                 PropOrbitCameraPatches.UpdateLocalPropControls();
+                DisguiseVisualController.TickDisguiseVisuals(Time.deltaTime);
                 SpectatorDeathPatches.SyncAllSpectators();
                 SkyArenaManager.CheckLocalOutOfBounds();
                 TauntAudioManager.UpdateInput();
@@ -93,6 +94,7 @@ namespace ValheimPropHunt
 
             PropHuntState.SetCrossModActiveFlag(false);
             MatchStateMachine.Shutdown();
+            PropHuntBotController.DestroyMaterials();
 
             if (!_isHeadless)
             {
@@ -134,6 +136,9 @@ namespace ValheimPropHunt
             ForcedPvpPatches.ResetPvpLock();
             PropHuntBotController.ClearClientBots();
             SkyArenaManager.ClearOdinStormRingVisual();
+            SkyArenaManager.ClearWisplightShroudVisual();
+            SkyArenaManager.ClearOdinRavenVisuals();
+            SkyArenaManager.ClearArenaGadgetVisuals();
             SkyArenaManager.ResetDaylightOverride();
             TauntAudioManager.ResetTimers();
             HiderAbilityController.ResetAll();

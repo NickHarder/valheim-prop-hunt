@@ -9,7 +9,7 @@ namespace ValheimPropHunt.Config
 {
     public static class PropHuntConfig
     {
-        public const byte ConfigSyncProtocolVersion = 7;
+        public const byte ConfigSyncProtocolVersion = 8;
         private const byte SyncProtocolVersion = ConfigSyncProtocolVersion;
         private const double DiskReloadDebounceSeconds = 0.5;
         private const double SelfWriteIgnoreMilliseconds = 750.0;
@@ -67,6 +67,12 @@ namespace ValheimPropHunt.Config
         public static ConfigEntry<float> OdinStormStartSeconds { get; private set; }
         public static ConfigEntry<float> OdinStormMinRadiusMeters { get; private set; }
         public static ConfigEntry<float> OdinStormDps { get; private set; }
+        public static ConfigEntry<bool> OdinRavensEnabled { get; private set; }
+        public static ConfigEntry<float> MuninCampThresholdSeconds { get; private set; }
+        public static ConfigEntry<bool> ForsakenSurgesEnabled { get; private set; }
+        public static ConfigEntry<float> ForsakenSurgeDurationSeconds { get; private set; }
+        public static ConfigEntry<bool> WisplightHuntEnabled { get; private set; }
+        public static ConfigEntry<bool> ArenaPortalsAndMeadEnabled { get; private set; }
 
         public static ConfigEntry<KeyCode> DisguiseKey { get; private set; }
         public static ConfigEntry<KeyCode> RotateLeftKey { get; private set; }
@@ -76,6 +82,7 @@ namespace ValheimPropHunt.Config
         public static ConfigEntry<KeyCode> DecoyDropKey { get; private set; }
         public static ConfigEntry<KeyCode> SmokePuffKey { get; private set; }
         public static ConfigEntry<KeyCode> TackleKey { get; private set; }
+        public static ConfigEntry<KeyCode> ForsakenSurgeKey { get; private set; }
         public static ConfigEntry<KeyCode> ReconKey { get; private set; }
         public static ConfigEntry<KeyCode> ScoreboardKey { get; private set; }
         public static ConfigEntry<KeyCode> MenuKey { get; private set; }
@@ -149,6 +156,12 @@ namespace ValheimPropHunt.Config
         private static float _syncOdinStormStartSeconds = 90f;
         private static float _syncOdinStormMinRadiusMeters = 7.5f;
         private static float _syncOdinStormDps = 6f;
+        private static bool _syncOdinRavensEnabled;
+        private static float _syncMuninCampThresholdSeconds = 40f;
+        private static bool _syncForsakenSurgesEnabled;
+        private static float _syncForsakenSurgeDurationSeconds = 8f;
+        private static bool _syncWisplightHuntEnabled;
+        private static bool _syncArenaPortalsAndMeadEnabled;
 
         public static float EffectivePreHideSeconds =>
             _hasSyncedOverrides ? _syncPreHideSeconds : (PreHideSeconds?.Value ?? 35f);
@@ -389,6 +402,33 @@ namespace ValheimPropHunt.Config
                 1f,
                 30f);
 
+        public static bool EffectiveOdinRavensEnabled =>
+            _hasSyncedOverrides ? _syncOdinRavensEnabled : (OdinRavensEnabled?.Value ?? false);
+
+        public static float EffectiveMuninCampThresholdSeconds =>
+            Mathf.Clamp(
+                _hasSyncedOverrides ? _syncMuninCampThresholdSeconds : (MuninCampThresholdSeconds?.Value ?? 40f),
+                15f,
+                120f);
+
+        public static bool EffectiveForsakenSurgesEnabled =>
+            _hasSyncedOverrides ? _syncForsakenSurgesEnabled : (ForsakenSurgesEnabled?.Value ?? false);
+
+        public static float EffectiveForsakenSurgeDurationSeconds =>
+            Mathf.Clamp(
+                _hasSyncedOverrides ? _syncForsakenSurgeDurationSeconds : (ForsakenSurgeDurationSeconds?.Value ?? 8f),
+                4f,
+                15f);
+
+        public static bool EffectiveWisplightHuntEnabled =>
+            _hasSyncedOverrides ? _syncWisplightHuntEnabled : (WisplightHuntEnabled?.Value ?? false);
+
+        public static bool EffectiveArenaPortalsAndMeadEnabled =>
+            _hasSyncedOverrides ? _syncArenaPortalsAndMeadEnabled : (ArenaPortalsAndMeadEnabled?.Value ?? false);
+
+        public static bool EffectiveWisplightActive =>
+            EffectiveSelectedMatchMode == MatchMode.WispHunt || EffectiveWisplightHuntEnabled;
+
         private static ConfigurationManagerAttributes AdminOnlyTag() =>
             new ConfigurationManagerAttributes { IsAdminOnly = true };
 
@@ -575,8 +615,8 @@ namespace ValheimPropHunt.Config
                 "SelectedMatchMode",
                 (int)MatchMode.Standard,
                 new ConfigDescription(
-                    "Competitive game mode (0=Standard, 3=Infected, 4=PropRoulette, 5=Doppelganger, 6=TagSwap, 7=FreezeTag, 8=HunterRevenge, 9=StormRoyale).",
-                    new AcceptableValueRange<int>(0, 9),
+                    "Competitive game mode (0=Standard, 3=Infected, 4=PropRoulette, 5=Doppelganger, 6=TagSwap, 7=FreezeTag, 8=HunterRevenge, 9=StormRoyale, 10=WispHunt).",
+                    new AcceptableValueRange<int>(0, 10),
                     AdminOnlyTag()));
 
             WeatherPreset = config.Bind(
@@ -850,6 +890,61 @@ namespace ValheimPropHunt.Config
                     new AcceptableValueRange<float>(0.5f, 4f),
                     AdminOnlyTag()));
 
+            OdinRavensEnabled = config.Bind(
+                "Abilities",
+                "OdinRavensEnabled",
+                false,
+                new ConfigDescription(
+                    "If true, Hugin & Munin swoop over the arena to warn of camping Hiders and grant Seekers atmospheric hints.",
+                    null,
+                    AdminOnlyTag()));
+
+            MuninCampThresholdSeconds = config.Bind(
+                "Abilities",
+                "MuninCampThresholdSeconds",
+                40f,
+                new ConfigDescription(
+                    "Seconds a Hider can remain stationary before Munin swoops overhead to betray their area.",
+                    new AcceptableValueRange<float>(15f, 120f),
+                    AdminOnlyTag()));
+
+            ForsakenSurgesEnabled = config.Bind(
+                "Abilities",
+                "ForsakenSurgesEnabled",
+                false,
+                new ConfigDescription(
+                    "If true, Hiders and Seekers build Forsaken Charge during the hunt to unleash Eikthyr's Bolt or Bonemass's Resolve.",
+                    null,
+                    AdminOnlyTag()));
+
+            ForsakenSurgeDurationSeconds = config.Bind(
+                "Abilities",
+                "ForsakenSurgeDurationSeconds",
+                8f,
+                new ConfigDescription(
+                    "Active duration (seconds) of a triggered Forsaken Surge ability.",
+                    new AcceptableValueRange<float>(4f, 15f),
+                    AdminOnlyTag()));
+
+            // Gameplay Mutators (Server-Authoritative)
+            WisplightHuntEnabled = config.Bind(
+                "Gameplay",
+                "WisplightHuntEnabled",
+                false,
+                new ConfigDescription(
+                    "If true, enables Mistlands shroud fog and Seeker Dvergr Wisplights across all competitive modes (always active in WispHunt).",
+                    null,
+                    AdminOnlyTag()));
+
+            ArenaPortalsAndMeadEnabled = config.Bind(
+                "Gameplay",
+                "ArenaPortalsAndMeadEnabled",
+                false,
+                new ConfigDescription(
+                    "If true, spawns paired Arena Portals and consumable Mead pickups around the sky arena.",
+                    null,
+                    AdminOnlyTag()));
+
             // Sky Arena (Server-Authoritative)
             ArenaCenterX = config.Bind(
                 "Arena",
@@ -926,6 +1021,12 @@ namespace ValheimPropHunt.Config
                 "TackleKey",
                 KeyCode.K,
                 "Hider key to perform a Small-prop Ankle-Biter Tackle during Hunter Revenge or Overdrive.");
+
+            ForsakenSurgeKey = config.Bind(
+                "Controls",
+                "ForsakenSurgeKey",
+                KeyCode.U,
+                "Key pressed at 100% Forsaken Charge to unleash Eikthyr's Bolt (Hiders) or Bonemass's Resolve (Seekers).");
 
             ReconKey = config.Bind(
                 "Controls",
@@ -1192,6 +1293,21 @@ namespace ValheimPropHunt.Config
                 {
                     OdinStormRingEnabled.Value = values.OdinStormRingEnabled;
                 }
+
+                if (OdinRavensEnabled != null)
+                {
+                    OdinRavensEnabled.Value = values.OdinRavensEnabled;
+                }
+
+                if (ForsakenSurgesEnabled != null)
+                {
+                    ForsakenSurgesEnabled.Value = values.ForsakenSurgesEnabled;
+                }
+
+                if (ArenaPortalsAndMeadEnabled != null)
+                {
+                    ArenaPortalsAndMeadEnabled.Value = values.ArenaPortalsAndMeadEnabled;
+                }
             }
             finally
             {
@@ -1234,7 +1350,7 @@ namespace ValheimPropHunt.Config
         {
             if (string.IsNullOrWhiteSpace(key))
             {
-                feedback = "Usage: setting <mode|weather|seekers|tierfilter|maxswaps|hiderjump|hidersprint|loadoutmode|roulettesec|mimics|autochain|infected|huntsec|prehidesec|roundendsec|autotaunt|forceautotaunt|whiff|airwhiff|smallhp|mediumhp|largehp|seekerdmg|seekerhp|hitheal|killheal|seekerstam|hiderstam|seekerspeed|decoycharges|smokecharges|disguisecd|tauntcd|tauntheal|climaxsec|overdrivetaunt|overdrivespeed|possess|boobydecoys|echocd|bots|hiderbots|anklebiter|anklebitercd|anklebiterstun|stormring|stormstart|stormradius|stormdps|arenax|arenaz|arenay> [value]";
+                feedback = "Usage: setting <mode|weather|seekers|tierfilter|maxswaps|hiderjump|hidersprint|loadoutmode|roulettesec|mimics|autochain|infected|huntsec|prehidesec|roundendsec|autotaunt|forceautotaunt|whiff|airwhiff|smallhp|mediumhp|largehp|seekerdmg|seekerhp|hitheal|killheal|seekerstam|hiderstam|seekerspeed|decoycharges|smokecharges|disguisecd|tauntcd|tauntheal|climaxsec|overdrivetaunt|overdrivespeed|possess|boobydecoys|echocd|bots|hiderbots|anklebiter|anklebitercd|anklebiterstun|stormring|stormstart|stormradius|stormdps|odinravens|muninsec|forsakensurge|surgesec|wisphunt|portalsmead|arenax|arenaz|arenay> [value]";
                 return false;
             }
 
@@ -1397,6 +1513,24 @@ namespace ValheimPropHunt.Config
                 case "stormdps":
                     return TryApplyFloatSetting(OdinStormDps, "OdinStormDps", normVal, 1f, 30f, " DPS", out feedback);
 
+                case "odinravens":
+                    return TryApplyBoolSetting(OdinRavensEnabled, "OdinRavensEnabled", normVal, out feedback);
+
+                case "muninsec":
+                    return TryApplyFloatSetting(MuninCampThresholdSeconds, "MuninCampThresholdSeconds", normVal, 15f, 120f, "s", out feedback);
+
+                case "forsakensurge":
+                    return TryApplyBoolSetting(ForsakenSurgesEnabled, "ForsakenSurgesEnabled", normVal, out feedback);
+
+                case "surgesec":
+                    return TryApplyFloatSetting(ForsakenSurgeDurationSeconds, "ForsakenSurgeDurationSeconds", normVal, 4f, 15f, "s", out feedback);
+
+                case "wisphunt":
+                    return TryApplyBoolSetting(WisplightHuntEnabled, "WisplightHuntEnabled", normVal, out feedback);
+
+                case "portalsmead":
+                    return TryApplyBoolSetting(ArenaPortalsAndMeadEnabled, "ArenaPortalsAndMeadEnabled", normVal, out feedback);
+
                 case "arenax":
                     return TryApplyFloatSetting(ArenaCenterX, "ArenaCenterX", normVal, -9500f, 9500f, "m", out feedback, marksCustom: false);
 
@@ -1407,7 +1541,7 @@ namespace ValheimPropHunt.Config
                     return TryApplyFloatSetting(ArenaAltitudeY, "ArenaAltitudeY", normVal, 5500f, 6500f, "m", out feedback, marksCustom: false);
 
                 default:
-                    feedback = $"Unknown setting '{key}'. Supported: mode, weather, seekers, tierfilter, maxswaps, hiderjump, hidersprint, loadoutmode, roulettesec, mimics, autochain, infected, huntsec, prehidesec, roundendsec, autotaunt, forceautotaunt, whiff, airwhiff, smallhp, mediumhp, largehp, seekerdmg, seekerhp, hitheal, killheal, seekerstam, hiderstam, seekerspeed, decoycharges, smokecharges, disguisecd, tauntcd, tauntheal, climaxsec, overdrivetaunt, overdrivespeed, possess, boobydecoys, echocd, bots, hiderbots, anklebiter, anklebitercd, anklebiterstun, stormring, stormstart, stormradius, stormdps, arenax, arenaz, arenay.";
+                    feedback = $"Unknown setting '{key}'. Supported: mode, weather, seekers, tierfilter, maxswaps, hiderjump, hidersprint, loadoutmode, roulettesec, mimics, autochain, infected, huntsec, prehidesec, roundendsec, autotaunt, forceautotaunt, whiff, airwhiff, smallhp, mediumhp, largehp, seekerdmg, seekerhp, hitheal, killheal, seekerstam, hiderstam, seekerspeed, decoycharges, smokecharges, disguisecd, tauntcd, tauntheal, climaxsec, overdrivetaunt, overdrivespeed, possess, boobydecoys, echocd, bots, hiderbots, anklebiter, anklebitercd, anklebiterstun, stormring, stormstart, stormradius, stormdps, odinravens, muninsec, forsakensurge, surgesec, wisphunt, portalsmead, arenax, arenaz, arenay.";
                     return false;
             }
         }
@@ -1428,7 +1562,7 @@ namespace ValheimPropHunt.Config
 
             if (!PropCatalog.TryParseCompetitiveMode(rawValue, out MatchMode parsed))
             {
-                feedback = $"Invalid mode '{rawValue}'. Supported: standard, infected, proproulette, doppelganger, tagswap, freezetag, hunterrevenge, stormroyale.";
+                feedback = $"Invalid mode '{rawValue}'. Supported: standard, infected, proproulette, doppelganger, tagswap, freezetag, hunterrevenge, stormroyale, wisphunt.";
                 return false;
             }
 
@@ -1870,6 +2004,12 @@ namespace ValheimPropHunt.Config
             pkg.Write(OdinStormMinRadiusMeters?.Value ?? 7.5f);
             pkg.Write(OdinStormDps?.Value ?? 6f);
             pkg.Write((int)ActiveRulePreset);
+            pkg.Write(OdinRavensEnabled?.Value ?? false);
+            pkg.Write(MuninCampThresholdSeconds?.Value ?? 40f);
+            pkg.Write(ForsakenSurgesEnabled?.Value ?? false);
+            pkg.Write(ForsakenSurgeDurationSeconds?.Value ?? 8f);
+            pkg.Write(WisplightHuntEnabled?.Value ?? false);
+            pkg.Write(ArenaPortalsAndMeadEnabled?.Value ?? false);
         }
 
         public static void ApplySyncedConfig(ZPackage pkg)
@@ -1949,6 +2089,12 @@ namespace ValheimPropHunt.Config
             _syncOdinStormMinRadiusMeters = pkg.ReadSingle();
             _syncOdinStormDps = pkg.ReadSingle();
             int rawPreset = pkg.ReadInt();
+            _syncOdinRavensEnabled = pkg.ReadBool();
+            _syncMuninCampThresholdSeconds = pkg.ReadSingle();
+            _syncForsakenSurgesEnabled = pkg.ReadBool();
+            _syncForsakenSurgeDurationSeconds = pkg.ReadSingle();
+            _syncWisplightHuntEnabled = pkg.ReadBool();
+            _syncArenaPortalsAndMeadEnabled = pkg.ReadBool();
             ActiveRulePreset = Enum.IsDefined(typeof(RulePreset), rawPreset)
                 ? (RulePreset)rawPreset
                 : RulePreset.Custom;
@@ -2011,6 +2157,12 @@ namespace ValheimPropHunt.Config
             _syncOdinStormStartSeconds = 90f;
             _syncOdinStormMinRadiusMeters = 7.5f;
             _syncOdinStormDps = 6f;
+            _syncOdinRavensEnabled = false;
+            _syncMuninCampThresholdSeconds = 40f;
+            _syncForsakenSurgesEnabled = false;
+            _syncForsakenSurgeDurationSeconds = 8f;
+            _syncWisplightHuntEnabled = false;
+            _syncArenaPortalsAndMeadEnabled = false;
             ActiveRulePreset = _localRulePreset;
             PropHuntState.OverdriveWindowSec = EffectiveFinalClimaxPulseSeconds;
             PropHuntState.AutoChainRounds = EffectiveAutoChainRounds;

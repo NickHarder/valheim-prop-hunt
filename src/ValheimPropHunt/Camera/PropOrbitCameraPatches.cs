@@ -4,6 +4,7 @@ using HarmonyLib;
 using UnityEngine;
 using ValheimPropHunt.Config;
 using ValheimPropHunt.Core;
+using ValheimPropHunt.Disguise;
 using ValheimPropHunt.UI;
 
 namespace ValheimPropHunt.Camera
@@ -30,6 +31,30 @@ namespace ValheimPropHunt.Camera
         private const float SpectatorBoostSpeed = 18f;
         private const float SpectatorArenaRadius = 90f;
         private const float SpectatorFollowDistance = 3.8f;
+
+        private const float WedgeStuckDurationSeconds = 2.5f;
+        private const float WedgeMaxDisplacementMeters = 0.25f;
+        private const float WedgeUnstuckCooldownSeconds = 15.0f;
+        private const float WedgeSeekerSafeDistanceSq = 5.0f * 5.0f;
+        private const float WedgeProbeDistanceMeters = 0.85f;
+        private const float WedgeFallbackHopY = 0.8f;
+
+        private static readonly Vector3[] WedgeProbeOffsets =
+        {
+            new Vector3(0f, WedgeProbeDistanceMeters, 0f),
+            new Vector3(WedgeProbeDistanceMeters, 0.25f, 0f),
+            new Vector3(-WedgeProbeDistanceMeters, 0.25f, 0f),
+            new Vector3(0f, 0.25f, WedgeProbeDistanceMeters),
+            new Vector3(0f, 0.25f, -WedgeProbeDistanceMeters),
+            new Vector3(WedgeProbeDistanceMeters, WedgeProbeDistanceMeters, 0f),
+            new Vector3(-WedgeProbeDistanceMeters, WedgeProbeDistanceMeters, 0f),
+            new Vector3(0f, WedgeProbeDistanceMeters, WedgeProbeDistanceMeters),
+            new Vector3(0f, WedgeProbeDistanceMeters, -WedgeProbeDistanceMeters)
+        };
+
+        private static float _wedgeTrackStartTime = -1f;
+        private static Vector3 _wedgeTrackAnchorPos;
+        private static float _nextWedgeUnstuckTime;
 
         private static bool _orbitInitialized;
         private static float _orbitYaw;
@@ -149,6 +174,8 @@ namespace ValheimPropHunt.Camera
             _hasLocalLockedYaw = false;
             _hasPendingYawSync = false;
             _nextYawZdoSyncTime = 0f;
+            _wedgeTrackStartTime = -1f;
+            _nextWedgeUnstuckTime = 0f;
 
             if (Player.m_localPlayer != null)
             {
@@ -180,11 +207,13 @@ namespace ValheimPropHunt.Camera
                 ApplyBodyLockConstraints(local, false);
                 _hasLocalLockedYaw = false;
                 _hasPendingYawSync = false;
+                _wedgeTrackStartTime = -1f;
                 return;
             }
 
             if (PropHuntState.IsPlayerPetrified(local))
             {
+                _wedgeTrackStartTime = -1f;
                 if (!PropHuntState.IsPositionLocked(local))
                 {
                     PropHuntState.SetPositionLocked(local, true);
@@ -348,7 +377,172 @@ namespace ValheimPropHunt.Camera
             if (!PropHuntState.IsPositionLocked(local))
             {
                 TryAssistStairStepUp(local);
+                TryAirborneWedgeUnstuck(local);
             }
+            else
+            {
+                _wedgeTrackStartTime = -1f;
+            }
+        }
+
+        private static void TryAirborneWedgeUnstuck(Player local)
+        {
+            if (local == null ||
+                !PropHuntState.IsRoundActive ||
+                !PropHuntState.IsAlive(local) ||
+                local.IsDead() ||
+                PropHuntState.IsPositionLocked(local) ||
+                PropHuntState.IsPlayerPetrified(local) ||
+                local.IsOnGround())
+            {
+                _wedgeTrackStartTime = -1f;
+                return;
+            }
+
+            if (GetMovementInputMagnitude(local) <= 0.2f)
+            {
+                _wedgeTrackStartTime = -1f;
+                return;
+            }
+
+            float now = Time.unscaledTime;
+            if (now < _nextWedgeUnstuckTime)
+            {
+                _wedgeTrackStartTime = -1f;
+                return;
+            }
+
+            Vector3 currentPos = local.transform.position;
+            if (_wedgeTrackStartTime < 0f)
+            {
+                _wedgeTrackStartTime = now;
+                _wedgeTrackAnchorPos = currentPos;
+                return;
+            }
+
+            if (Vector3.Distance(currentPos, _wedgeTrackAnchorPos) >= WedgeMaxDisplacementMeters)
+            {
+                _wedgeTrackStartTime = now;
+                _wedgeTrackAnchorPos = currentPos;
+                return;
+            }
+
+            if (now - _wedgeTrackStartTime < WedgeStuckDurationSeconds)
+            {
+                return;
+            }
+
+            // Never allow unstuck nudge when an alive Seeker is within 5.0m (prevents combat escape abuse).
+            List<Player> allPlayers = Player.GetAllPlayers();
+            if (allPlayers != null)
+            {
+                for (int i = 0; i < allPlayers.Count; i++)
+                {
+                    Player candidate = allPlayers[i];
+                    if (candidate == null ||
+                        candidate == local ||
+                        PropHuntState.GetRole(candidate) != PlayerRole.Seeker ||
+                        !PropHuntState.IsAlive(candidate) ||
+                        candidate.IsDead())
+                    {
+                        continue;
+                    }
+
+                    if ((candidate.transform.position - currentPos).sqrMagnitude <= WedgeSeekerSafeDistanceSq)
+                    {
+                        _wedgeTrackStartTime = now;
+                        _wedgeTrackAnchorPos = currentPos;
+                        return;
+                    }
+                }
+            }
+
+            GameObject visualHolder = DisguiseVisualController.GetActiveVisualHolder(local);
+            float scaleHint = PropHuntState.GetScaleHint(local);
+            float radiusHint = PropColliderController.GetCurrentPropRadius(local);
+
+            Vector3 destPos = currentPos;
+            bool foundFit = false;
+            for (int i = 0; i < WedgeProbeOffsets.Length; i++)
+            {
+                Vector3 probeBase = currentPos + WedgeProbeOffsets[i];
+                if (PropColliderController.CanFitPropBoundsAt(
+                        local,
+                        probeBase,
+                        visualHolder,
+                        scaleHint,
+                        out Vector3 safePos,
+                        radiusHint))
+                {
+                    destPos = safePos;
+                    foundFit = true;
+                    break;
+                }
+            }
+
+            if (!foundFit)
+            {
+                Vector3 hiderSpawn = PropHuntState.HiderSpawnPos;
+                if (hiderSpawn.sqrMagnitude > 1f &&
+                    Vector3.Distance(currentPos, hiderSpawn) < 120f &&
+                    PropColliderController.CanFitPropBoundsAt(
+                        local,
+                        hiderSpawn + Vector3.up * 0.25f,
+                        visualHolder,
+                        scaleHint,
+                        out Vector3 spawnSafePos,
+                        radiusHint))
+                {
+                    destPos = spawnSafePos;
+                }
+                else
+                {
+                    destPos = currentPos + Vector3.up * WedgeFallbackHopY;
+                }
+            }
+
+            local.transform.position = destPos;
+            local.m_maxAirAltitude = destPos.y;
+            if (local.m_body != null && !local.m_body.isKinematic)
+            {
+                local.m_body.linearVelocity = Vector3.zero;
+            }
+
+            _nextWedgeUnstuckTime = now + WedgeUnstuckCooldownSeconds;
+            _wedgeTrackStartTime = -1f;
+
+            local.Message(
+                MessageHud.MessageType.TopLeft,
+                "Unstuck nudge applied!",
+                0,
+                null,
+                false);
+        }
+
+        private static float GetMovementInputMagnitude(Player local)
+        {
+            float moveMag = local != null ? local.GetMoveDir().magnitude : 0f;
+            if (moveMag > 0.2f)
+            {
+                return moveMag;
+            }
+
+            float x = 0f;
+            float z = 0f;
+            if (IsMoveRightHeld()) x += 1f;
+            if (IsMoveLeftHeld()) x -= 1f;
+            if (IsMoveForwardHeld()) z += 1f;
+            if (IsMoveBackwardHeld()) z -= 1f;
+
+            float keyMag = Mathf.Sqrt(x * x + z * z);
+            if (keyMag > 0.2f)
+            {
+                return keyMag;
+            }
+
+            float joyX = ZInput.GetJoyLeftStickX();
+            float joyY = ZInput.GetJoyLeftStickY();
+            return Mathf.Sqrt(joyX * joyX + joyY * joyY);
         }
 
         private static void TryAssistStairStepUp(Player local)

@@ -207,6 +207,19 @@ namespace ValheimPropHunt.Tests
         }
 
         [Fact]
+        public void PropHuntConfig_ConfigSyncProtocolVersion_IsExpectedV140Protocol()
+        {
+            using var modAssembly = LoadModAssembly();
+            TypeDefinition? configType = modAssembly.MainModule.GetType("ValheimPropHunt.Config.PropHuntConfig");
+            Assert.NotNull(configType);
+
+            FieldDefinition? versionField = configType!.Fields.FirstOrDefault(f =>
+                string.Equals(f.Name, "ConfigSyncProtocolVersion", StringComparison.Ordinal) && f.HasConstant);
+            Assert.NotNull(versionField);
+            Assert.Equal((byte)8, Convert.ToByte(versionField!.Constant));
+        }
+
+        [Fact]
         public void PropHuntConfig_WriteAndApplySyncedConfig_HaveSymmetricZPackageSequences()
         {
             using var modAssembly = LoadModAssembly();
@@ -277,7 +290,7 @@ namespace ValheimPropHunt.Tests
             Assert.NotNull(verField);
             string? compiledPluginVer = verField!.Constant as string;
 
-            const string ExpectedVersion = "1.3.0";
+            const string ExpectedVersion = "1.4.0";
             Assert.Equal(ExpectedVersion, pluginVer);
             Assert.Equal(ExpectedVersion, compiledPluginVer);
             Assert.Equal(ExpectedVersion, csprojVer);

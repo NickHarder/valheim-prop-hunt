@@ -29,6 +29,20 @@ namespace ValheimPropHunt.Arena
         private const float OdinStormPulseIntervalSeconds = 2.4f;
         private const string OdinStormPrimaryVfxPrefab = "vfx_odin_despawn";
         private const string OdinStormFallbackVfxPrefab = "fx_Lightning";
+        private const float WisplightClearRadius = 8.5f;
+        private const float WisplightShroudOuterRadius = 15.5f;
+        private const float WisplightClearDensity = 0.032f;
+        private const float WisplightShroudDensity = 0.095f;
+        private const float WisplightOrbOrbitRadius = 0.65f;
+        private const float WisplightOrbHeightOffset = 2.15f;
+        private const float WisplightLightRange = 9.5f;
+        private const float WisplightLightIntensity = 1.8f;
+        private const float OdinRavenCircleRadius = 2.2f;
+        private const float OdinRavenHeightOffset = 3.2f;
+        private const float OdinRavenDefaultDuration = 4.5f;
+        private const float PortalMinSeparationMeters = 18f;
+        private const float FermenterMinSpacingMeters = 10f;
+        private const int MaxFermenterTaps = 2;
 
         public sealed class ArenaBuildResult
         {
@@ -84,6 +98,15 @@ namespace ValheimPropHunt.Arena
         private static readonly HashSet<ZDO> PinnedArenaZdoSet = new HashSet<ZDO>();
         private static readonly List<Rigidbody> SharedRigidbodies = new List<Rigidbody>(8);
         private static readonly List<CinderSpawner> SharedCinderSpawners = new List<CinderSpawner>(4);
+        private static readonly List<Component> SharedVisualComponents = new List<Component>(64);
+        private static readonly List<Component> StripStage1 = new List<Component>(24);
+        private static readonly List<Component> StripStage1b = new List<Component>(16);
+        private static readonly List<Component> StripStage2 = new List<Component>(4);
+        private static readonly List<Component> StripStage3a = new List<Component>(4);
+        private static readonly List<Component> StripStage3b = new List<Component>(16);
+        private static readonly List<Component> StripStage3c = new List<Component>(8);
+        private static readonly List<Component> StripStage4 = new List<Component>(8);
+        private static readonly List<Renderer> SharedVisualRenderers = new List<Renderer>(16);
         private static readonly Dictionary<string, BlueprintDefinition> EmbeddedBlueprintCache =
             new Dictionary<string, BlueprintDefinition>(StringComparer.OrdinalIgnoreCase);
         private static readonly Dictionary<string, CachedFileBlueprint> CustomBlueprintCache =
@@ -91,6 +114,7 @@ namespace ValheimPropHunt.Arena
 
         private static int _nextArenaInstanceId = 1;
         private static int _activeArenaInstanceId;
+        private static BlueprintDefinition _activeBlueprintDefinition;
         private static int _arrivedArenaRound = -1;
         private static bool _forceDaylightOverride;
         private static bool _savedEnvState;
@@ -103,6 +127,24 @@ namespace ValheimPropHunt.Arena
         private static Material _stormPillarMaterial;
         private static float _nextStormPulseTime;
         private static int _stormPulseIndex;
+
+        private static bool _wisplightFogSaved;
+        private static bool _prevFogEnabled;
+        private static FogMode _prevFogMode;
+        private static Color _prevFogColor;
+        private static float _prevFogDensity;
+        private static float _currentWisplightFogDensity = WisplightShroudDensity;
+        private static GameObject _wisplightOrbsRoot;
+        private static Material _wisplightOrbMaterial;
+        private static readonly List<GameObject> WisplightOrbPool = new List<GameObject>();
+
+        private static readonly List<GameObject> ActiveRavenVisuals = new List<GameObject>();
+        private static Material _huginFeatherMaterial;
+        private static Material _muninFeatherMaterial;
+
+        private static GameObject _gadgetVisualsRoot;
+        private static Material _portalFallbackMaterial;
+        private static Material _fermenterFallbackMaterial;
 
         public static int ActiveArenaInstanceId => _activeArenaInstanceId;
 
@@ -372,6 +414,8 @@ namespace ValheimPropHunt.Arena
                 Jotunn.Logger.LogError($"[SkyArenaManager] Failed to load blueprint '{arenaName ?? DefaultArenaName}'.");
                 return false;
             }
+
+            _activeBlueprintDefinition = definition;
 
             _activeArenaInstanceId = ++_nextArenaInstanceId;
             if (_activeArenaInstanceId == 0)
@@ -720,6 +764,44 @@ namespace ValheimPropHunt.Arena
             return true;
         }
 
+        public static bool TryGetPracticeDecoyInstance(int index, out ZDOID zdoId, out GameObject instance)
+        {
+            zdoId = ZDOID.None;
+            instance = null;
+
+            if (ZNetScene.instance == null || ZDOMan.instance == null || ActiveDecoyZdoIds.Count == 0)
+            {
+                return false;
+            }
+
+            if (index < 0 || index >= ActiveDecoyZdoIds.Count)
+            {
+                return false;
+            }
+
+            ZDOID candidateId = ActiveDecoyZdoIds[index];
+            if (candidateId.IsNone())
+            {
+                return false;
+            }
+
+            ZDO zdo = ZDOMan.instance.GetZDO(candidateId);
+            if (zdo == null || !zdo.IsValid())
+            {
+                return false;
+            }
+
+            GameObject found = ZNetScene.instance.FindInstance(candidateId);
+            if (found == null)
+            {
+                return false;
+            }
+
+            zdoId = candidateId;
+            instance = found;
+            return true;
+        }
+
         public static void CleanupCurrentArena(Vector3 center)
         {
             ActiveDecoyZdoIds.Clear();
@@ -727,6 +809,12 @@ namespace ValheimPropHunt.Arena
             PropHuntState.DecoysRemaining = 0;
             PropHuntState.DecoysTotal = 0;
             ClearOdinStormRingVisual();
+            ClearWisplightShroudVisual();
+            ClearOdinRavenVisuals();
+            ClearArenaGadgetVisuals();
+            PinnedArenaZdos.Clear();
+            PinnedArenaZdoSet.Clear();
+            _activeBlueprintDefinition = null;
 
             if (ZNet.instance == null || !ZNet.instance.IsServer())
             {
@@ -745,8 +833,6 @@ namespace ValheimPropHunt.Arena
             }
 
             _activeArenaInstanceId = 0;
-            PinnedArenaZdos.Clear();
-            PinnedArenaZdoSet.Clear();
         }
 
         public static void ResetDaylightOverride()
@@ -754,6 +840,9 @@ namespace ValheimPropHunt.Arena
             _forceDaylightOverride = false;
             _arrivedArenaRound = -1;
             ClearOdinStormRingVisual();
+            ClearWisplightShroudVisual();
+            ClearOdinRavenVisuals();
+            ClearArenaGadgetVisuals();
             RestoreEnvManOverride();
         }
 
@@ -935,6 +1024,1041 @@ namespace ValheimPropHunt.Arena
             }
         }
 
+        public static void UpdateWisplightShroudVisual(bool active, Player localPlayer, IReadOnlyList<Vector3> seekerPositions)
+        {
+            if (!active || GUIManager.IsHeadless() || localPlayer == null)
+            {
+                ClearWisplightShroudVisual();
+                return;
+            }
+
+            Vector3 localPos = localPlayer.transform.position;
+            if (!IsFiniteVector(localPos))
+            {
+                return;
+            }
+
+            if (!_wisplightFogSaved)
+            {
+                _prevFogEnabled = RenderSettings.fog;
+                _prevFogMode = RenderSettings.fogMode;
+                _prevFogColor = RenderSettings.fogColor;
+                _prevFogDensity = RenderSettings.fogDensity;
+                _currentWisplightFogDensity = RenderSettings.fog
+                    ? Mathf.Clamp(RenderSettings.fogDensity, WisplightClearDensity, WisplightShroudDensity)
+                    : WisplightShroudDensity;
+                _wisplightFogSaved = true;
+            }
+
+            float nearestDist = float.MaxValue;
+            if (PropHuntState.GetRole(localPlayer) == PlayerRole.Seeker)
+            {
+                nearestDist = 0f;
+            }
+            else if (seekerPositions != null)
+            {
+                for (int i = 0; i < seekerPositions.Count; i++)
+                {
+                    Vector3 seekerPos = seekerPositions[i];
+                    if (!IsFiniteVector(seekerPos))
+                    {
+                        continue;
+                    }
+
+                    float dist = Vector3.Distance(localPos, seekerPos);
+                    if (dist < nearestDist)
+                    {
+                        nearestDist = dist;
+                    }
+                }
+            }
+
+            float t = Mathf.InverseLerp(WisplightClearRadius, WisplightShroudOuterRadius, nearestDist);
+            float smoothT = t * t * (3f - 2f * t);
+            float targetDensity = Mathf.Lerp(WisplightClearDensity, WisplightShroudDensity, smoothT);
+            float blend = Time.deltaTime > 0f ? Mathf.Clamp01(Time.deltaTime * 5.0f) : 1f;
+            _currentWisplightFogDensity = Mathf.Lerp(_currentWisplightFogDensity, targetDensity, blend);
+
+            RenderSettings.fog = true;
+            RenderSettings.fogMode = FogMode.ExponentialSquared;
+            RenderSettings.fogColor = new Color(0.16f, 0.24f, 0.38f, 1f);
+            RenderSettings.fogDensity = _currentWisplightFogDensity;
+
+            int desiredCount = seekerPositions != null ? seekerPositions.Count : 0;
+            if (desiredCount > 0)
+            {
+                EnsureWisplightOrbResources();
+            }
+
+            while (WisplightOrbPool.Count > desiredCount)
+            {
+                int lastIdx = WisplightOrbPool.Count - 1;
+                GameObject excess = WisplightOrbPool[lastIdx];
+                WisplightOrbPool.RemoveAt(lastIdx);
+                if (excess != null)
+                {
+                    UnityEngine.Object.Destroy(excess);
+                }
+            }
+
+            while (WisplightOrbPool.Count < desiredCount)
+            {
+                WisplightOrbPool.Add(CreateWisplightOrb(WisplightOrbPool.Count));
+            }
+
+            float time = Time.time;
+            for (int i = 0; i < desiredCount; i++)
+            {
+                GameObject orb = WisplightOrbPool[i];
+                if (orb == null)
+                {
+                    orb = CreateWisplightOrb(i);
+                    WisplightOrbPool[i] = orb;
+                }
+
+                Vector3 seekerPos = seekerPositions[i];
+                if (!IsFiniteVector(seekerPos))
+                {
+                    if (orb.activeSelf)
+                    {
+                        orb.SetActive(false);
+                    }
+
+                    continue;
+                }
+
+                float angle = time * 2.4f + i * 2.0943951f;
+                float bob = Mathf.Sin(time * 3.6f + i * 1.3f) * 0.14f;
+                Vector3 orbitOffset = new Vector3(
+                    Mathf.Cos(angle) * WisplightOrbOrbitRadius,
+                    WisplightOrbHeightOffset + bob,
+                    Mathf.Sin(angle) * WisplightOrbOrbitRadius);
+                orb.transform.position = seekerPos + orbitOffset;
+                if (!orb.activeSelf)
+                {
+                    orb.SetActive(true);
+                }
+            }
+        }
+
+        public static void ClearWisplightShroudVisual()
+        {
+            if (_wisplightFogSaved)
+            {
+                RenderSettings.fog = _prevFogEnabled;
+                RenderSettings.fogMode = _prevFogMode;
+                RenderSettings.fogColor = _prevFogColor;
+                RenderSettings.fogDensity = _prevFogDensity;
+                _wisplightFogSaved = false;
+            }
+
+            _currentWisplightFogDensity = WisplightShroudDensity;
+
+            for (int i = 0; i < WisplightOrbPool.Count; i++)
+            {
+                if (WisplightOrbPool[i] != null)
+                {
+                    UnityEngine.Object.Destroy(WisplightOrbPool[i]);
+                }
+            }
+
+            WisplightOrbPool.Clear();
+
+            if (_wisplightOrbsRoot != null)
+            {
+                UnityEngine.Object.Destroy(_wisplightOrbsRoot);
+                _wisplightOrbsRoot = null;
+            }
+
+            if (_wisplightOrbMaterial != null)
+            {
+                UnityEngine.Object.Destroy(_wisplightOrbMaterial);
+                _wisplightOrbMaterial = null;
+            }
+        }
+
+        private static void EnsureWisplightOrbResources()
+        {
+            if (_wisplightOrbsRoot == null)
+            {
+                _wisplightOrbsRoot = new GameObject("PH_WisplightOrbs");
+            }
+
+            if (_wisplightOrbMaterial == null)
+            {
+                Shader shader = Shader.Find("Standard")
+                                ?? Shader.Find("Sprites/Default")
+                                ?? Shader.Find("Unlit/Color")
+                                ?? Shader.Find("Hidden/Internal-Colored");
+                if (shader != null)
+                {
+                    _wisplightOrbMaterial = new Material(shader);
+                    _wisplightOrbMaterial.color = new Color(0.32f, 0.92f, 1.00f, 1.00f);
+                    if (_wisplightOrbMaterial.HasProperty("_EmissionColor"))
+                    {
+                        _wisplightOrbMaterial.EnableKeyword("_EMISSION");
+                        _wisplightOrbMaterial.SetColor("_EmissionColor", new Color(0.35f, 0.95f, 1.00f, 1.00f) * 2.2f);
+                    }
+                }
+            }
+        }
+
+        private static GameObject CreateWisplightOrb(int index)
+        {
+            EnsureWisplightOrbResources();
+
+            GameObject orb = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            orb.name = $"PH_WisplightOrb_{index}";
+            if (_wisplightOrbsRoot != null)
+            {
+                orb.transform.SetParent(_wisplightOrbsRoot.transform, false);
+            }
+
+            orb.transform.localScale = Vector3.one * 0.24f;
+
+            Collider col = orb.GetComponent<Collider>();
+            if (col != null)
+            {
+                UnityEngine.Object.Destroy(col);
+            }
+
+            Renderer rend = orb.GetComponent<Renderer>();
+            if (rend != null)
+            {
+                if (_wisplightOrbMaterial != null)
+                {
+                    rend.sharedMaterial = _wisplightOrbMaterial;
+                }
+
+                rend.shadowCastingMode = ShadowCastingMode.Off;
+                rend.receiveShadows = false;
+            }
+
+            Light light = orb.AddComponent<Light>();
+            light.type = LightType.Point;
+            light.color = new Color(0.40f, 0.92f, 1.00f, 1.00f);
+            light.range = WisplightLightRange;
+            light.intensity = WisplightLightIntensity;
+            light.shadows = LightShadows.None;
+
+            return orb;
+        }
+
+        public static void SpawnOdinRavenVisitVisual(bool isHugin, Vector3 targetPos, float durationSeconds)
+        {
+            if (GUIManager.IsHeadless() || !IsFiniteVector(targetPos))
+            {
+                return;
+            }
+
+            PruneDestroyedRavenVisuals();
+
+            float duration = Mathf.Clamp(
+                (!float.IsNaN(durationSeconds) && !float.IsInfinity(durationSeconds) && durationSeconds > 0f)
+                    ? durationSeconds
+                    : OdinRavenDefaultDuration,
+                0.5f,
+                30f);
+
+            Vector3 circleCenter = targetPos + Vector3.up * OdinRavenHeightOffset;
+            var root = new GameObject(isHugin ? "PH_OdinRaven_Hugin" : "PH_OdinRaven_Munin");
+            root.transform.position = circleCenter + new Vector3(OdinRavenCircleRadius, 0f, 0f);
+
+            Transform leftWing = null;
+            Transform rightWing = null;
+
+            GameObject ravenPrefab = ZNetScene.instance != null
+                ? ZNetScene.instance.GetPrefab(isHugin ? "Hugin" : "Munin")
+                : null;
+
+            bool spawnedPrefabClone = false;
+            if (ravenPrefab != null)
+            {
+                var holder = new GameObject("RavenPrefabVisual");
+                holder.SetActive(false);
+                holder.transform.SetParent(root.transform, false);
+                holder.transform.localPosition = Vector3.zero;
+                holder.transform.localRotation = Quaternion.identity;
+
+                GameObject clone = SpawnZeroZdoVisualClone(ravenPrefab, holder.transform);
+                if (clone != null)
+                {
+                    clone.transform.localPosition = Vector3.zero;
+                    clone.transform.localRotation = Quaternion.identity;
+                    StripVisualCloneComponents(clone);
+                    EnableVisualRenderers(clone);
+                    holder.SetActive(true);
+                    spawnedPrefabClone = true;
+                }
+                else
+                {
+                    UnityEngine.Object.Destroy(holder);
+                }
+            }
+
+            if (!spawnedPrefabClone)
+            {
+                BuildFallbackFlappingRaven(root.transform, isHugin, out leftWing, out rightWing);
+            }
+
+            Light accentLight = root.AddComponent<Light>();
+            accentLight.type = LightType.Point;
+            accentLight.color = isHugin
+                ? new Color(0.35f, 0.85f, 1.00f, 1f)
+                : new Color(0.85f, 0.55f, 1.00f, 1f);
+            accentLight.range = 4.5f;
+            accentLight.intensity = 1.1f;
+            accentLight.shadows = LightShadows.None;
+
+            OdinRavenCircleVisual driver = root.AddComponent<OdinRavenCircleVisual>();
+            driver.Center = circleCenter;
+            driver.Radius = OdinRavenCircleRadius;
+            driver.Duration = duration;
+            driver.OrbitSpeed = isHugin ? 2.35f : -2.35f;
+            driver.LeftWing = leftWing;
+            driver.RightWing = rightWing;
+
+            ActiveRavenVisuals.Add(root);
+
+            Vector3 fxPos = targetPos + Vector3.up * 2.5f;
+            SpawnOneShotVisualPrefab("vfx_odin_despawn", null, null, fxPos, 3f);
+            SpawnOneShotVisualPrefab("sfx_crow_alert", "sfx_raven_caw", "sfx_odin_despawn", fxPos, 3.5f);
+        }
+
+        public static void ClearOdinRavenVisuals()
+        {
+            for (int i = 0; i < ActiveRavenVisuals.Count; i++)
+            {
+                if (ActiveRavenVisuals[i] != null)
+                {
+                    UnityEngine.Object.Destroy(ActiveRavenVisuals[i]);
+                }
+            }
+
+            ActiveRavenVisuals.Clear();
+
+            if (_huginFeatherMaterial != null)
+            {
+                UnityEngine.Object.Destroy(_huginFeatherMaterial);
+                _huginFeatherMaterial = null;
+            }
+
+            if (_muninFeatherMaterial != null)
+            {
+                UnityEngine.Object.Destroy(_muninFeatherMaterial);
+                _muninFeatherMaterial = null;
+            }
+        }
+
+        private static void PruneDestroyedRavenVisuals()
+        {
+            for (int i = ActiveRavenVisuals.Count - 1; i >= 0; i--)
+            {
+                if (ActiveRavenVisuals[i] == null)
+                {
+                    ActiveRavenVisuals.RemoveAt(i);
+                }
+            }
+        }
+
+        private static Material GetOrCreateRavenFeatherMaterial(bool isHugin)
+        {
+            Material mat = isHugin ? _huginFeatherMaterial : _muninFeatherMaterial;
+            if (mat != null)
+            {
+                return mat;
+            }
+
+            Shader shader = Shader.Find("Standard")
+                            ?? Shader.Find("Sprites/Default")
+                            ?? Shader.Find("Unlit/Color")
+                            ?? Shader.Find("Hidden/Internal-Colored");
+            if (shader == null)
+            {
+                return null;
+            }
+
+            mat = new Material(shader);
+            mat.color = isHugin
+                ? new Color(0.08f, 0.11f, 0.17f, 1f)
+                : new Color(0.14f, 0.09f, 0.16f, 1f);
+            if (mat.HasProperty("_EmissionColor"))
+            {
+                mat.EnableKeyword("_EMISSION");
+                mat.SetColor(
+                    "_EmissionColor",
+                    isHugin
+                        ? new Color(0.05f, 0.16f, 0.24f, 1f)
+                        : new Color(0.18f, 0.07f, 0.22f, 1f));
+            }
+
+            if (isHugin)
+            {
+                _huginFeatherMaterial = mat;
+            }
+            else
+            {
+                _muninFeatherMaterial = mat;
+            }
+
+            return mat;
+        }
+
+        private static void BuildFallbackFlappingRaven(
+            Transform parent,
+            bool isHugin,
+            out Transform leftWingPivot,
+            out Transform rightWingPivot)
+        {
+            Material featherMat = GetOrCreateRavenFeatherMaterial(isHugin);
+
+            GameObject body = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+            body.name = "RavenBody";
+            body.transform.SetParent(parent, false);
+            body.transform.localPosition = Vector3.zero;
+            body.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            body.transform.localScale = new Vector3(0.24f, 0.34f, 0.22f);
+            PrepareFallbackPrimitive(body, featherMat);
+
+            var leftPivotGo = new GameObject("LeftWingPivot");
+            leftPivotGo.transform.SetParent(parent, false);
+            leftPivotGo.transform.localPosition = new Vector3(-0.10f, 0.04f, 0f);
+            leftWingPivot = leftPivotGo.transform;
+
+            GameObject leftWing = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            leftWing.name = "LeftWing";
+            leftWing.transform.SetParent(leftWingPivot, false);
+            leftWing.transform.localPosition = new Vector3(-0.30f, 0f, 0f);
+            leftWing.transform.localScale = new Vector3(0.60f, 0.04f, 0.26f);
+            PrepareFallbackPrimitive(leftWing, featherMat);
+
+            var rightPivotGo = new GameObject("RightWingPivot");
+            rightPivotGo.transform.SetParent(parent, false);
+            rightPivotGo.transform.localPosition = new Vector3(0.10f, 0.04f, 0f);
+            rightWingPivot = rightPivotGo.transform;
+
+            GameObject rightWing = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            rightWing.name = "RightWing";
+            rightWing.transform.SetParent(rightWingPivot, false);
+            rightWing.transform.localPosition = new Vector3(0.30f, 0f, 0f);
+            rightWing.transform.localScale = new Vector3(0.60f, 0.04f, 0.26f);
+            PrepareFallbackPrimitive(rightWing, featherMat);
+        }
+
+        private sealed class OdinRavenCircleVisual : MonoBehaviour
+        {
+            public Vector3 Center;
+            public float Radius = OdinRavenCircleRadius;
+            public float Duration = OdinRavenDefaultDuration;
+            public float OrbitSpeed = 2.35f;
+            public Transform LeftWing;
+            public Transform RightWing;
+
+            private float _elapsed;
+            private float _angle;
+
+            private void Update()
+            {
+                float dt = Time.deltaTime;
+                _elapsed += dt;
+                if (_elapsed >= Duration)
+                {
+                    Destroy(gameObject);
+                    return;
+                }
+
+                _angle += OrbitSpeed * dt;
+                float bob = Mathf.Sin(_elapsed * 4.5f) * 0.22f;
+                Vector3 offset = new Vector3(Mathf.Cos(_angle) * Radius, bob, Mathf.Sin(_angle) * Radius);
+                transform.position = Center + offset;
+
+                float dirSign = OrbitSpeed >= 0f ? 1f : -1f;
+                Vector3 tangent = new Vector3(-Mathf.Sin(_angle) * dirSign, 0f, Mathf.Cos(_angle) * dirSign);
+                if (tangent.sqrMagnitude > 0.0001f)
+                {
+                    transform.rotation = Quaternion.LookRotation(tangent.normalized, Vector3.up);
+                }
+
+                float flap = Mathf.Sin(_elapsed * 14f) * 32f;
+                if (LeftWing != null)
+                {
+                    LeftWing.localRotation = Quaternion.Euler(0f, 0f, flap);
+                }
+
+                if (RightWing != null)
+                {
+                    RightWing.localRotation = Quaternion.Euler(0f, 0f, -flap);
+                }
+            }
+
+            private void OnDestroy()
+            {
+                ActiveRavenVisuals.Remove(gameObject);
+            }
+        }
+
+        public static bool SelectArenaGadgetPositions(
+            out Vector3 portalA,
+            out Vector3 portalB,
+            out List<Vector3> fermenters)
+        {
+            portalA = Vector3.zero;
+            portalB = Vector3.zero;
+            fermenters = new List<Vector3>();
+
+            List<Vector3> candidates = CollectOpenFloorPositions();
+            if (candidates == null || candidates.Count < 2)
+            {
+                return false;
+            }
+
+            var rng = new System.Random(Environment.TickCount ^ (_activeArenaInstanceId * 1543));
+            ShuffleList(candidates, rng);
+
+            int scanLimit = Math.Min(candidates.Count, 160);
+            float minPortalDistSq = PortalMinSeparationMeters * PortalMinSeparationMeters;
+            bool foundFarPair = false;
+            int chosenA = -1;
+            int chosenB = -1;
+            float farthestDistSq = -1f;
+            int farthestA = -1;
+            int farthestB = -1;
+
+            for (int i = 0; i < scanLimit; i++)
+            {
+                Vector3 a = candidates[i];
+                for (int j = i + 1; j < scanLimit; j++)
+                {
+                    Vector3 b = candidates[j];
+                    float distSq = (a - b).sqrMagnitude;
+                    if (distSq > farthestDistSq)
+                    {
+                        farthestDistSq = distSq;
+                        farthestA = i;
+                        farthestB = j;
+                    }
+
+                    if (!foundFarPair && distSq >= minPortalDistSq)
+                    {
+                        foundFarPair = true;
+                        chosenA = i;
+                        chosenB = j;
+                    }
+                }
+            }
+
+            if (!foundFarPair)
+            {
+                if (farthestA < 0 || farthestB < 0 || farthestDistSq < 0.01f)
+                {
+                    return false;
+                }
+
+                chosenA = farthestA;
+                chosenB = farthestB;
+            }
+
+            portalA = candidates[chosenA];
+            portalB = candidates[chosenB];
+
+            float minFermenterDistSq = FermenterMinSpacingMeters * FermenterMinSpacingMeters;
+            for (int i = 0; i < candidates.Count && fermenters.Count < MaxFermenterTaps; i++)
+            {
+                if (i == chosenA || i == chosenB)
+                {
+                    continue;
+                }
+
+                Vector3 candidate = candidates[i];
+                if ((candidate - portalA).sqrMagnitude < minFermenterDistSq ||
+                    (candidate - portalB).sqrMagnitude < minFermenterDistSq)
+                {
+                    continue;
+                }
+
+                bool tooCloseToOther = false;
+                for (int f = 0; f < fermenters.Count; f++)
+                {
+                    if ((candidate - fermenters[f]).sqrMagnitude < minFermenterDistSq)
+                    {
+                        tooCloseToOther = true;
+                        break;
+                    }
+                }
+
+                if (!tooCloseToOther)
+                {
+                    fermenters.Add(candidate);
+                }
+            }
+
+            return true;
+        }
+
+        public static void SyncArenaGadgetVisuals(
+            bool active,
+            Vector3 portalA,
+            Vector3 portalB,
+            IReadOnlyList<Vector3> fermenters)
+        {
+            ClearArenaGadgetVisuals();
+
+            if (!active || GUIManager.IsHeadless())
+            {
+                return;
+            }
+
+            _gadgetVisualsRoot = new GameObject("PH_ArenaGadgetVisuals");
+
+            bool hasPortalA = IsFiniteVector(portalA) && portalA.sqrMagnitude > 1f;
+            bool hasPortalB = IsFiniteVector(portalB) && portalB.sqrMagnitude > 1f;
+
+            GameObject portalPrefab = ZNetScene.instance != null
+                ? ZNetScene.instance.GetPrefab("portal_wood")
+                : null;
+
+            if (hasPortalA)
+            {
+                Quaternion rotA = hasPortalB ? HorizontalLookRotation(portalA, portalB) : Quaternion.identity;
+                SpawnArenaGadgetVisual(portalPrefab, "PH_BifrostPortal_A", portalA, rotA, isPortal: true);
+            }
+
+            if (hasPortalB)
+            {
+                Quaternion rotB = hasPortalA ? HorizontalLookRotation(portalB, portalA) : Quaternion.identity;
+                SpawnArenaGadgetVisual(portalPrefab, "PH_BifrostPortal_B", portalB, rotB, isPortal: true);
+            }
+
+            if (fermenters != null && fermenters.Count > 0)
+            {
+                GameObject fermenterPrefab = ZNetScene.instance != null
+                    ? ZNetScene.instance.GetPrefab("fermenter")
+                    : null;
+
+                for (int i = 0; i < fermenters.Count; i++)
+                {
+                    Vector3 pos = fermenters[i];
+                    if (!IsFiniteVector(pos) || pos.sqrMagnitude <= 1f)
+                    {
+                        continue;
+                    }
+
+                    Quaternion rot = Quaternion.Euler(0f, (i * 135f) % 360f, 0f);
+                    SpawnArenaGadgetVisual(fermenterPrefab, $"PH_MeadFermenter_{i}", pos, rot, isPortal: false);
+                }
+            }
+        }
+
+        public static void ClearArenaGadgetVisuals()
+        {
+            if (_gadgetVisualsRoot != null)
+            {
+                UnityEngine.Object.Destroy(_gadgetVisualsRoot);
+                _gadgetVisualsRoot = null;
+            }
+
+            if (_portalFallbackMaterial != null)
+            {
+                UnityEngine.Object.Destroy(_portalFallbackMaterial);
+                _portalFallbackMaterial = null;
+            }
+
+            if (_fermenterFallbackMaterial != null)
+            {
+                UnityEngine.Object.Destroy(_fermenterFallbackMaterial);
+                _fermenterFallbackMaterial = null;
+            }
+        }
+
+        public static void PlayPortalWarpEffect(Vector3 pos)
+        {
+            if (GUIManager.IsHeadless() || ZNetScene.instance == null || !IsFiniteVector(pos))
+            {
+                return;
+            }
+
+            SpawnOneShotVisualPrefab("vfx_portal", null, null, pos, 3.5f);
+            SpawnOneShotVisualPrefab("sfx_portal_pass", null, null, pos, 3.5f);
+        }
+
+        private static void SpawnArenaGadgetVisual(
+            GameObject prefab,
+            string name,
+            Vector3 worldPos,
+            Quaternion worldRot,
+            bool isPortal)
+        {
+            if (_gadgetVisualsRoot == null)
+            {
+                return;
+            }
+
+            var holder = new GameObject(name);
+            holder.SetActive(false);
+            holder.transform.SetParent(_gadgetVisualsRoot.transform, false);
+            holder.transform.position = worldPos;
+            holder.transform.rotation = worldRot;
+
+            bool spawnedClone = false;
+            if (prefab != null)
+            {
+                GameObject clone = SpawnZeroZdoVisualClone(prefab, holder.transform);
+                if (clone != null)
+                {
+                    clone.transform.localPosition = Vector3.zero;
+                    clone.transform.localRotation = Quaternion.identity;
+                    StripVisualCloneComponents(clone);
+                    EnableVisualRenderers(clone);
+                    spawnedClone = true;
+                }
+            }
+
+            if (!spawnedClone)
+            {
+                BuildFallbackGadgetVisual(holder.transform, isPortal);
+            }
+
+            var lightObj = new GameObject(isPortal ? "PortalGlowLight" : "FermenterGlowLight");
+            lightObj.transform.SetParent(holder.transform, false);
+            lightObj.transform.localPosition = new Vector3(0f, isPortal ? 1.45f : 1.25f, 0f);
+
+            Light glow = lightObj.AddComponent<Light>();
+            glow.type = LightType.Point;
+            glow.color = isPortal
+                ? new Color(0.22f, 0.86f, 1.00f, 1f)
+                : new Color(1.00f, 0.78f, 0.24f, 1f);
+            glow.range = isPortal ? 8.0f : 6.5f;
+            glow.intensity = isPortal ? 2.2f : 1.9f;
+            glow.shadows = LightShadows.None;
+
+            holder.SetActive(true);
+        }
+
+        private static void BuildFallbackGadgetVisual(Transform parent, bool isPortal)
+        {
+            Material mat = GetOrCreateGadgetFallbackMaterial(isPortal);
+
+            if (isPortal)
+            {
+                GameObject core = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                core.name = "FallbackPortalCore";
+                core.transform.SetParent(parent, false);
+                core.transform.localPosition = new Vector3(0f, 1.35f, 0f);
+                core.transform.localScale = new Vector3(1.1f, 1.35f, 0.16f);
+                PrepareFallbackPrimitive(core, mat);
+
+                GameObject leftPillar = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                leftPillar.name = "FallbackPortalLeftPillar";
+                leftPillar.transform.SetParent(parent, false);
+                leftPillar.transform.localPosition = new Vector3(-0.72f, 1.35f, 0f);
+                leftPillar.transform.localScale = new Vector3(0.24f, 2.7f, 0.28f);
+                PrepareFallbackPrimitive(leftPillar, mat);
+
+                GameObject rightPillar = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                rightPillar.name = "FallbackPortalRightPillar";
+                rightPillar.transform.SetParent(parent, false);
+                rightPillar.transform.localPosition = new Vector3(0.72f, 1.35f, 0f);
+                rightPillar.transform.localScale = new Vector3(0.24f, 2.7f, 0.28f);
+                PrepareFallbackPrimitive(rightPillar, mat);
+            }
+            else
+            {
+                GameObject barrel = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                barrel.name = "FallbackFermenterBarrel";
+                barrel.transform.SetParent(parent, false);
+                barrel.transform.localPosition = new Vector3(0f, 0.72f, 0f);
+                barrel.transform.localScale = new Vector3(0.85f, 0.72f, 0.85f);
+                PrepareFallbackPrimitive(barrel, mat);
+            }
+        }
+
+        private static Material GetOrCreateGadgetFallbackMaterial(bool isPortal)
+        {
+            Material mat = isPortal ? _portalFallbackMaterial : _fermenterFallbackMaterial;
+            if (mat != null)
+            {
+                return mat;
+            }
+
+            Shader shader = Shader.Find("Standard")
+                            ?? Shader.Find("Sprites/Default")
+                            ?? Shader.Find("Unlit/Color")
+                            ?? Shader.Find("Hidden/Internal-Colored");
+            if (shader == null)
+            {
+                return null;
+            }
+
+            mat = new Material(shader);
+            mat.color = isPortal
+                ? new Color(0.20f, 0.82f, 1.00f, 0.85f)
+                : new Color(0.92f, 0.68f, 0.20f, 1.00f);
+            if (mat.HasProperty("_EmissionColor"))
+            {
+                mat.EnableKeyword("_EMISSION");
+                mat.SetColor(
+                    "_EmissionColor",
+                    isPortal
+                        ? new Color(0.18f, 0.75f, 1.00f, 1f) * 1.6f
+                        : new Color(0.85f, 0.56f, 0.14f, 1f) * 1.2f);
+            }
+
+            if (isPortal)
+            {
+                _portalFallbackMaterial = mat;
+            }
+            else
+            {
+                _fermenterFallbackMaterial = mat;
+            }
+
+            return mat;
+        }
+
+        private static void PrepareFallbackPrimitive(GameObject primitive, Material material)
+        {
+            if (primitive == null)
+            {
+                return;
+            }
+
+            Collider col = primitive.GetComponent<Collider>();
+            if (col != null)
+            {
+                UnityEngine.Object.DestroyImmediate(col, false);
+            }
+
+            Renderer rend = primitive.GetComponent<Renderer>();
+            if (rend != null)
+            {
+                if (material != null)
+                {
+                    rend.sharedMaterial = material;
+                }
+
+                rend.shadowCastingMode = ShadowCastingMode.Off;
+                rend.receiveShadows = false;
+            }
+        }
+
+        private static GameObject SpawnZeroZdoVisualClone(GameObject prefab, Transform parent)
+        {
+            if (prefab == null || parent == null)
+            {
+                return null;
+            }
+
+            GameObject clone = null;
+            ZNetView.m_forceDisableInit = true;
+            try
+            {
+                clone = UnityEngine.Object.Instantiate(prefab, parent, false);
+            }
+            finally
+            {
+                ZNetView.m_forceDisableInit = false;
+            }
+
+            return clone;
+        }
+
+        private static void SpawnOneShotVisualPrefab(
+            string primaryPrefabName,
+            string fallback1Name,
+            string fallback2Name,
+            Vector3 position,
+            float destroyAfterSeconds)
+        {
+            if (ZNetScene.instance == null)
+            {
+                return;
+            }
+
+            GameObject prefab = !string.IsNullOrEmpty(primaryPrefabName)
+                ? ZNetScene.instance.GetPrefab(primaryPrefabName)
+                : null;
+            if (prefab == null && !string.IsNullOrEmpty(fallback1Name))
+            {
+                prefab = ZNetScene.instance.GetPrefab(fallback1Name);
+            }
+
+            if (prefab == null && !string.IsNullOrEmpty(fallback2Name))
+            {
+                prefab = ZNetScene.instance.GetPrefab(fallback2Name);
+            }
+
+            if (prefab == null)
+            {
+                return;
+            }
+
+            GameObject instance = null;
+            ZNetView.m_forceDisableInit = true;
+            try
+            {
+                instance = UnityEngine.Object.Instantiate(prefab, position, Quaternion.identity);
+            }
+            finally
+            {
+                ZNetView.m_forceDisableInit = false;
+            }
+
+            if (instance != null)
+            {
+                UnityEngine.Object.Destroy(instance, Mathf.Max(0.5f, destroyAfterSeconds));
+            }
+        }
+
+        private static void StripVisualCloneComponents(GameObject root)
+        {
+            if (root == null)
+            {
+                return;
+            }
+
+            try
+            {
+                SharedVisualComponents.Clear();
+                StripStage1.Clear();
+                StripStage1b.Clear();
+                StripStage2.Clear();
+                StripStage3a.Clear();
+                StripStage3b.Clear();
+                StripStage3c.Clear();
+                StripStage4.Clear();
+
+                root.GetComponentsInChildren(true, SharedVisualComponents);
+                for (int i = 0; i < SharedVisualComponents.Count; i++)
+                {
+                    Component comp = SharedVisualComponents[i];
+                    if (comp == null)
+                    {
+                        continue;
+                    }
+
+                    if (comp is Raven ||
+                        comp is Humanoid ||
+                        comp is Character ||
+                        comp is BaseAI ||
+                        comp is TeleportWorld ||
+                        comp is Fermenter ||
+                        comp is Piece ||
+                        comp is WearNTear ||
+                        comp is Destructible ||
+                        comp is ZSyncTransform ||
+                        comp is ZSyncAnimation ||
+                        comp is TimedDestruction ||
+                        comp is EffectArea ||
+                        comp is GuidePoint ||
+                        comp is FootStep ||
+                        comp is VisEquipment ||
+                        comp is StaticPhysics ||
+                        comp is CinderSpawner ||
+                        comp is SmokeSpawner)
+                    {
+                        StripStage1.Add(comp);
+                    }
+                    else if (comp is ZNetView)
+                    {
+                        StripStage2.Add(comp);
+                    }
+                    else if (comp is Joint)
+                    {
+                        StripStage3a.Add(comp);
+                    }
+                    else if (comp is Collider)
+                    {
+                        StripStage3b.Add(comp);
+                    }
+                    else if (comp is Rigidbody)
+                    {
+                        StripStage3c.Add(comp);
+                    }
+                    else if (comp is ZSFX || comp is AudioSource)
+                    {
+                        StripStage4.Add(comp);
+                    }
+                    else if (comp is MonoBehaviour)
+                    {
+                        StripStage1b.Add(comp);
+                    }
+                }
+
+                DestroyComponentBucket(StripStage1);
+                DestroyComponentBucket(StripStage1b);
+                DestroyComponentBucket(StripStage2);
+                DestroyComponentBucket(StripStage3a);
+                DestroyComponentBucket(StripStage3b);
+                DestroyComponentBucket(StripStage3c);
+                DestroyComponentBucket(StripStage4);
+            }
+            finally
+            {
+                SharedVisualComponents.Clear();
+                StripStage1.Clear();
+                StripStage1b.Clear();
+                StripStage2.Clear();
+                StripStage3a.Clear();
+                StripStage3b.Clear();
+                StripStage3c.Clear();
+                StripStage4.Clear();
+            }
+        }
+
+        private static void DestroyComponentBucket(List<Component> bucket)
+        {
+            for (int i = 0; i < bucket.Count; i++)
+            {
+                Component comp = bucket[i];
+                if (comp != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(comp, false);
+                }
+            }
+        }
+
+        private static void EnableVisualRenderers(GameObject root)
+        {
+            if (root == null)
+            {
+                return;
+            }
+
+            try
+            {
+                SharedVisualRenderers.Clear();
+                root.GetComponentsInChildren(true, SharedVisualRenderers);
+                for (int i = 0; i < SharedVisualRenderers.Count; i++)
+                {
+                    Renderer rend = SharedVisualRenderers[i];
+                    if (rend != null)
+                    {
+                        rend.enabled = true;
+                    }
+                }
+            }
+            finally
+            {
+                SharedVisualRenderers.Clear();
+            }
+        }
+
+        private static bool IsFiniteVector(Vector3 v)
+        {
+            return !float.IsNaN(v.x) && !float.IsInfinity(v.x) &&
+                   !float.IsNaN(v.y) && !float.IsInfinity(v.y) &&
+                   !float.IsNaN(v.z) && !float.IsInfinity(v.z);
+        }
+
+        private static Quaternion HorizontalLookRotation(Vector3 from, Vector3 to)
+        {
+            Vector3 dir = to - from;
+            dir.y = 0f;
+            return dir.sqrMagnitude > 0.0001f
+                ? Quaternion.LookRotation(dir.normalized, Vector3.up)
+                : Quaternion.identity;
+        }
+
         public static void HandleArenaWarpClient(
             Vector3 targetPos,
             Quaternion targetRot,
@@ -951,6 +2075,9 @@ namespace ValheimPropHunt.Arena
             {
                 _arrivedArenaRound = -1;
                 ClearOdinStormRingVisual();
+                ClearWisplightShroudVisual();
+                ClearOdinRavenVisuals();
+                ClearArenaGadgetVisuals();
             }
             else
             {
@@ -1399,6 +2526,20 @@ namespace ValheimPropHunt.Arena
             }
         }
 
+        private static List<Vector3> CollectOpenFloorPositions()
+        {
+            Vector3 origin = PropHuntState.ArenaOrigin.sqrMagnitude > 1f
+                ? PropHuntState.ArenaOrigin
+                : GetConfiguredArenaOrigin();
+            BlueprintDefinition def = _activeBlueprintDefinition;
+            if (def == null && !string.IsNullOrWhiteSpace(PropHuntState.ActiveArenaName))
+            {
+                def = LoadBlueprint(PropHuntState.ActiveArenaName);
+            }
+
+            return CollectOpenFloorPositions(origin, def, minFallbackPositions: 16);
+        }
+
         private static List<Vector3> CollectOpenFloorPositions(Vector3 origin, BlueprintDefinition def, int minFallbackPositions = 12)
         {
             var results = new List<Vector3>();
@@ -1804,6 +2945,7 @@ namespace ValheimPropHunt.Arena
 
         private static void RestoreEnvManOverride()
         {
+            EnvManDaylightPatch.InvalidateCache();
             if (!_savedEnvState || EnvMan.instance == null)
             {
                 _savedEnvState = false;
@@ -1850,6 +2992,21 @@ namespace ValheimPropHunt.Arena
         [HarmonyPatch(typeof(EnvMan), nameof(EnvMan.FixedUpdate))]
         private static class EnvManDaylightPatch
         {
+            private static EnvMan _cachedEnvMan;
+            private static ArenaWeatherPreset _cachedPreset = (ArenaWeatherPreset)(-1);
+            private static EnvSetup _cachedEnv;
+            private static string _cachedResolvedEnv = "Clear";
+            private static float _cachedTargetTime = 0.50f;
+
+            internal static void InvalidateCache()
+            {
+                _cachedEnvMan = null;
+                _cachedPreset = (ArenaWeatherPreset)(-1);
+                _cachedEnv = null;
+                _cachedResolvedEnv = "Clear";
+                _cachedTargetTime = 0.50f;
+            }
+
             private static void Prefix(EnvMan __instance)
             {
                 if (!PropHuntState.IsInMatch)
@@ -1862,6 +3019,21 @@ namespace ValheimPropHunt.Arena
                     if (_stormRingRoot != null)
                     {
                         ClearOdinStormRingVisual();
+                    }
+
+                    if (_wisplightFogSaved || WisplightOrbPool.Count > 0 || _wisplightOrbsRoot != null)
+                    {
+                        ClearWisplightShroudVisual();
+                    }
+
+                    if (ActiveRavenVisuals.Count > 0)
+                    {
+                        ClearOdinRavenVisuals();
+                    }
+
+                    if (_gadgetVisualsRoot != null)
+                    {
+                        ClearArenaGadgetVisuals();
                     }
 
                     return;
@@ -1886,11 +3058,32 @@ namespace ValheimPropHunt.Arena
                         _savedEnvState = true;
                     }
 
-                    (string targetEnv, float targetTime) = ResolveWeatherPreset(PropHuntConfig.EffectiveWeatherPreset);
-                    string resolvedEnv = __instance.GetEnv(targetEnv) != null ? targetEnv : "Clear";
-                    __instance.m_debugEnv = resolvedEnv;
+                    ArenaWeatherPreset preset = PropHuntConfig.EffectiveWeatherPreset;
+                    if (_cachedEnvMan != __instance || _cachedPreset != preset || _cachedEnv == null)
+                    {
+                        (string targetEnv, float targetTime) = ResolveWeatherPreset(preset);
+                        EnvSetup resolvedSetup = __instance.GetEnv(targetEnv);
+                        string resolvedEnvName;
+                        if (resolvedSetup != null)
+                        {
+                            resolvedEnvName = targetEnv;
+                        }
+                        else
+                        {
+                            resolvedEnvName = "Clear";
+                            resolvedSetup = __instance.GetEnv("Clear");
+                        }
+
+                        _cachedEnvMan = __instance;
+                        _cachedPreset = preset;
+                        _cachedEnv = resolvedSetup;
+                        _cachedResolvedEnv = resolvedEnvName;
+                        _cachedTargetTime = targetTime;
+                    }
+
+                    __instance.m_debugEnv = _cachedResolvedEnv;
                     __instance.m_debugTimeOfDay = true;
-                    __instance.m_debugTime = targetTime;
+                    __instance.m_debugTime = _cachedTargetTime;
                 }
                 else if (_savedEnvState)
                 {
@@ -1939,7 +3132,7 @@ namespace ValheimPropHunt.Arena
         {
             private static void Prefix()
             {
-                if (PinnedArenaZdos.Count == 0)
+                if (!PropHuntState.IsInMatch || PinnedArenaZdoSet.Count == 0)
                 {
                     return;
                 }
