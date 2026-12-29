@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using UnityEngine;
 using UnityEngine.Rendering;
 using ValheimPropHunt.Camera;
+using ValheimPropHunt.Config;
 using ValheimPropHunt.Core;
 using ValheimPropHunt.Stealth;
 
@@ -143,7 +144,10 @@ namespace ValheimPropHunt.Disguise
 
             SuppressPlayerVisuals(player, state);
             state.NextSuppressSweepTime = Time.unscaledTime + SuppressSweepIntervalSeconds;
-            PropColliderController.ApplyPropCollider(player, preparedHolder, PropHuntState.GetScaleHint(player));
+            float radiusHint = PropWhitelist.TryGetEntry(prefabHash, out PropWhitelistEntry entry)
+                ? entry.ColliderRadiusHint
+                : 0f;
+            PropColliderController.ApplyPropCollider(player, preparedHolder, PropHuntState.GetScaleHint(player), radiusHint);
         }
 
         public static void ApplyDisguise(Player player, int prefabHash)
@@ -192,7 +196,10 @@ namespace ValheimPropHunt.Disguise
 
             SuppressPlayerVisuals(player, state);
             state.NextSuppressSweepTime = Time.unscaledTime + SuppressSweepIntervalSeconds;
-            PropColliderController.ApplyPropCollider(player, holder, PropHuntState.GetScaleHint(player));
+            float radiusHint = PropWhitelist.TryGetEntry(prefabHash, out PropWhitelistEntry entry)
+                ? entry.ColliderRadiusHint
+                : 0f;
+            PropColliderController.ApplyPropCollider(player, holder, PropHuntState.GetScaleHint(player), radiusHint);
         }
 
         public static void ClearDisguise(Player player)

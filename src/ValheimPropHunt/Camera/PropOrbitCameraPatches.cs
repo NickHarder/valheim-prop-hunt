@@ -86,6 +86,32 @@ namespace ValheimPropHunt.Camera
             _bodyLockApplied = locked;
         }
 
+        public static void ForceUnlockPositionForPull(Player target)
+        {
+            if (target == null)
+            {
+                return;
+            }
+
+            PropHuntState.SetPositionLocked(target, false);
+            if (target.m_body != null && target.m_body.constraints != RigidbodyConstraints.FreezeRotation)
+            {
+                target.m_body.constraints = RigidbodyConstraints.FreezeRotation;
+            }
+
+            if (target == Player.m_localPlayer)
+            {
+                _bodyLockApplied = false;
+            }
+        }
+
+        public static void SyncLocalLockedYaw(float yaw)
+        {
+            _localLockedYaw = Mathf.Repeat(yaw, 360f);
+            _hasLocalLockedYaw = true;
+            _hasPendingYawSync = false;
+        }
+
         public static void ReleaseAllBodyLocks()
         {
             List<Player> allPlayers = Player.GetAllPlayers();
@@ -173,11 +199,7 @@ namespace ValheimPropHunt.Camera
 
                 if (!IsUiBlockingInput() &&
                     Time.unscaledTime >= _nextLockedMoveToastTime &&
-                    (Input.GetKey(KeyCode.W) ||
-                     Input.GetKey(KeyCode.A) ||
-                     Input.GetKey(KeyCode.S) ||
-                     Input.GetKey(KeyCode.D) ||
-                     Input.GetKey(KeyCode.Space) ||
+                    (IsAnyMovementInputHeld() ||
                      Input.GetKeyDown(PropHuntConfig.LockPositionKey != null ? PropHuntConfig.LockPositionKey.Value : KeyCode.F)))
                 {
                     _nextLockedMoveToastTime = Time.unscaledTime + LockedMoveToastCooldownSec;
@@ -309,11 +331,7 @@ namespace ValheimPropHunt.Camera
             }
             else if (PropHuntState.IsPositionLocked(local) &&
                      Time.unscaledTime >= _nextLockedMoveToastTime &&
-                     (Input.GetKey(KeyCode.W) ||
-                      Input.GetKey(KeyCode.A) ||
-                      Input.GetKey(KeyCode.S) ||
-                      Input.GetKey(KeyCode.D) ||
-                      Input.GetKey(KeyCode.Space)))
+                     IsAnyMovementInputHeld())
             {
                 _nextLockedMoveToastTime = Time.unscaledTime + LockedMoveToastCooldownSec;
                 string toast = lockPosKey == KeyCode.F
@@ -379,6 +397,45 @@ namespace ValheimPropHunt.Camera
                     local.m_body.linearVelocity = new Vector3(vel.x, 0f, vel.z);
                 }
             }
+        }
+
+        private static bool IsMoveForwardHeld() =>
+            Input.GetKey(KeyCode.W) || ZInput.GetButton("Forward");
+
+        private static bool IsMoveBackwardHeld() =>
+            Input.GetKey(KeyCode.S) || ZInput.GetButton("Backward");
+
+        private static bool IsMoveLeftHeld() =>
+            Input.GetKey(KeyCode.A) || ZInput.GetButton("Left");
+
+        private static bool IsMoveRightHeld() =>
+            Input.GetKey(KeyCode.D) || ZInput.GetButton("Right");
+
+        private static bool IsMoveUpHeld() =>
+            Input.GetKey(KeyCode.Space) || ZInput.GetButton("Jump");
+
+        private static bool IsMoveDownHeld() =>
+            Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.C) || ZInput.GetButton("Crouch");
+
+        private static bool IsAnyMovementInputHeld()
+        {
+            if (IsMoveForwardHeld() ||
+                IsMoveBackwardHeld() ||
+                IsMoveLeftHeld() ||
+                IsMoveRightHeld() ||
+                IsMoveUpHeld())
+            {
+                return true;
+            }
+
+            float joyX = ZInput.GetJoyLeftStickX();
+            float joyY = ZInput.GetJoyLeftStickY();
+            return Mathf.Abs(joyX) > StickDeadzone || Mathf.Abs(joyY) > StickDeadzone;
+        }
+
+        private static bool IsAnySpectatorMoveInputHeld()
+        {
+            return IsAnyMovementInputHeld() || IsMoveDownHeld();
         }
 
         private static bool IsUiBlockingInput()
@@ -670,13 +727,7 @@ namespace ValheimPropHunt.Camera
                     CycleSpectateTarget(player, -1);
                 }
 
-                if (Input.GetKey(KeyCode.W) ||
-                    Input.GetKey(KeyCode.A) ||
-                    Input.GetKey(KeyCode.S) ||
-                    Input.GetKey(KeyCode.D) ||
-                    Input.GetKey(KeyCode.Space) ||
-                    Input.GetKey(KeyCode.LeftControl) ||
-                    Input.GetKey(KeyCode.C))
+                if (IsAnySpectatorMoveInputHeld())
                 {
                     if (_spectatorFollowTarget != null)
                     {
@@ -736,16 +787,22 @@ namespace ValheimPropHunt.Camera
             if (!uiBlocked)
             {
                 Vector3 move = Vector3.zero;
-                if (Input.GetKey(KeyCode.W)) move += lookRot * Vector3.forward;
-                if (Input.GetKey(KeyCode.S)) move += lookRot * Vector3.back;
-                if (Input.GetKey(KeyCode.D)) move += lookRot * Vector3.right;
-                if (Input.GetKey(KeyCode.A)) move += lookRot * Vector3.left;
-                if (Input.GetKey(KeyCode.Space)) move += Vector3.up;
-                if (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.C)) move += Vector3.down;
+                if (IsMoveForwardHeld()) move += lookRot * Vector3.forward;
+                if (IsMoveBackwardHeld()) move += lookRot * Vector3.back;
+                if (IsMoveRightHeld()) move += lookRot * Vector3.right;
+                if (IsMoveLeftHeld()) move += lookRot * Vector3.left;
+
+                float joyX = ZInput.GetJoyLeftStickX();
+                float joyY = ZInput.GetJoyLeftStickY();
+                if (Mathf.Abs(joyX) > StickDeadzone) move += (lookRot * Vector3.right) * joyX;
+                if (Mathf.Abs(joyY) > StickDeadzone) move += (lookRot * Vector3.forward) * (-joyY);
+
+                if (IsMoveUpHeld()) move += Vector3.up;
+                if (IsMoveDownHeld()) move += Vector3.down;
 
                 if (move.sqrMagnitude > 1e-4f)
                 {
-                    float speed = (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift))
+                    float speed = (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift) || ZInput.GetButton("Run"))
                         ? SpectatorBoostSpeed
                         : SpectatorNormalSpeed;
                     _spectatorPosition += move.normalized * (speed * dt);

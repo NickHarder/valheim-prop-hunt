@@ -27,7 +27,7 @@ namespace ValheimPropHunt
     {
         public const string PluginGuid = "com.nharder.valheimprophunt";
         public const string PluginName = "ValheimPropHunt";
-        public const string PluginVersion = "1.1.0";
+        public const string PluginVersion = "1.2.0";
 
         public static Plugin Instance { get; private set; }
 
@@ -76,6 +76,7 @@ namespace ValheimPropHunt
                 SkyArenaManager.CheckLocalOutOfBounds();
                 TauntAudioManager.UpdateInput();
                 HiderAbilityController.UpdateInput();
+                ForcedPvpPatches.UpdateSeekerEchoRecon();
                 PropHuntHud.UpdateHud();
             }
         }
@@ -87,9 +88,10 @@ namespace ValheimPropHunt
 
             if (Player.m_localPlayer != null && CharacterSnapshotService.HasActiveSnapshot)
             {
-                CharacterSnapshotService.RestoreLocalSnapshot(Player.m_localPlayer);
+                CharacterSnapshotService.RestoreAndSaveOnDisconnect(Player.m_localPlayer);
             }
 
+            PropHuntState.SetCrossModActiveFlag(false);
             MatchStateMachine.Shutdown();
 
             if (!_isHeadless)
@@ -128,7 +130,9 @@ namespace ValheimPropHunt
             HoverSpoofPatches.ClearAllSpoofProxies();
             SeekerLoadoutService.StripTemporaryKitItems(Player.m_localPlayer);
             ForcedPvpPatches.ResetFrostSlow();
+            ForcedPvpPatches.ResetEchoAndTrapTimers();
             ForcedPvpPatches.ResetPvpLock();
+            PropHuntBotController.ClearClientBots();
             SkyArenaManager.ResetDaylightOverride();
             TauntAudioManager.ResetTimers();
             HiderAbilityController.ResetAll();
@@ -156,7 +160,7 @@ namespace ValheimPropHunt
 
             if (args == null || args.Length == 0)
             {
-                respond("Usage: /ph <start [arena|random] | practice [hider|seeker] [arena] | stop | menu | mode <name> | preset <name> | kit <1-4|name> | vote <1-4> | set <key> <value> | reload | capture [radius] <name> [--save-only] | arenas | status | taunt | audit>");
+                respond("Usage: /ph <start [arena|random] | practice [hider|seeker] [arena] | spectate | bots <0-4> | stop | menu | mode <name> | preset <name> | kit <1-4|name> | vote <1-4> | set <key> <value> | reload | capture [radius] <name> [--save-only] | arenas | status | taunt | audit>");
                 return;
             }
 
@@ -168,6 +172,12 @@ namespace ValheimPropHunt
                     if (ZNet.instance == null)
                     {
                         respond("Must be in a loaded world to start a Prop Hunt match.");
+                        return;
+                    }
+
+                    if (PropHuntState.IsOtherPartyModActive(out string otherMod))
+                    {
+                        respond($"Cannot start Prop Hunt while {otherMod} is active. Disable {otherMod} first (e.g. press [F6] or run /ttt disable).");
                         return;
                     }
 
@@ -187,6 +197,56 @@ namespace ValheimPropHunt
                     {
                         respond("Could not start match (a round is already active or starting).");
                     }
+                    return;
+                }
+
+                case "spectate":
+                {
+                    if (ZNet.instance == null)
+                    {
+                        respond("Must be in a loaded world to spectate a Prop Hunt match.");
+                        return;
+                    }
+
+                    if (!PropHuntState.IsInMatch)
+                    {
+                        respond("No Prop Hunt match is currently in progress.");
+                        return;
+                    }
+
+                    if (PropHuntState.IsLocalParticipant)
+                    {
+                        respond("You are already participating in the active Prop Hunt match.");
+                        return;
+                    }
+
+                    MatchStateMachine.RequestJoinSpectatorClient();
+                    respond("Requested Spectator join for the active Prop Hunt round.");
+                    return;
+                }
+
+                case "bots":
+                {
+                    if (ZNet.instance == null)
+                    {
+                        respond("Must be in a loaded world to configure AI Seeker bots.");
+                        return;
+                    }
+
+                    if (args.Length < 2)
+                    {
+                        respond($"Current AI Seeker Bots: {PropHuntConfig.EffectiveBotSeekerCount}. Usage: /ph bots <0-4>");
+                        return;
+                    }
+
+                    if (!ZNet.instance.IsServer())
+                    {
+                        MatchStateMachine.RequestAdminCommand(string.Join(" ", args));
+                        respond("Sent /ph bots request to server.");
+                        return;
+                    }
+
+                    respond(MatchStateMachine.HandleBotCountCommand(args[1]));
                     return;
                 }
 
@@ -544,6 +604,10 @@ namespace ValheimPropHunt
                     "start random",
                     "practice hider",
                     "practice seeker",
+                    "spectate",
+                    "bots 0",
+                    "bots 1",
+                    "bots 2",
                     "stop",
                     "menu",
                     "mode standard",
@@ -666,7 +730,7 @@ namespace ValheimPropHunt
             {
                 if (Player.m_localPlayer != null && CharacterSnapshotService.HasActiveSnapshot)
                 {
-                    CharacterSnapshotService.RestoreLocalSnapshot(Player.m_localPlayer);
+                    CharacterSnapshotService.RestoreAndSaveOnDisconnect(Player.m_localPlayer);
                 }
 
                 if (__instance != null && __instance.IsServer())
@@ -674,6 +738,7 @@ namespace ValheimPropHunt
                     MatchStateMachine.StopMatch();
                 }
 
+                PropHuntState.SetCrossModActiveFlag(false);
                 MatchStateMachine.ResetClientSessionState();
                 CleanupRuntimeState(resetWorldSession: true);
             }

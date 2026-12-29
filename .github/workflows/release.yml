@@ -119,3 +119,13 @@ jobs:
             dist/ValheimPropHunt-*.zip
             dist/ValheimPropHunt-*.zip.sha256
             scripts/install-windows.ps1
+
+      - name: Publish to Thunderstore (optional)
+        if: env.TCLI_AUTH_TOKEN != ''
+        env:
+          TCLI_AUTH_TOKEN: ${{ secrets.TCLI_AUTH_TOKEN }}
+        shell: bash
+        run: |
+          dotnet tool install --global tcli || dotnet tool update --global tcli
+          export PATH="$HOME/.dotnet/tools:$PATH"
+          tcli publish --config-path packaging/thunderstore.toml --token "$TCLI_AUTH_TOKEN"

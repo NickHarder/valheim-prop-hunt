@@ -22,6 +22,7 @@ namespace ValheimPropHunt.UI
         private static readonly Color DefaultBlindfoldColor = Color.white;
         private static readonly Color PetrifiedHintColor = new Color(0.45f, 0.92f, 1.0f, 1f);
         private static readonly Color RescueHintColor = new Color(0.48f, 1.0f, 0.58f, 1f);
+        private static readonly Color LateJoinBannerColor = new Color(0.96f, 0.88f, 0.66f, 0.96f);
 
         private static bool _initialized;
         private static bool _isHudHidden;
@@ -30,6 +31,8 @@ namespace ValheimPropHunt.UI
         private static Text _blindfoldText;
         private static GameObject _topBarObj;
         private static Text _topBarText;
+        private static GameObject _lateJoinBannerObj;
+        private static Text _lateJoinBannerText;
         private static GameObject _controlsHintObj;
         private static Text _controlsHintText;
         private static GameObject _roundBannerObj;
@@ -40,11 +43,17 @@ namespace ValheimPropHunt.UI
         private static readonly List<ScoreboardEntry> ScoreboardEntries = new List<ScoreboardEntry>();
         private static readonly StringBuilder BlindfoldSb = new StringBuilder(256);
         private static readonly StringBuilder TopBarSb = new StringBuilder(256);
-        private static readonly StringBuilder ControlsHintSb = new StringBuilder(256);
-        private static readonly StringBuilder RoundBannerSb = new StringBuilder(256);
-        private static readonly StringBuilder ScoreboardSb = new StringBuilder(512);
+        private static readonly StringBuilder LateJoinSb = new StringBuilder(96);
+        private static readonly StringBuilder ControlsHintSb = new StringBuilder(320);
+        private static readonly StringBuilder RoundBannerSb = new StringBuilder(384);
+        private static readonly StringBuilder ScoreboardSb = new StringBuilder(640);
         private static bool _scoreboardDirty = true;
         private static int _lastScoreboardRound = -1;
+
+        // Session onboarding toast tracking (shown once per session 3s after spawn in Lobby)
+        private static bool _onboardingToastShown;
+        private static float _lobbyPlayerSpawnTime = -1f;
+        private static Player _lastObservedLocalPlayer;
 
         // Cached keybind strings (zero Enum/KeyCode.ToString() per frame)
         private static KeyCode _cachedDisguiseKey = KeyCode.None;
@@ -61,10 +70,13 @@ namespace ValheimPropHunt.UI
         private static string _cachedDecoyKeyLabel;
         private static KeyCode _cachedSmokeKey = KeyCode.None;
         private static string _cachedSmokeKeyLabel;
+        private static KeyCode _cachedReconKey = KeyCode.None;
+        private static string _cachedReconKeyLabel;
         private static KeyCode _cachedMenuKey = KeyCode.None;
         private static string _cachedMenuKeyLabel;
         private static KeyCode _cachedScoreboardKey = KeyCode.None;
         private static string _cachedScoreboardKeyLabel;
+        private static KeyCode _lastLateJoinMenuKey = KeyCode.None;
 
         // Dirty-state caches for HUD texts
         private static int _lastBlindfoldSec = -1;
@@ -98,6 +110,9 @@ namespace ValheimPropHunt.UI
         private static SeekerLoadoutClass _lastHintSeekerLoadout = (SeekerLoadoutClass)(-1);
         private static SeekerUtilityType _lastHintSeekerUtility = (SeekerUtilityType)(-1);
         private static int _lastHintUtilityCdSec = -1;
+        private static bool _lastHintEchoEnabled;
+        private static int _lastHintEchoCdSec = -1;
+        private static KeyCode _lastHintReconKey = KeyCode.None;
         private static int _lastHintSeekerDmg = -1;
         private static int _lastHintSeekerWhiff = -1;
         private static int _lastHintSeekerHitHeal = -1;
@@ -130,6 +145,7 @@ namespace ValheimPropHunt.UI
             public int Wins;
             public int Eliminations;
             public bool Alive;
+            public int SurvivalScore;
         }
 
         public static void Initialize()
@@ -153,6 +169,9 @@ namespace ValheimPropHunt.UI
         public static void Dispose()
         {
             PropHuntMenuPanel.Dispose();
+            _onboardingToastShown = false;
+            _lobbyPlayerSpawnTime = -1f;
+            _lastObservedLocalPlayer = null;
 
             if (!_initialized)
             {
@@ -204,6 +223,7 @@ namespace ValheimPropHunt.UI
             }
 
             PropHuntMenuPanel.UpdateMenu();
+            UpdateLobbyOnboardingToast();
 
             if (_rootObj == null && GUIManager.CustomGUIFront != null)
             {
@@ -233,6 +253,37 @@ namespace ValheimPropHunt.UI
                 PropHuntState.PhaseRemainingSec = Mathf.Max(0f, PropHuntState.PhaseRemainingSec - Time.deltaTime);
             }
 
+            bool isLocalParticipantOrSpectating =
+                PropHuntState.IsLocalParticipant || PropHuntState.IsLocalSpectatingLateJoin;
+            if (!isLocalParticipantOrSpectating)
+            {
+                SetActiveSafe(_blindfoldObj, false);
+                SetActiveSafe(_topBarObj, false);
+                SetActiveSafe(_controlsHintObj, false);
+                SetActiveSafe(_roundBannerObj, false);
+                SetActiveSafe(_scoreboardObj, false);
+                ResetCountdownTrackers();
+
+                SetActiveSafe(_lateJoinBannerObj, true);
+                if (_lateJoinBannerText != null)
+                {
+                    KeyCode lateJoinMenuKey = PropHuntConfig.MenuKey != null ? PropHuntConfig.MenuKey.Value : KeyCode.F4;
+                    if (_lastLateJoinMenuKey != lateJoinMenuKey || string.IsNullOrEmpty(_lateJoinBannerText.text))
+                    {
+                        _lastLateJoinMenuKey = lateJoinMenuKey;
+                        string keyLabel = GetCachedKeyLabel(ref _cachedMenuKey, ref _cachedMenuKeyLabel, lateJoinMenuKey);
+                        LateJoinSb.Clear();
+                        LateJoinSb.Append("Prop Hunt match in progress — Press [");
+                        LateJoinSb.Append(keyLabel);
+                        LateJoinSb.Append("] to Spectate");
+                        _lateJoinBannerText.text = LateJoinSb.ToString();
+                    }
+                }
+                return;
+            }
+
+            SetActiveSafe(_lateJoinBannerObj, false);
+
             PropHuntPhase phase = PropHuntState.CurrentPhase;
             MatchMode mode = PropHuntState.CurrentMode;
 
@@ -240,7 +291,10 @@ namespace ValheimPropHunt.UI
             PlayerRole localRole = local != null ? PropHuntState.GetRole(local) : PlayerRole.None;
             int wholeSec = Mathf.Max(0, Mathf.CeilToInt(PropHuntState.PhaseRemainingSec));
 
-            UpdateCountdownCues(phase, wholeSec, local);
+            if (PropHuntState.IsInMatch && PropHuntState.IsLocalParticipant)
+            {
+                UpdateCountdownCues(phase, wholeSec, local);
+            }
 
             // 1. Seeker Blindfold Overlay during PreHide
             bool showBlindfold = phase == PropHuntPhase.PreHide && localRole == PlayerRole.Seeker;
@@ -594,12 +648,19 @@ namespace ValheimPropHunt.UI
                     int killHeal = Mathf.RoundToInt(PropHuntConfig.EffectiveSeekerKillHealHp);
                     float utilRem = PropHuntState.LocalUtilityCooldownUntil - Time.unscaledTime;
                     int utilCdSec = utilRem > 0.05f ? Mathf.CeilToInt(utilRem) : 0;
+                    bool echoEnabled = PropHuntConfig.EffectiveSeekerEchoCooldownSeconds > 0f;
+                    KeyCode reconKey = PropHuntConfig.ReconKey != null ? PropHuntConfig.ReconKey.Value : KeyCode.R;
+                    float echoRem = echoEnabled ? ForcedPvpPatches.GetSeekerEchoCooldownRemaining() : 0f;
+                    int echoCdSec = echoRem > 0.05f ? Mathf.CeilToInt(echoRem) : 0;
 
                     if (_lastHintKind != 2 ||
                         _lastHintMode != mode ||
                         _lastHintSeekerLoadout != loadout ||
                         _lastHintSeekerUtility != utility ||
                         _lastHintUtilityCdSec != utilCdSec ||
+                        _lastHintEchoEnabled != echoEnabled ||
+                        _lastHintEchoCdSec != echoCdSec ||
+                        _lastHintReconKey != reconKey ||
                         _lastHintSeekerDmg != scaledDmg ||
                         _lastHintSeekerWhiff != scaledWhiff ||
                         _lastHintSeekerHitHeal != hitHeal ||
@@ -612,6 +673,9 @@ namespace ValheimPropHunt.UI
                         _lastHintSeekerLoadout = loadout;
                         _lastHintSeekerUtility = utility;
                         _lastHintUtilityCdSec = utilCdSec;
+                        _lastHintEchoEnabled = echoEnabled;
+                        _lastHintEchoCdSec = echoCdSec;
+                        _lastHintReconKey = reconKey;
                         _lastHintSeekerDmg = scaledDmg;
                         _lastHintSeekerWhiff = scaledWhiff;
                         _lastHintSeekerHitHeal = hitHeal;
@@ -623,6 +687,41 @@ namespace ValheimPropHunt.UI
                         string utilName = SeekerWeaponCatalog.GetUtilityDisplayName(utility);
 
                         ControlsHintSb.Clear();
+                        ControlsHintSb.Append("[1] Melee ([MMB] Special)  |  [2] ");
+                        ControlsHintSb.Append(utilName);
+                        ControlsHintSb.Append(" (");
+                        if (utilCdSec > 0)
+                        {
+                            ControlsHintSb.Append(utilCdSec);
+                            ControlsHintSb.Append('s');
+                        }
+                        else
+                        {
+                            ControlsHintSb.Append("Ready");
+                        }
+
+                        ControlsHintSb.Append(")  |  [3] Lantern");
+
+                        if (echoEnabled)
+                        {
+                            string reconStr = GetCachedKeyLabel(ref _cachedReconKey, ref _cachedReconKeyLabel, reconKey);
+                            ControlsHintSb.Append("  |  [");
+                            ControlsHintSb.Append(reconStr);
+                            ControlsHintSb.Append("] Echo Pulse (");
+                            if (echoCdSec > 0)
+                            {
+                                ControlsHintSb.Append(echoCdSec);
+                                ControlsHintSb.Append('s');
+                            }
+                            else
+                            {
+                                ControlsHintSb.Append("Ready");
+                            }
+
+                            ControlsHintSb.Append(')');
+                        }
+
+                        ControlsHintSb.Append('\n');
                         ControlsHintSb.Append(stats.DisplayName);
                         ControlsHintSb.Append(" (");
                         ControlsHintSb.Append(scaledDmg);
@@ -636,19 +735,6 @@ namespace ValheimPropHunt.UI
                             ControlsHintSb.Append("/+");
                             ControlsHintSb.Append(killHeal);
                             ControlsHintSb.Append(" HP");
-                        }
-
-                        ControlsHintSb.Append(")  |  ");
-                        ControlsHintSb.Append(utilName);
-                        ControlsHintSb.Append(" (");
-                        if (utilCdSec > 0)
-                        {
-                            ControlsHintSb.Append(utilCdSec);
-                            ControlsHintSb.Append('s');
-                        }
-                        else
-                        {
-                            ControlsHintSb.Append("Ready");
                         }
 
                         ControlsHintSb.Append(')');
@@ -734,8 +820,7 @@ namespace ValheimPropHunt.UI
 
                     RoundBannerSb.Clear();
                     RoundBannerSb.Append(winnerTitle);
-                    RoundBannerSb.Append('\n');
-                    RoundBannerSb.Append(summary);
+                    AppendFormattedRoundSummary(RoundBannerSb, summary);
                     if (!string.IsNullOrEmpty(voteLine))
                     {
                         RoundBannerSb.Append("\n\n");
@@ -774,13 +859,66 @@ namespace ValheimPropHunt.UI
             }
         }
 
+        private static void UpdateLobbyOnboardingToast()
+        {
+            if (ZNet.instance == null)
+            {
+                _onboardingToastShown = false;
+                _lobbyPlayerSpawnTime = -1f;
+                _lastObservedLocalPlayer = null;
+                return;
+            }
+
+            if (_onboardingToastShown)
+            {
+                return;
+            }
+
+            Player local = Player.m_localPlayer;
+            if (local == null || local.IsDead() || PropHuntState.CurrentPhase != PropHuntPhase.Lobby)
+            {
+                _lobbyPlayerSpawnTime = -1f;
+                _lastObservedLocalPlayer = null;
+                return;
+            }
+
+            if (_lastObservedLocalPlayer != local || _lobbyPlayerSpawnTime < 0f)
+            {
+                _lastObservedLocalPlayer = local;
+                _lobbyPlayerSpawnTime = Time.unscaledTime;
+                return;
+            }
+
+            if (Time.unscaledTime - _lobbyPlayerSpawnTime >= 3.0f)
+            {
+                _onboardingToastShown = true;
+                KeyCode menuKey = PropHuntConfig.MenuKey != null ? PropHuntConfig.MenuKey.Value : KeyCode.F4;
+                string menuKeyLabel = GetCachedKeyLabel(ref _cachedMenuKey, ref _cachedMenuKeyLabel, menuKey);
+                local.Message(
+                    MessageHud.MessageType.TopLeft,
+                    $"Valheim Prop Hunt v1.2 ready! Press [{menuKeyLabel}] for Quick Start, Bots, Loadouts & Rules",
+                    0,
+                    null,
+                    false);
+            }
+        }
+
         private static void UpdateCountdownCues(PropHuntPhase phase, int wholeSec, Player local)
         {
+            if (!PropHuntState.IsInMatch || !PropHuntState.IsLocalParticipant)
+            {
+                return;
+            }
+
             if (phase != _lastCountdownPhase)
             {
                 if (_lastCountdownPhase == PropHuntPhase.PreHide && phase == PropHuntPhase.ActiveHunt && local != null)
                 {
                     TauntAudioManager.PlaySpatialTauntAt(local.transform.position, 3, 1.0f);
+                }
+                else if (phase == PropHuntPhase.RoundEnd && _lastCountdownPhase != PropHuntPhase.Lobby && local != null)
+                {
+                    PlayRoundEndVictorySting(local.transform.position);
                 }
 
                 _lastCountdownPhase = phase;
@@ -824,10 +962,69 @@ namespace ValheimPropHunt.UI
             }
         }
 
+        private static void PlayRoundEndVictorySting(Vector3 position)
+        {
+            ZNetScene scene = ZNetScene.instance;
+            if (scene == null)
+            {
+                return;
+            }
+
+            GameObject prefab = scene.GetPrefab("sfx_horn_blow");
+            if (prefab == null || prefab.GetComponent<ZNetView>() != null)
+            {
+                prefab = scene.GetPrefab("sfx_levelup");
+            }
+
+            if (prefab == null || prefab.GetComponent<ZNetView>() != null)
+            {
+                return;
+            }
+
+            try
+            {
+                ZNetView.m_forceDisableInit = true;
+                try
+                {
+                    UnityEngine.Object.Instantiate(prefab, position, Quaternion.identity);
+                }
+                finally
+                {
+                    ZNetView.m_forceDisableInit = false;
+                }
+            }
+            catch (Exception ex)
+            {
+                Jotunn.Logger.LogDebug($"[PropHuntHud] Could not play round-end sting: {ex.Message}");
+            }
+        }
+
+        private static void AppendFormattedRoundSummary(StringBuilder sb, string summary)
+        {
+            if (string.IsNullOrWhiteSpace(summary))
+            {
+                return;
+            }
+
+            string[] segments = summary.Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < segments.Length; i++)
+            {
+                string trimmed = segments[i].Trim();
+                if (trimmed.Length == 0)
+                {
+                    continue;
+                }
+
+                sb.Append('\n');
+                sb.Append(trimmed);
+            }
+        }
+
         private static void HideAllPanels()
         {
             SetActiveSafe(_blindfoldObj, false);
             SetActiveSafe(_topBarObj, false);
+            SetActiveSafe(_lateJoinBannerObj, false);
             SetActiveSafe(_controlsHintObj, false);
             SetActiveSafe(_roundBannerObj, false);
             SetActiveSafe(_scoreboardObj, false);
@@ -881,6 +1078,9 @@ namespace ValheimPropHunt.UI
             _lastHintSeekerLoadout = (SeekerLoadoutClass)(-1);
             _lastHintSeekerUtility = (SeekerUtilityType)(-1);
             _lastHintUtilityCdSec = -1;
+            _lastHintEchoEnabled = false;
+            _lastHintEchoCdSec = -1;
+            _lastHintReconKey = KeyCode.None;
             _lastHintSeekerDmg = -1;
             _lastHintSeekerWhiff = -1;
             _lastHintSeekerHitHeal = -1;
@@ -888,6 +1088,7 @@ namespace ValheimPropHunt.UI
             _lastHintMenuKey = KeyCode.None;
             _lastHintScoreboardKey = KeyCode.None;
             _lastHintSpectateLabel = null;
+            _lastLateJoinMenuKey = KeyCode.None;
 
             _lastBannerWinner = (WinningTeam)(-1);
             _lastBannerSummary = null;
@@ -973,6 +1174,30 @@ namespace ValheimPropHunt.UI
             _topBarText.resizeTextMinSize = 13;
             _topBarText.resizeTextMaxSize = 20;
 
+            // Subtle top-center pill for non-participating players when a match is in progress
+            _lateJoinBannerObj = CreatePanel(
+                "PropHuntLateJoinBanner",
+                _rootObj.transform,
+                new Vector2(0.5f, 1f),
+                new Vector2(0.5f, 1f),
+                new Vector2(-270f, -44f),
+                new Vector2(270f, -14f),
+                new Color(0.05f, 0.05f, 0.08f, 0.68f));
+            _lateJoinBannerText = CreateTextElement(
+                "LateJoinBannerText",
+                _lateJoinBannerObj.transform,
+                font,
+                14,
+                LateJoinBannerColor,
+                TextAnchor.MiddleCenter,
+                Vector2.zero,
+                Vector2.one,
+                new Vector2(12f, 2f),
+                new Vector2(-12f, -2f));
+            _lateJoinBannerText.resizeTextForBestFit = true;
+            _lateJoinBannerText.resizeTextMinSize = 11;
+            _lateJoinBannerText.resizeTextMaxSize = 14;
+
             // Bottom-left Hider / Seeker / Spectator controls hint
             _controlsHintObj = CreatePanel(
                 "PropHuntControlsHint",
@@ -980,7 +1205,7 @@ namespace ValheimPropHunt.UI
                 new Vector2(0f, 0f),
                 new Vector2(0f, 0f),
                 new Vector2(20f, 20f),
-                new Vector2(1160f, 58f),
+                new Vector2(1220f, 70f),
                 new Color(0.05f, 0.05f, 0.08f, 0.72f));
             _controlsHintText = CreateTextElement(
                 "ControlsHintText",
@@ -991,10 +1216,10 @@ namespace ValheimPropHunt.UI
                 TextAnchor.MiddleLeft,
                 Vector2.zero,
                 Vector2.one,
-                new Vector2(12f, 2f),
-                new Vector2(-12f, -2f));
+                new Vector2(12f, 3f),
+                new Vector2(-12f, -3f));
             _controlsHintText.resizeTextForBestFit = true;
-            _controlsHintText.resizeTextMinSize = 11;
+            _controlsHintText.resizeTextMinSize = 10;
             _controlsHintText.resizeTextMaxSize = 15;
 
             // End-of-round banner
@@ -1003,21 +1228,24 @@ namespace ValheimPropHunt.UI
                 _rootObj.transform,
                 new Vector2(0.5f, 0.5f),
                 new Vector2(0.5f, 0.5f),
-                new Vector2(-460f, -30f),
-                new Vector2(460f, 250f),
+                new Vector2(-480f, -90f),
+                new Vector2(480f, 270f),
                 new Color(0.06f, 0.05f, 0.09f, 0.88f));
             _roundBannerText = CreateTextElement(
                 "RoundBannerText",
                 _roundBannerObj.transform,
                 font,
-                20,
+                22,
                 new Color(1f, 0.85f, 0.45f, 1f),
                 TextAnchor.MiddleCenter,
                 Vector2.zero,
                 Vector2.one,
-                new Vector2(16f, 10f),
-                new Vector2(-16f, -10f));
-            _roundBannerText.verticalOverflow = VerticalWrapMode.Overflow;
+                new Vector2(20f, 14f),
+                new Vector2(-20f, -14f));
+            _roundBannerText.resizeTextForBestFit = true;
+            _roundBannerText.resizeTextMinSize = 14;
+            _roundBannerText.resizeTextMaxSize = 26;
+            _roundBannerText.verticalOverflow = VerticalWrapMode.Truncate;
 
             // Scoreboard overlay
             _scoreboardObj = CreatePanel(
@@ -1025,8 +1253,8 @@ namespace ValheimPropHunt.UI
                 _rootObj.transform,
                 new Vector2(0.5f, 0.5f),
                 new Vector2(0.5f, 0.5f),
-                new Vector2(-330f, -235f),
-                new Vector2(330f, 215f),
+                new Vector2(-370f, -235f),
+                new Vector2(370f, 215f),
                 new Color(0.04f, 0.04f, 0.07f, 0.90f));
             _scoreboardText = CreateTextElement(
                 "ScoreboardText",
@@ -1039,6 +1267,9 @@ namespace ValheimPropHunt.UI
                 Vector2.one,
                 new Vector2(20f, 16f),
                 new Vector2(-20f, -16f));
+            _scoreboardText.resizeTextForBestFit = true;
+            _scoreboardText.resizeTextMinSize = 12;
+            _scoreboardText.resizeTextMaxSize = 18;
 
             ResetDirtyTextCaches();
             _scoreboardDirty = true;
@@ -1059,6 +1290,8 @@ namespace ValheimPropHunt.UI
             _blindfoldText = null;
             _topBarObj = null;
             _topBarText = null;
+            _lateJoinBannerObj = null;
+            _lateJoinBannerText = null;
             _controlsHintObj = null;
             _controlsHintText = null;
             _roundBannerObj = null;
@@ -1202,9 +1435,9 @@ namespace ValheimPropHunt.UI
             ScoreboardSb.Append("VALHEIM PROP HUNT  —  ROUND ");
             ScoreboardSb.Append(roundNum);
             ScoreboardSb.AppendLine();
-            ScoreboardSb.AppendLine("----------------------------------------------------------");
-            ScoreboardSb.AppendLine("Player                 Role        Wins  Elims  Status");
-            ScoreboardSb.AppendLine("----------------------------------------------------------");
+            ScoreboardSb.AppendLine("----------------------------------------------------------------");
+            ScoreboardSb.AppendLine("Player                 Role        Wins  Elims    Pts  Status");
+            ScoreboardSb.AppendLine("----------------------------------------------------------------");
 
             for (int i = 0; i < ScoreboardEntries.Count; i++)
             {
@@ -1217,7 +1450,7 @@ namespace ValheimPropHunt.UI
 
                 string role = PropHuntState.RoleToString(e.Role).PadRight(11);
                 string status = e.Alive ? "Alive" : "Out";
-                ScoreboardSb.AppendLine($"{name} {role} {e.Wins,4}  {e.Eliminations,5}  {status}");
+                ScoreboardSb.AppendLine($"{name} {role} {e.Wins,4}  {e.Eliminations,5}  {e.SurvivalScore,5}  {status}");
             }
 
             return ScoreboardSb.ToString();

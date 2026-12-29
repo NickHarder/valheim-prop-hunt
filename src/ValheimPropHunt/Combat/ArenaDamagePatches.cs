@@ -6,7 +6,7 @@ namespace ValheimPropHunt.Combat
 {
     /// <summary>
     /// Makes arena structures and props indestructible during an active Prop Hunt match
-    /// or anywhere at sky-arena altitude (Y >= 5450m) by blocking all 6 Valheim 1.0 world damage RPCs
+    /// at sky-arena altitude (Y >= 5450m) by blocking all 6 Valheim 1.0 world damage RPCs
     /// as well as deconstruction and hammer placement.
     /// </summary>
     [HarmonyPatch]
@@ -14,12 +14,9 @@ namespace ValheimPropHunt.Combat
     {
         private static bool ShouldBlockWorldDamage(Component target)
         {
-            if (target != null && target.transform.position.y >= PropHuntState.SkyArenaMinAltitudeY)
-            {
-                return true;
-            }
-
-            return PropHuntState.IsLocalParticipant;
+            return PropHuntState.IsInMatch &&
+                   target != null &&
+                   target.transform.position.y >= PropHuntState.SkyArenaMinAltitudeY;
         }
 
         [HarmonyPatch(typeof(WearNTear), nameof(WearNTear.RPC_Damage), new[] { typeof(long), typeof(HitData) })]

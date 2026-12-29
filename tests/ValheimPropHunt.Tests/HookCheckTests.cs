@@ -334,6 +334,185 @@ namespace ValheimPropHunt.Tests
             Assert.True(errors.Count == 0, "CIL game assembly reference audit failed:\n" + string.Join("\n", errors));
         }
 
+        [Fact]
+        public void MatchStateMachine_AllClientRpcHandlers_ValidateAuthoritativeServerSender()
+        {
+            var (modPath, managedDir) = LocateArtifacts();
+            using var resolver = new ValheimAssemblyResolver(BuildResolverSearchDirs(modPath, managedDir));
+            var readerParams = new ReaderParameters { AssemblyResolver = resolver, ReadSymbols = false };
+            using var modAssembly = AssemblyDefinition.ReadAssembly(modPath, readerParams);
+
+            TypeDefinition? stateMachineType = modAssembly.MainModule.GetType("ValheimPropHunt.Match.MatchStateMachine");
+            Assert.NotNull(stateMachineType);
+
+            var clientHandlers = stateMachineType!.Methods
+                .Where(m =>
+                    m.Name.StartsWith("On", StringComparison.Ordinal) &&
+                    m.Name.EndsWith("Client", StringComparison.Ordinal) &&
+                    m.Parameters.Count == 2 &&
+                    m.Parameters[0].ParameterType.FullName == "System.Int64" &&
+                    string.Equals(m.Parameters[1].ParameterType.Name, "ZPackage", StringComparison.Ordinal))
+                .OrderBy(m => m.Name, StringComparer.Ordinal)
+                .ToList();
+
+            Assert.True(
+                clientHandlers.Count >= 10,
+                $"Expected at least 10 MatchStateMachine On*Client(long, ZPackage) RPC handlers, found {clientHandlers.Count}.");
+
+            var unguarded = new List<string>();
+            foreach (MethodDefinition handler in clientHandlers)
+            {
+                if (!CallsAuthoritativeServerGuard(handler, stateMachineType, depth: 0))
+                {
+                    unguarded.Add($"{stateMachineType.FullName}.{handler.Name}");
+                }
+            }
+
+            Assert.True(
+                unguarded.Count == 0,
+                "Every MatchStateMachine On*Client(long, ZPackage) RPC handler must guard against spoofed non-server senders via IsFromAuthoritativeServer or ZRoutedRpc.GetServerPeerID. Unguarded handlers:\n" +
+                string.Join("\n", unguarded));
+        }
+
+        [Fact]
+        public void AllMethods_NeverCallDeprecatedZNetIsDedicated()
+        {
+            var (modPath, managedDir) = LocateArtifacts();
+            using var resolver = new ValheimAssemblyResolver(BuildResolverSearchDirs(modPath, managedDir));
+            var readerParams = new ReaderParameters { AssemblyResolver = resolver, ReadSymbols = false };
+            using var modAssembly = AssemblyDefinition.ReadAssembly(modPath, readerParams);
+
+            var violations = new List<string>();
+            foreach (TypeDefinition type in CollectAllTypes(modAssembly.MainModule))
+            {
+                foreach (MethodDefinition method in type.Methods)
+                {
+                    if (!method.HasBody)
+                    {
+                        continue;
+                    }
+
+                    foreach (Instruction instr in method.Body.Instructions)
+                    {
+                        if (instr.Operand is MethodReference mr &&
+                            string.Equals(mr.DeclaringType?.Name, "ZNet", StringComparison.Ordinal) &&
+                            string.Equals(mr.Name, "IsDedicated", StringComparison.Ordinal))
+                        {
+                            violations.Add($"{type.FullName}.{method.Name} IL_{instr.Offset:X4} -> {mr.FullName}");
+                        }
+                    }
+                }
+            }
+
+            Assert.True(
+                violations.Count == 0,
+                "Valheim 1.0.12 guardrail violated: ZNet.IsDedicated() must never be called (use ZNet.instance.IsServer() or GUIManager.IsHeadless()). Violations:\n" +
+                string.Join("\n", violations));
+        }
+
+        private static bool CallsAuthoritativeServerGuard(MethodDefinition method, TypeDefinition stateMachineType, int depth)
+        {
+            foreach (MethodDefinition bodyMethod in CollectHandlerBodies(method, stateMachineType))
+            {
+                if (!bodyMethod.HasBody)
+                {
+                    continue;
+                }
+
+                foreach (Instruction instr in bodyMethod.Body.Instructions)
+                {
+                    if ((instr.OpCode != OpCodes.Call && instr.OpCode != OpCodes.Callvirt) ||
+                        instr.Operand is not MethodReference mr)
+                    {
+                        continue;
+                    }
+
+                    if (string.Equals(mr.Name, "IsFromAuthoritativeServer", StringComparison.Ordinal))
+                    {
+                        return true;
+                    }
+
+                    if (string.Equals(mr.DeclaringType?.Name, "ZRoutedRpc", StringComparison.Ordinal) &&
+                        string.Equals(mr.Name, "GetServerPeerID", StringComparison.Ordinal))
+                    {
+                        return true;
+                    }
+
+                    if (depth == 0 &&
+                        string.Equals(mr.DeclaringType?.FullName, stateMachineType.FullName, StringComparison.Ordinal) &&
+                        mr.Parameters.Any(p => p.ParameterType.FullName == "System.Int64"))
+                    {
+                        MethodDefinition? helper = stateMachineType.Methods.FirstOrDefault(m =>
+                            string.Equals(m.Name, mr.Name, StringComparison.Ordinal) &&
+                            m.Parameters.Count == mr.Parameters.Count);
+                        if (helper != null && CallsAuthoritativeServerGuard(helper, stateMachineType, depth + 1))
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        private static IEnumerable<MethodDefinition> CollectHandlerBodies(MethodDefinition method, TypeDefinition declaringType)
+        {
+            yield return method;
+
+            var visitedStateMachines = new HashSet<string>(StringComparer.Ordinal);
+
+            if (method.HasCustomAttributes)
+            {
+                foreach (CustomAttribute attr in method.CustomAttributes)
+                {
+                    string attrName = attr.AttributeType.FullName;
+                    if (attrName != "System.Runtime.CompilerServices.IteratorStateMachineAttribute" &&
+                        attrName != "System.Runtime.CompilerServices.AsyncStateMachineAttribute")
+                    {
+                        continue;
+                    }
+
+                    if (attr.ConstructorArguments.Count > 0 && attr.ConstructorArguments[0].Value is TypeReference tr)
+                    {
+                        TypeDefinition? smType = declaringType.NestedTypes.FirstOrDefault(nt =>
+                            string.Equals(nt.FullName, tr.FullName, StringComparison.Ordinal) ||
+                            string.Equals(nt.Name, tr.Name, StringComparison.Ordinal));
+                        if (smType != null && visitedStateMachines.Add(smType.FullName))
+                        {
+                            MethodDefinition? moveNext = smType.Methods.FirstOrDefault(m => m.Name == "MoveNext" && m.HasBody);
+                            if (moveNext != null)
+                            {
+                                yield return moveNext;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (method.HasBody)
+            {
+                foreach (Instruction instr in method.Body.Instructions)
+                {
+                    if (instr.OpCode == OpCodes.Newobj &&
+                        instr.Operand is MethodReference ctorRef &&
+                        ctorRef.DeclaringType != null)
+                    {
+                        TypeDefinition? smType = declaringType.NestedTypes.FirstOrDefault(nt =>
+                            string.Equals(nt.FullName, ctorRef.DeclaringType.FullName, StringComparison.Ordinal));
+                        if (smType != null && visitedStateMachines.Add(smType.FullName))
+                        {
+                            MethodDefinition? moveNext = smType.Methods.FirstOrDefault(m => m.Name == "MoveNext" && m.HasBody);
+                            if (moveNext != null)
+                            {
+                                yield return moveNext;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         private static (string ModPath, string ManagedDir) LocateArtifacts()
         {
             string repoRoot = FindRepoRoot();

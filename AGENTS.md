@@ -68,10 +68,10 @@ Always target verified Valheim 1.0 API signatures (never legacy pre-1.0 overload
 - Block `Game.SavePlayerProfile(bool, bool)` and `PlayerProfile.SavePlayerData(Player)` while a Prop Hunt match is active so a crash or disconnect never persists match health, position, or normalized stats to the player's save file.
 - Mark every arena-spawned ZDO non-persistent (`m_persistent = false` on the prefab/ZNetView and `zdo.Persistent = false` on the live ZDO).
 - Tear down arena ZDOs exclusively via the `UpgradeWorld` ownership-claiming `ZDOMan` teardown pattern (`zdo.SetOwner(ZDOMan.GetSessionUID())` -> `ZDOMan.instance.DestroyZDO(zdo)`).
-- Host sky arenas at `Y = 5600m` (safely above vanilla `Y = 5000m` dungeons) with host-first entry for zone ownership and `PokeLocalZone` / `IsAreaReady` gating.
+- Host sky arenas at the default origin `(4096, 5600, 4096)` (safely above vanilla `Y = 5000m` dungeons, offset horizontally from `(0, 0)` world spawn so 2D `ZoneSystem.GetZone` never overlaps starter bases, and isolated for dual-mod coexistence with `ValheimTTT`) with host-first entry for zone ownership and `PokeLocalZone` / `IsAreaReady` gating.
 
 ### Invariant 6 — Required Verification Gate
 No implementation task is complete until all three checks pass:
 1. `dotnet build -c Release` succeeds with zero errors.
 2. `dotnet test` passes 100%, including `Mono.Cecil 0.11.6` Harmony target verification and full CIL `assembly_*` member audit against Valheim 1.0 `valheim_server_Data/Managed` DLLs.
-3. Packaged Thunderstore archive (`dist/ValheimPropHunt-*.zip`) is verified to use POSIX forward-slash entry paths, valid root `manifest.json` (no UTF-8 BOM), `256x256` `icon.png`, `README.md`, and `plugins/ValheimPropHunt/ValheimPropHunt.dll`.
+3. Packaged Thunderstore archive (`dist/ValheimPropHunt-*.zip`) is verified to use POSIX forward-slash entry paths, valid root `manifest.json` (no UTF-8 BOM), `256x256` `icon.png`, `README.md`, `CHANGELOG.md`, and `plugins/ValheimPropHunt/ValheimPropHunt.dll`.

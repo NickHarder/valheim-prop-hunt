@@ -10,6 +10,8 @@ namespace ValheimPropHunt.Arena
     /// </summary>
     public static class ZdoArenaCleaner
     {
+        private static readonly int PlayerPrefabHash = "Player".GetStableHashCode();
+
         public static int DestroyTrackedZdos(IReadOnlyList<ZDOID> zdoIds)
         {
             if (zdoIds == null || zdoIds.Count == 0 || ZDOMan.instance == null || ZNet.instance == null || !ZNet.instance.IsServer())
@@ -58,11 +60,12 @@ namespace ValheimPropHunt.Arena
 
             HashSet<ZDOID> protectedPlayerZdos = CollectProtectedPlayerZdos();
             var toDestroy = new List<ZDO>();
+            var transientPrefabCache = new Dictionary<int, bool>();
             float radiusSq = radius * radius;
 
             foreach (ZDO zdo in ZDOMan.instance.m_objectsByID.Values)
             {
-                if (zdo == null || !zdo.IsValid() || zdo.Persistent)
+                if (zdo == null || !zdo.IsValid())
                 {
                     continue;
                 }
@@ -83,16 +86,28 @@ namespace ValheimPropHunt.Arena
                     continue;
                 }
 
-                bool matchesTag = arenaInstanceId != 0 && zdo.GetInt(PropHuntState.HashArenaTag, 0) == arenaInstanceId;
-                bool matchesSkyBounds = false;
-                if (!matchesTag)
+                int prefabHash = zdo.GetPrefab();
+                if (prefabHash == PlayerPrefabHash)
                 {
-                    float dx = pos.x - center.x;
-                    float dz = pos.z - center.z;
-                    matchesSkyBounds = (dx * dx + dz * dz) <= radiusSq;
+                    continue;
                 }
 
-                if (matchesTag || matchesSkyBounds)
+                bool matchesTag = arenaInstanceId != 0 && zdo.GetInt(PropHuntState.HashArenaTag, 0) == arenaInstanceId;
+                float dx = pos.x - center.x;
+                float dz = pos.z - center.z;
+                bool matchesSkyBounds = (dx * dx + dz * dz) <= radiusSq;
+
+                if (!zdo.Persistent)
+                {
+                    if (matchesTag || matchesSkyBounds)
+                    {
+                        toDestroy.Add(zdo);
+                    }
+
+                    continue;
+                }
+
+                if (matchesSkyBounds && IsTransientSkyDebrisPrefab(prefabHash, transientPrefabCache))
                 {
                     toDestroy.Add(zdo);
                 }
@@ -133,10 +148,15 @@ namespace ValheimPropHunt.Arena
                     continue;
                 }
 
+                if (zdo.GetPrefab() == PlayerPrefabHash)
+                {
+                    continue;
+                }
+
                 bool hasArenaTag = zdo.GetInt(PropHuntState.HashArenaTag, 0) != 0;
                 bool hasDecoyTag = zdo.GetInt(PropHuntState.HashDecoyTag, 0) != 0;
 
-                if (hasArenaTag || hasDecoyTag || !zdo.Persistent)
+                if (hasArenaTag || hasDecoyTag)
                 {
                     toDestroy.Add(zdo);
                 }
@@ -149,6 +169,41 @@ namespace ValheimPropHunt.Arena
             }
 
             return destroyed;
+        }
+
+        public static void DestroyZdo(ZDO zdo)
+        {
+            if (zdo == null || !zdo.IsValid() || ZDOMan.instance == null)
+            {
+                return;
+            }
+
+            DestroyZdosWithOwnershipClaim(new List<ZDO> { zdo });
+        }
+
+        private static bool IsTransientSkyDebrisPrefab(int prefabHash, Dictionary<int, bool> cache)
+        {
+            if (prefabHash == 0 || prefabHash == PlayerPrefabHash || ZNetScene.instance == null)
+            {
+                return false;
+            }
+
+            if (cache.TryGetValue(prefabHash, out bool cached))
+            {
+                return cached;
+            }
+
+            GameObject prefab = ZNetScene.instance.GetPrefab(prefabHash);
+            bool isTransient = false;
+            if (prefab != null && prefab.GetComponentInChildren<Player>(true) == null)
+            {
+                isTransient =
+                    prefab.GetComponentInChildren<ItemDrop>(true) != null ||
+                    prefab.GetComponentInChildren<Projectile>(true) != null;
+            }
+
+            cache[prefabHash] = isTransient;
+            return isTransient;
         }
 
         private static int DestroyZdosWithOwnershipClaim(List<ZDO> zdos)

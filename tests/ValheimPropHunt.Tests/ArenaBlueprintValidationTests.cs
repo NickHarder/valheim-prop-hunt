@@ -301,6 +301,130 @@ namespace ValheimPropHunt.Tests
             "sfx_tombstone_destroyed"
         };
 
+        private static readonly HashSet<string> Valheim10VerifiedVfxPrefabs = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "vfx_odin_despawn",
+            "vfx_SawDust",
+            "vfx_surtlingcore_explode",
+            "vfx_fireball_explode",
+            "vfx_blob_attack",
+            "vfx_FrostArrow_hit",
+            "vfx_ice_destroyed",
+            "vfx_ColdBall_Hit",
+            "vfx_HitSparks",
+            "vfx_Hit_Wood",
+            "vfx_Hit_Stone",
+            "vfx_Hit_Metal",
+            "vfx_RockDestroyed",
+            "vfx_RockHit",
+            "vfx_WoodDestroyed",
+            "vfx_WoodHit",
+            "vfx_eikthyr_stomp",
+            "vfx_gdking_stomp",
+            "vfx_bonemass_aoe",
+            "vfx_spawn",
+            "vfx_spawn_small",
+            "vfx_spawn_large",
+            "vfx_prespawn",
+            "vfx_portal_teleport",
+            "vfx_ward_hit",
+            "vfx_player_death",
+            "vfx_perfectblock",
+            "vfx_blocked",
+            "vfx_levelup",
+            "vfx_backstab",
+            "vfx_crit",
+            "vfx_pickable_pick",
+            "vfx_lootspawn",
+            "vfx_corpse_destruction_small",
+            "vfx_corpse_destruction_medium",
+            "vfx_corpse_destruction_large",
+            "vfx_barrell_destroyed",
+            "vfx_pot_break",
+            "vfx_cart_break",
+            "vfx_FireWork_Rocket",
+            "vfx_boar_love",
+            "vfx_Potion_health_medium",
+            "vfx_HealthUpgrade",
+            "vfx_ghost_death",
+            "vfx_skeleton_hit",
+            "vfx_troll_rock_destroyed",
+            "vfx_dverger_heal",
+            "vfx_dverger_nova",
+            "vfx_demister_ball",
+            "vfx_staffshield_break",
+            "vfx_yagluth_meteor_explode",
+            "vfx_oozer_death",
+            "vfx_tar_explode",
+            "vfx_tombstone_destroyed",
+            "vfx_Place_wood_wall",
+            "vfx_Place_stone_wall_2x1",
+            "vfx_Place_workbench",
+            "vfx_Place_chest",
+            "vfx_Place_throne02",
+            "fx_guardstone_activate",
+            "fx_guardstone_deactivate",
+            "fx_guardstone_permitted_add",
+            "fx_guardstone_permitted_removed",
+            "fx_backstab",
+            "fx_crit",
+            "fx_sledge_iron_hit",
+            "fx_sledge_demolisher_hit",
+            "fx_DvergerMage_Nova_ring",
+            "fx_DvergerMage_Support_start",
+            "fx_shaman_fireball_expl",
+            "fx_himminafl_aoe",
+            "fx_crystal_destruction",
+            "fx_Lightning",
+            "fx_eikthyr_stomp",
+            "fx_gp_activation",
+            "fx_gp_stone",
+            "fx_ward_hit",
+            "fx_Fader_MeteorSmash",
+            "fx_dragon_land",
+            "fx_bonemass_aoe",
+            "fx_blob_attack",
+            "fx_surtling_death",
+            "fx_staff_shield_hit"
+        };
+
+        private static readonly HashSet<string> Valheim10VerifiedWeaponAndUtilityPrefabs = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "KnifeChitin",
+            "KnifeCopper",
+            "KnifeBlackMetal",
+            "KnifeSilver",
+            "SwordBronze",
+            "SwordIron",
+            "SwordSilver",
+            "SwordBlackMetal",
+            "MaceBronze",
+            "MaceIron",
+            "MaceSilver",
+            "SledgeStagbreaker",
+            "SledgeIron",
+            "SledgeDemolisher",
+            "AtgeirBronze",
+            "AtgeirIron",
+            "AtgeirBlackMetal",
+            "AtgeirHimminAfl",
+            "BowFineWood",
+            "BowHuntsman",
+            "BowDraugrFang",
+            "ArrowWood",
+            "ArrowFire",
+            "ArrowFrost",
+            "ArrowNeedle",
+            "SpearChitin",
+            "SpearBronze",
+            "SpearFlint",
+            "Torch",
+            "Lantern",
+            "Hammer",
+            "Demister",
+            "Wishbone"
+        };
+
         private static readonly HashSet<string> FloorPrefabs = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "stone_floor_2x2",
@@ -416,6 +540,67 @@ namespace ValheimPropHunt.Tests
                 Assert.False(PropCatalog.ByPrefabName.ContainsKey(banned), $"Banned prefab '{banned}' must not be in PropCatalog.ByPrefabName.");
                 Assert.False(PropCatalog.AllowedStructuralPrefabs.Contains(banned), $"Banned prefab '{banned}' must not be in PropCatalog.AllowedStructuralPrefabs.");
                 Assert.False(PropCatalog.VerifiedTauntPrefabs.Contains(banned, StringComparer.OrdinalIgnoreCase), $"Banned prefab '{banned}' must not be in PropCatalog.VerifiedTauntPrefabs.");
+            }
+        }
+
+        [Fact]
+        public void PropCatalog_VerifiedVfxAndWeaponPrefabs_AreNonEmptyUniqueAndValidValheim10Prefabs()
+        {
+            IReadOnlyList<string> vfxPrefabs = PropCatalog.VerifiedVfxPrefabs;
+            Assert.NotEmpty(vfxPrefabs);
+
+            var seenVfx = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var invalidVfx = new List<string>();
+            foreach (string prefab in vfxPrefabs)
+            {
+                Assert.False(string.IsNullOrWhiteSpace(prefab), "VerifiedVfxPrefabs contains an empty/whitespace entry.");
+                Assert.True(seenVfx.Add(prefab), $"Duplicate VFX prefab '{prefab}' in PropCatalog.VerifiedVfxPrefabs.");
+                if (!Valheim10VerifiedVfxPrefabs.Contains(prefab))
+                {
+                    invalidVfx.Add(prefab);
+                }
+            }
+
+            Assert.True(
+                invalidVfx.Count == 0,
+                $"Unverified VFX prefabs in PropCatalog.VerifiedVfxPrefabs: {string.Join(", ", invalidVfx)}");
+            Assert.Contains("vfx_odin_despawn", vfxPrefabs);
+            Assert.Contains("vfx_SawDust", vfxPrefabs);
+
+            IReadOnlyList<string> weaponPrefabs = PropCatalog.VerifiedWeaponAndUtilityPrefabs;
+            Assert.NotEmpty(weaponPrefabs);
+
+            var seenWeapons = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var invalidWeapons = new List<string>();
+            foreach (string prefab in weaponPrefabs)
+            {
+                Assert.False(string.IsNullOrWhiteSpace(prefab), "VerifiedWeaponAndUtilityPrefabs contains an empty/whitespace entry.");
+                Assert.True(seenWeapons.Add(prefab), $"Duplicate weapon/utility prefab '{prefab}' in PropCatalog.VerifiedWeaponAndUtilityPrefabs.");
+                if (!Valheim10VerifiedWeaponAndUtilityPrefabs.Contains(prefab))
+                {
+                    invalidWeapons.Add(prefab);
+                }
+            }
+
+            Assert.True(
+                invalidWeapons.Count == 0,
+                $"Unverified weapon/utility prefabs in PropCatalog.VerifiedWeaponAndUtilityPrefabs: {string.Join(", ", invalidWeapons)}");
+
+            string[] requiredWeaponsAndUtilities =
+            {
+                "KnifeChitin",
+                "SwordIron",
+                "MaceIron",
+                "AtgeirIron",
+                "BowHuntsman",
+                "ArrowFrost",
+                "SpearChitin",
+                "Torch",
+                "Lantern"
+            };
+            foreach (string required in requiredWeaponsAndUtilities)
+            {
+                Assert.Contains(required, weaponPrefabs);
             }
         }
 

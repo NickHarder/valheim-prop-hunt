@@ -214,6 +214,13 @@ namespace ValheimPropHunt.Stealth
             {
                 if (PropHuntState.IsDisguised(hoveredPlayer))
                 {
+                    if (Vector3.Distance(__instance.transform.position, hoveredPlayer.transform.position) > __instance.m_maxInteractDistance)
+                    {
+                        __instance.m_hovering = null;
+                        __instance.m_hoveringCreature = null;
+                        return;
+                    }
+
                     string spoof = PropHuntState.GetHoverText(hoveredPlayer);
                     if (string.IsNullOrEmpty(spoof))
                     {

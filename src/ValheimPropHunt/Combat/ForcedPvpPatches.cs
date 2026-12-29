@@ -1,9 +1,13 @@
 using System;
+using System.Collections.Generic;
 using HarmonyLib;
+using Jotunn.Managers;
 using UnityEngine;
 using ValheimPropHunt.Audio;
+using ValheimPropHunt.Camera;
 using ValheimPropHunt.Config;
 using ValheimPropHunt.Core;
+using ValheimPropHunt.UI;
 
 namespace ValheimPropHunt.Combat
 {
@@ -19,17 +23,234 @@ namespace ValheimPropHunt.Combat
         private const float UtilityTagDamageHp = SeekerWeaponCatalog.UtilityTagDamageHp;
         private const float UtilitySlowDurationSec = SeekerWeaponCatalog.UtilitySlowDurationSeconds;
         private const float HarpoonPullForce = 16f;
+        private const float DecoyBoobyTrapSlowMultiplier = 0.75f;
+        private const float EchoVeryCloseDistance = 8f;
+        private const float EchoNearbyDistance = 18f;
+
+        private static readonly int s_hashSfxDvergerHealStart = "sfx_dverger_heal_start".GetStableHashCode();
+        private static readonly int s_hashSfxGuiButton = "sfx_gui_button".GetStableHashCode();
+        private static readonly int s_hashSfxBoarAlert = "sfx_boar_alert".GetStableHashCode();
+        private static readonly int s_hashSfxGreydwarfAlert = "sfx_greydwarf_alert".GetStableHashCode();
 
         private static bool s_bypassSetPvpGuard;
         private static bool s_lockedPvpToggle;
         private static long s_lastKillHealVictimId;
         private static float s_lastKillHealTime = -10f;
+        private static float s_localSeekerEchoCooldownUntil;
+
+        public static event Action<Vector3> OnLocalSeekerEchoPulse;
 
         public static float LocalFrostSlowUntil { get; private set; }
         public static bool IsLocalFrostSlowed => PropHuntState.IsRoundActive && Time.unscaledTime < LocalFrostSlowUntil;
 
+        public static float LocalDecoySlowUntil { get; private set; }
+        public static bool IsLocalSeekerBoobyTrapped => PropHuntState.IsActiveHunt && Time.unscaledTime < LocalDecoySlowUntil;
+
         internal static bool LastAttackWasSecondary { get; private set; }
         internal static bool LastAttackWasUtility { get; private set; }
+
+        public static float GetSeekerEchoCooldownRemaining()
+        {
+            return Mathf.Max(0f, s_localSeekerEchoCooldownUntil - Time.unscaledTime);
+        }
+
+        public static float GetLocalDecoySlowMultiplier()
+        {
+            return IsLocalSeekerBoobyTrapped ? DecoyBoobyTrapSlowMultiplier : 1f;
+        }
+
+        public static float GetActiveDecoySlowMultiplier()
+        {
+            return GetLocalDecoySlowMultiplier();
+        }
+
+        public static void ResetEchoAndTrapTimers()
+        {
+            s_localSeekerEchoCooldownUntil = 0f;
+            LocalDecoySlowUntil = 0f;
+        }
+
+        public static void ApplyLocalDecoyBoobyTrapSlow(float durationSeconds)
+        {
+            if (durationSeconds <= 0f)
+            {
+                return;
+            }
+
+            LocalDecoySlowUntil = Mathf.Max(LocalDecoySlowUntil, Time.unscaledTime + durationSeconds);
+
+            Player local = Player.m_localPlayer;
+            if (local != null)
+            {
+                PlayGuardedLocalSfx(local.transform.position, s_hashSfxBoarAlert, s_hashSfxGreydwarfAlert);
+                local.Message(
+                    MessageHud.MessageType.Center,
+                    "BOOBY-TRAPPED DECOY! Slowed!",
+                    0,
+                    null,
+                    false);
+            }
+        }
+
+        public static void UpdateSeekerEchoRecon()
+        {
+            if (GUIManager.IsHeadless())
+            {
+                return;
+            }
+
+            if (!PropHuntState.IsInMatch ||
+                PropHuntState.CurrentPhase != PropHuntPhase.ActiveHunt ||
+                !PropHuntState.IsLocalSeeker)
+            {
+                return;
+            }
+
+            Player local = Player.m_localPlayer;
+            if (local == null || !PropHuntState.IsAlive(local) || local.IsDead())
+            {
+                return;
+            }
+
+            if (IsUiBlockingInput())
+            {
+                return;
+            }
+
+            float cooldownSec = PropHuntConfig.EffectiveSeekerEchoCooldownSeconds;
+            if (cooldownSec <= 0f)
+            {
+                return;
+            }
+
+            KeyCode reconKey = PropHuntConfig.ReconKey != null
+                ? PropHuntConfig.ReconKey.Value
+                : KeyCode.R;
+            if (!Input.GetKeyDown(reconKey))
+            {
+                return;
+            }
+
+            float remaining = GetSeekerEchoCooldownRemaining();
+            if (remaining > 0f)
+            {
+                local.Message(
+                    MessageHud.MessageType.TopLeft,
+                    $"Echo Recon recharging: {remaining:0.0}s",
+                    0,
+                    null,
+                    false);
+                return;
+            }
+
+            Vector3 localPos = local.transform.position;
+            float nearestDist = float.PositiveInfinity;
+            List<Player> players = Player.GetAllPlayers();
+            if (players != null)
+            {
+                for (int i = 0; i < players.Count; i++)
+                {
+                    Player candidate = players[i];
+                    if (candidate == null ||
+                        candidate == local ||
+                        PropHuntState.GetRole(candidate) != PlayerRole.Hider ||
+                        !PropHuntState.IsAlive(candidate) ||
+                        candidate.IsDead() ||
+                        PropHuntState.IsPlayerPetrified(candidate))
+                    {
+                        continue;
+                    }
+
+                    float dist = Vector3.Distance(localPos, candidate.transform.position);
+                    if (dist < nearestDist)
+                    {
+                        nearestDist = dist;
+                    }
+                }
+            }
+
+            string msg;
+            if (nearestDist <= EchoVeryCloseDistance)
+            {
+                msg = "ECHO PULSE: Prop signal VERY CLOSE (<8m)!";
+            }
+            else if (nearestDist <= EchoNearbyDistance)
+            {
+                msg = "ECHO PULSE: Prop signal NEARBY (8-18m)!";
+            }
+            else
+            {
+                msg = "ECHO PULSE: No Hider signals within 18m.";
+            }
+
+            local.Message(MessageHud.MessageType.Center, msg, 0, null, false);
+            PlayGuardedLocalSfx(localPos, s_hashSfxDvergerHealStart, s_hashSfxGuiButton);
+
+            s_localSeekerEchoCooldownUntil = Time.unscaledTime + cooldownSec;
+            OnLocalSeekerEchoPulse?.Invoke(localPos);
+        }
+
+        private static bool IsUiBlockingInput()
+        {
+            return PropHuntMenuPanel.IsMenuOpen ||
+                   global::Console.IsVisible() ||
+                   TextInput.IsVisible() ||
+                   Menu.IsVisible() ||
+                   InventoryGui.IsVisible() ||
+                   Minimap.IsOpen() ||
+                   (Chat.instance != null && Chat.instance.HasFocus());
+        }
+
+        private static void PlayGuardedLocalSfx(Vector3 worldPos, int primaryPrefabHash, int fallbackPrefabHash)
+        {
+            if (ZNetScene.instance == null)
+            {
+                return;
+            }
+
+            GameObject prefab = primaryPrefabHash != 0 ? ZNetScene.instance.GetPrefab(primaryPrefabHash) : null;
+            if (prefab == null && fallbackPrefabHash != 0)
+            {
+                prefab = ZNetScene.instance.GetPrefab(fallbackPrefabHash);
+            }
+
+            if (prefab == null)
+            {
+                return;
+            }
+
+            GameObject instance = null;
+            ZNetView.m_forceDisableInit = true;
+            try
+            {
+                instance = UnityEngine.Object.Instantiate(prefab, worldPos, Quaternion.identity);
+            }
+            finally
+            {
+                ZNetView.m_forceDisableInit = false;
+            }
+
+            if (instance == null)
+            {
+                return;
+            }
+
+            ZSFX zsfx = instance.GetComponentInChildren<ZSFX>(true);
+            AudioSource source = instance.GetComponentInChildren<AudioSource>(true);
+            if (source == null || !source.isPlaying)
+            {
+                if (zsfx != null)
+                {
+                    zsfx.Play();
+                }
+                else if (source != null && source.clip != null)
+                {
+                    source.Play();
+                }
+            }
+
+            UnityEngine.Object.Destroy(instance, 3.5f);
+        }
 
         public static void ResetFrostSlow()
         {
@@ -47,6 +268,7 @@ namespace ValheimPropHunt.Combat
             s_lastKillHealVictimId = 0L;
             s_lastKillHealTime = -10f;
             LocalFrostSlowUntil = 0f;
+            ResetEchoAndTrapTimers();
             LastAttackWasSecondary = false;
             LastAttackWasUtility = false;
         }
@@ -255,6 +477,37 @@ namespace ValheimPropHunt.Combat
 
                 if (isUtility)
                 {
+                    bool hasDetectedUtil = SeekerLoadoutService.TryGetUtilityTypeForWeapon(effectiveWeapon, out SeekerUtilityType detected);
+                    SeekerUtilityType utilType = hasDetectedUtil
+                        ? detected
+                        : PropHuntState.LocalSeekerUtility;
+
+                    bool isHarpoon = hasDetectedUtil
+                        ? detected == SeekerUtilityType.HarpoonTether
+                        : (p == Player.m_localPlayer && PropHuntState.LocalSeekerUtility == SeekerUtilityType.HarpoonTether);
+
+                    // Prevent HarpoonTether (SpearChitin) secondary / projectile throw so it is never thrown,
+                    // consumed, or dropped as a persistent sky ItemDrop ZDO.
+                    if (isHarpoon &&
+                        (isSecondary ||
+                         __instance.m_attackType == Attack.AttackType.Projectile ||
+                         __instance.m_attackType == Attack.AttackType.TriggerProjectile ||
+                         (effectiveWeapon?.m_shared != null && ReferenceEquals(__instance, effectiveWeapon.m_shared.m_secondaryAttack))))
+                    {
+                        if (p == Player.m_localPlayer)
+                        {
+                            p.Message(
+                                MessageHud.MessageType.Center,
+                                "Harpoon Tether: Use [LMB] to strike & pull!",
+                                0,
+                                null,
+                                false);
+                        }
+
+                        __result = false;
+                        return false;
+                    }
+
                     if (p == Player.m_localPlayer)
                     {
                         float now = Time.unscaledTime;
@@ -271,9 +524,6 @@ namespace ValheimPropHunt.Combat
                             return false;
                         }
 
-                        SeekerUtilityType utilType = SeekerLoadoutService.TryGetUtilityTypeForWeapon(effectiveWeapon, out SeekerUtilityType detected)
-                            ? detected
-                            : PropHuntState.LocalSeekerUtility;
                         PropHuntState.LocalUtilityCooldownUntil = now + SeekerWeaponCatalog.GetUtilityCooldownSeconds(utilType);
                         LastAttackWasSecondary = isSecondary;
                         LastAttackWasUtility = true;
@@ -561,6 +811,11 @@ namespace ValheimPropHunt.Combat
 
                     if (hit.m_skill == Skills.SkillType.Spears && victim.m_body != null)
                     {
+                        if (!PropHuntState.IsPlayerPetrified(victim))
+                        {
+                            PropOrbitCameraPatches.ForceUnlockPositionForPull(victim);
+                        }
+
                         Vector3 pullDir = attackerPlayer.transform.position - victim.transform.position;
                         pullDir.y = 0f;
                         if (pullDir.sqrMagnitude > 0.01f)
@@ -624,6 +879,28 @@ namespace ValheimPropHunt.Combat
             }
 
             return false;
+        }
+
+        // -----------------------------------------------------------------
+        // Booby-Trap Decoy Speed Multiplier Hook
+        // -----------------------------------------------------------------
+
+        [HarmonyPatch(
+            typeof(SEMan),
+            nameof(SEMan.ApplyStatusEffectSpeedMods),
+            new[] { typeof(float), typeof(Vector3) },
+            new[] { ArgumentType.Ref, ArgumentType.Normal })]
+        [HarmonyPostfix]
+        private static void SEMan_ApplyStatusEffectSpeedMods_Postfix(SEMan __instance, ref float speed)
+        {
+            if (IsLocalSeekerBoobyTrapped &&
+                __instance != null &&
+                __instance.m_character is Player p &&
+                p == Player.m_localPlayer &&
+                PropHuntState.GetRole(p) == PlayerRole.Seeker)
+            {
+                speed *= GetLocalDecoySlowMultiplier();
+            }
         }
 
         // -----------------------------------------------------------------

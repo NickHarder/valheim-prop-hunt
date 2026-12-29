@@ -28,6 +28,8 @@ namespace ValheimPropHunt.Disguise
         private static PropWhitelistEntry _cachedEntry;
         private static string _cachedDisplayName = string.Empty;
 
+        public static event Action<ZDOID> OnLocalPossessPropRequested;
+
         public static void Update()
         {
             if (!PropHuntState.IsInMatch && !DisguiseVisualController.HasActiveDisguises)
@@ -172,7 +174,8 @@ namespace ValheimPropHunt.Disguise
                 return false;
             }
 
-            int prefabHash = targetNview.GetZDO().GetPrefab();
+            ZDO targetZdo = targetNview.GetZDO();
+            int prefabHash = targetZdo.GetPrefab();
             if (!PropWhitelist.TryGetEntry(prefabHash, out PropWhitelistEntry entry))
             {
                 local.Message(MessageHud.MessageType.TopLeft, "Cannot disguise as that object.", 0, null, false);
@@ -181,10 +184,23 @@ namespace ValheimPropHunt.Disguise
 
             int propFlags = 0;
             Fireplace fp = targetNview.GetComponentInChildren<Fireplace>(true);
-            if (fp == null || fp.IsBurning() || fp.m_infiniteFuel)
+            if (fp != null && (fp.IsBurning() || fp.m_infiniteFuel))
             {
                 propFlags |= PropHuntState.PropFlagFireplaceBurning;
             }
+
+            bool canPossessTarget =
+                PropHuntConfig.EffectivePossessPropMode &&
+                targetZdo != null &&
+                !targetZdo.m_uid.IsNone() &&
+                targetZdo.GetInt(PropHuntState.HashArenaTag, 0) != 0 &&
+                targetZdo.GetInt(PropHuntState.HashDecoyTag, 0) == 0 &&
+                targetNview.GetComponentInParent<Player>() == null &&
+                targetNview.GetComponentInParent<Character>() == null &&
+                targetNview.GetComponentInParent<Door>() == null;
+            Vector3 targetPropWorldPos = targetNview.transform.position;
+            Transform targetPropTransform = targetNview.transform;
+            ZDOID targetZdoId = targetZdo != null ? targetZdo.m_uid : ZDOID.None;
 
             GameObject previewHolder = PropCloneFactory.CreateVisualPropClone(prefabHash, local.transform, propFlags);
             if (previewHolder == null)
@@ -192,7 +208,12 @@ namespace ValheimPropHunt.Disguise
                 return false;
             }
 
-            bool canFit = PropColliderController.CanFitPropBounds(local, previewHolder, entry.ColliderHeightHint, out Vector3 safePos);
+            bool canFit = PropColliderController.CanFitPropBounds(
+                local,
+                previewHolder,
+                entry.ColliderHeightHint,
+                out Vector3 safePos,
+                entry.ColliderRadiusHint);
             if (!canFit)
             {
                 previewHolder.SetActive(false);
@@ -219,12 +240,40 @@ namespace ValheimPropHunt.Disguise
 
             float propYaw = Mathf.Repeat(targetNview.transform.eulerAngles.y, 360f);
             PropHuntState.SetLockedYaw(local, propYaw);
+            PropOrbitCameraPatches.SyncLocalLockedYaw(propYaw);
             local.transform.rotation = Quaternion.Euler(0f, propYaw, 0f);
 
             PropHuntState.SetPropFlags(local, propFlags);
             PropHuntState.SetDisguiseHash(local, prefabHash);
 
             DisguiseVisualController.ApplyPreparedDisguise(local, prefabHash, propFlags, previewHolder);
+
+            if (canPossessTarget)
+            {
+                Vector3 snapTargetPos = new Vector3(targetPropWorldPos.x, local.transform.position.y, targetPropWorldPos.z);
+                if (PropColliderController.CanFitPropBoundsAt(
+                        local,
+                        snapTargetPos,
+                        previewHolder,
+                        entry.ColliderHeightHint,
+                        out Vector3 possessSafePos,
+                        entry.ColliderRadiusHint,
+                        targetPropTransform))
+                {
+                    local.transform.position = possessSafePos;
+                    if (local.m_body != null && !local.m_body.isKinematic)
+                    {
+                        Vector3 vel = local.m_body.linearVelocity;
+                        local.m_body.linearVelocity = new Vector3(0f, vel.y, 0f);
+                    }
+
+                    PropHuntState.SetLockedYaw(local, propYaw);
+                    PropOrbitCameraPatches.SyncLocalLockedYaw(propYaw);
+                    local.transform.rotation = Quaternion.Euler(0f, propYaw, 0f);
+                    OnLocalPossessPropRequested?.Invoke(targetZdoId);
+                }
+            }
+
             _lastDisguiseTime = Time.unscaledTime;
 
             if (PropHuntState.CurrentPhase == PropHuntPhase.ActiveHunt)
@@ -310,14 +359,19 @@ namespace ValheimPropHunt.Disguise
                     continue;
                 }
 
-                int propFlags = PropHuntState.PropFlagFireplaceBurning;
+                int propFlags = ResolvePrefabPropFlags(prefab);
                 GameObject holder = PropCloneFactory.CreateVisualPropClone(entry.PrefabHash, local.transform, propFlags);
                 if (holder == null)
                 {
                     continue;
                 }
 
-                bool canFit = PropColliderController.CanFitPropBounds(local, holder, entry.ColliderHeightHint, out Vector3 safePos);
+                bool canFit = PropColliderController.CanFitPropBounds(
+                    local,
+                    holder,
+                    entry.ColliderHeightHint,
+                    out Vector3 safePos,
+                    entry.ColliderRadiusHint);
                 if (!canFit)
                 {
                     holder.SetActive(false);
@@ -340,6 +394,7 @@ namespace ValheimPropHunt.Disguise
 
                 float yaw = Mathf.Repeat(local.transform.eulerAngles.y, 360f);
                 PropHuntState.SetLockedYaw(local, yaw);
+                PropOrbitCameraPatches.SyncLocalLockedYaw(yaw);
                 local.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
 
                 PropHuntState.SetPropFlags(local, propFlags);
@@ -420,14 +475,19 @@ namespace ValheimPropHunt.Disguise
                 return false;
             }
 
-            int propFlags = PropHuntState.PropFlagFireplaceBurning;
+            int propFlags = ResolvePrefabPropFlags(prefab);
             GameObject holder = PropCloneFactory.CreateVisualPropClone(prefabHash, local.transform, propFlags);
             if (holder == null)
             {
                 return false;
             }
 
-            bool canFit = PropColliderController.CanFitPropBounds(local, holder, entry.ColliderHeightHint, out Vector3 safePos);
+            bool canFit = PropColliderController.CanFitPropBounds(
+                local,
+                holder,
+                entry.ColliderHeightHint,
+                out Vector3 safePos,
+                entry.ColliderRadiusHint);
             if (!canFit)
             {
                 holder.SetActive(false);
@@ -449,6 +509,7 @@ namespace ValheimPropHunt.Disguise
 
             float yaw = Mathf.Repeat(local.transform.eulerAngles.y, 360f);
             PropHuntState.SetLockedYaw(local, yaw);
+            PropOrbitCameraPatches.SyncLocalLockedYaw(yaw);
             local.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
 
             PropHuntState.SetPropFlags(local, propFlags);
@@ -464,6 +525,22 @@ namespace ValheimPropHunt.Disguise
                 null,
                 false);
             return true;
+        }
+
+        private static int ResolvePrefabPropFlags(GameObject prefab)
+        {
+            if (prefab == null)
+            {
+                return 0;
+            }
+
+            Fireplace fp = prefab.GetComponentInChildren<Fireplace>(true);
+            if (fp != null && (fp.m_infiniteFuel || fp.m_startFuel > 0f))
+            {
+                return PropHuntState.PropFlagFireplaceBurning;
+            }
+
+            return 0;
         }
 
         private static string ResolvePrefabHoverText(GameObject prefab, string prefabName)

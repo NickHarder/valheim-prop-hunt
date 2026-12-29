@@ -22,7 +22,10 @@ namespace ValheimPropHunt.Audio
 
         public static IReadOnlyList<string> RegisteredTauntPrefabs => PropCatalog.VerifiedTauntPrefabs;
 
+        public static Func<long, bool> ValidateAuthoritativeTauntSender;
+
         public static event Action<long> OnServerTauntAccepted;
+        public static event Action<Vector3> OnServerTauntBroadcast;
 
         private static readonly Dictionary<long, float> ServerLastTauntByPeer = new Dictionary<long, float>();
 
@@ -218,6 +221,14 @@ namespace ValheimPropHunt.Audio
                 return;
             }
 
+            if (ValidateAuthoritativeTauntSender != null)
+            {
+                if (!ValidateAuthoritativeTauntSender(sender))
+                {
+                    return;
+                }
+            }
+
             if (sender != 0L)
             {
                 ZNetPeer peer = ZNet.instance.GetPeer(sender);
@@ -231,13 +242,16 @@ namespace ValheimPropHunt.Audio
                     ZDO zdo = ZDOMan.instance.GetZDO(peer.m_characterID);
                     if (zdo != null)
                     {
-                        bool isAlive = zdo.GetBool(PropHuntState.HashAlive, true);
-                        bool isPetrified = (zdo.GetInt(PropHuntState.HashPropFlags, 0) & PropHuntState.PropFlagPetrified) != 0;
-                        bool invalidRole = PropHuntState.CurrentMode.IsCompetitive() &&
-                                           zdo.GetInt(PropHuntState.HashRole, 0) != (int)PlayerRole.Hider;
-                        if (!isAlive || isPetrified || invalidRole)
+                        if (ValidateAuthoritativeTauntSender == null)
                         {
-                            return;
+                            bool isAlive = zdo.GetBool(PropHuntState.HashAlive, true);
+                            bool isPetrified = (zdo.GetInt(PropHuntState.HashPropFlags, 0) & PropHuntState.PropFlagPetrified) != 0;
+                            bool invalidRole = PropHuntState.CurrentMode.IsCompetitive() &&
+                                               zdo.GetInt(PropHuntState.HashRole, 0) != (int)PlayerRole.Hider;
+                            if (!isAlive || isPetrified || invalidRole)
+                            {
+                                return;
+                            }
                         }
 
                         Vector3 zdoPos = zdo.GetPosition();
@@ -255,6 +269,7 @@ namespace ValheimPropHunt.Audio
             int count = TauntPrefabs.Count;
             int safeIndex = count > 0 ? ((tauntIndex % count) + count) % count : 0;
             MatchStateMachine.BroadcastTauntToAll(senderZdoId, worldPos, safeIndex, pitch);
+            OnServerTauntBroadcast?.Invoke(worldPos);
         }
 
         public static void HandleTauntClient(ZPackage pkg)

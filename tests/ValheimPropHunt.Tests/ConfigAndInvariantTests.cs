@@ -52,6 +52,32 @@ namespace ValheimPropHunt.Tests
         }
 
         [Fact]
+        public void PropHuntConfig_DefaultArenaOrigin_IsSafelyOffsetFromWorldOriginAndInsideWorldRadius()
+        {
+            using var modAssembly = LoadModAssembly();
+            TypeDefinition? configType = modAssembly.MainModule.GetType("ValheimPropHunt.Config.PropHuntConfig");
+            Assert.NotNull(configType);
+
+            MethodDefinition? bindMethod = configType!.Methods.FirstOrDefault(m => m.Name == "Bind" && m.HasBody);
+            Assert.NotNull(bindMethod);
+
+            bool foundX = TryExtractConfigFloatDefault(bindMethod!, "ArenaCenterX", out float defaultX);
+            bool foundZ = TryExtractConfigFloatDefault(bindMethod!, "ArenaCenterZ", out float defaultZ);
+
+            Assert.True(foundX, "Could not locate default float literal for ArenaCenterX in PropHuntConfig.Bind.");
+            Assert.True(foundZ, "Could not locate default float literal for ArenaCenterZ in PropHuntConfig.Bind.");
+
+            Assert.True(
+                Math.Abs(defaultX) >= 1000f && Math.Abs(defaultZ) >= 1000f,
+                $"Default arena origin ({defaultX}, {defaultZ}) must be safely away from world spawn (0, 0) with |X| >= 1000m and |Z| >= 1000m (ZoneSystem.GetZone is strictly 2D XZ).");
+
+            float radialDist = (float)Math.Sqrt(defaultX * defaultX + defaultZ * defaultZ);
+            Assert.True(
+                radialDist < 9500f,
+                $"Default arena origin ({defaultX}, {defaultZ}) must remain strictly inside < 9500m world radius (actual={radialDist:F1}m).");
+        }
+
+        [Fact]
         public void AllNamespaces_InstantiateCalls_GuardWithForceDisableInitInFinally()
         {
             using var modAssembly = LoadModAssembly();
@@ -243,9 +269,20 @@ namespace ValheimPropHunt.Tests
             Assert.True(mToml.Success, "Could not locate versionNumber in packaging/thunderstore.toml.");
             string tomlVer = mToml.Groups[1].Value;
 
-            Assert.Equal(pluginVer, csprojVer);
-            Assert.Equal(pluginVer, manifestVer);
-            Assert.Equal(pluginVer, tomlVer);
+            using var modAssembly = LoadModAssembly();
+            TypeDefinition? pluginType = modAssembly.MainModule.GetType("ValheimPropHunt.Plugin");
+            Assert.NotNull(pluginType);
+            FieldDefinition? verField = pluginType!.Fields.FirstOrDefault(f =>
+                string.Equals(f.Name, "PluginVersion", StringComparison.Ordinal) && f.HasConstant);
+            Assert.NotNull(verField);
+            string? compiledPluginVer = verField!.Constant as string;
+
+            const string ExpectedVersion = "1.2.0";
+            Assert.Equal(ExpectedVersion, pluginVer);
+            Assert.Equal(ExpectedVersion, compiledPluginVer);
+            Assert.Equal(ExpectedVersion, csprojVer);
+            Assert.Equal(ExpectedVersion, manifestVer);
+            Assert.Equal(ExpectedVersion, tomlVer);
         }
 
         private static bool TryExtractStaticFloatFieldValue(TypeDefinition type, string fieldName, out float value)

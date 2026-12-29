@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using ValheimPropHunt.Core;
 
 namespace ValheimPropHunt.Config
@@ -50,7 +51,10 @@ namespace ValheimPropHunt.Config
             ArenaWeatherPreset weatherPreset,
             PropTierFilter tierFilter,
             bool allowHiderJump,
-            bool allowHiderSprint)
+            bool allowHiderSprint,
+            bool possessPropMode = false,
+            bool boobyTrapDecoys = true,
+            float seekerEchoCooldownSeconds = 20f)
         {
             Preset = preset;
             DisplayName = displayName;
@@ -73,6 +77,9 @@ namespace ValheimPropHunt.Config
             TierFilter = tierFilter;
             AllowHiderJump = allowHiderJump;
             AllowHiderSprint = allowHiderSprint;
+            PossessPropMode = possessPropMode;
+            BoobyTrapDecoys = boobyTrapDecoys;
+            SeekerEchoCooldownSeconds = seekerEchoCooldownSeconds;
         }
 
         public RulePreset Preset { get; }
@@ -96,6 +103,9 @@ namespace ValheimPropHunt.Config
         public PropTierFilter TierFilter { get; }
         public bool AllowHiderJump { get; }
         public bool AllowHiderSprint { get; }
+        public bool PossessPropMode { get; }
+        public bool BoobyTrapDecoys { get; }
+        public float SeekerEchoCooldownSeconds { get; }
     }
 
     public static class PropCatalog
@@ -258,7 +268,10 @@ namespace ValheimPropHunt.Config
                         weatherPreset: ArenaWeatherPreset.GoldenSunset,
                         tierFilter: PropTierFilter.All,
                         allowHiderJump: true,
-                        allowHiderSprint: true);
+                        allowHiderSprint: true,
+                        possessPropMode: false,
+                        boobyTrapDecoys: true,
+                        seekerEchoCooldownSeconds: 15f);
 
                 case RulePreset.Hardcore:
                     return new RulePresetValues(
@@ -282,7 +295,10 @@ namespace ValheimPropHunt.Config
                         weatherPreset: ArenaWeatherPreset.MistyFog,
                         tierFilter: PropTierFilter.All,
                         allowHiderJump: false,
-                        allowHiderSprint: true);
+                        allowHiderSprint: true,
+                        possessPropMode: false,
+                        boobyTrapDecoys: false,
+                        seekerEchoCooldownSeconds: 0f);
 
                 case RulePreset.NightHunt:
                     return new RulePresetValues(
@@ -306,7 +322,10 @@ namespace ValheimPropHunt.Config
                         weatherPreset: ArenaWeatherPreset.MidnightTorchlight,
                         tierFilter: PropTierFilter.All,
                         allowHiderJump: true,
-                        allowHiderSprint: true);
+                        allowHiderSprint: true,
+                        possessPropMode: false,
+                        boobyTrapDecoys: true,
+                        seekerEchoCooldownSeconds: 18f);
 
                 case RulePreset.TinyTerror:
                     return new RulePresetValues(
@@ -330,7 +349,10 @@ namespace ValheimPropHunt.Config
                         weatherPreset: ArenaWeatherPreset.ClearNoon,
                         tierFilter: PropTierFilter.SmallOnly,
                         allowHiderJump: true,
-                        allowHiderSprint: true);
+                        allowHiderSprint: true,
+                        possessPropMode: false,
+                        boobyTrapDecoys: true,
+                        seekerEchoCooldownSeconds: 15f);
 
                 case RulePreset.Classic:
                 default:
@@ -355,7 +377,337 @@ namespace ValheimPropHunt.Config
                         weatherPreset: ArenaWeatherPreset.ClearNoon,
                         tierFilter: PropTierFilter.All,
                         allowHiderJump: true,
-                        allowHiderSprint: true);
+                        allowHiderSprint: true,
+                        possessPropMode: false,
+                        boobyTrapDecoys: true,
+                        seekerEchoCooldownSeconds: 20f);
+            }
+        }
+
+        public static string GetModeDescription(MatchMode mode)
+        {
+            switch (mode)
+            {
+                case MatchMode.Standard:
+                    return "Classic Prop Hunt: Hiders disguise as props while Seekers hunt before time expires.";
+                case MatchMode.PracticeHider:
+                    return "Solo Hider sandbox: practice disguises, prop rotation, locking, and escapes.";
+                case MatchMode.PracticeSeeker:
+                    return "Solo Seeker sandbox: hunt moving decoy props across the sky arena.";
+                case MatchMode.Infected:
+                    return "Eliminated Hiders respawn as Seekers until everyone is caught or time runs out.";
+                case MatchMode.PropRoulette:
+                    return "Hiders automatically morph into a random prop on a repeating timer.";
+                case MatchMode.Doppelganger:
+                    return "Extra mimic props clutter the arena and emit phantom taunts to fool Seekers.";
+                case MatchMode.TagSwap:
+                    return "Tagging a Hider swaps roles instead of eliminating — stay a Hider when the clock hits zero.";
+                case MatchMode.FreezeTag:
+                    return "Caught Hiders freeze into statues; teammates can stand nearby to thaw them out.";
+                default:
+                    return "Prop Hunt match mode.";
+            }
+        }
+
+        public static string GetPresetDescription(RulePreset preset)
+        {
+            switch (preset)
+            {
+                case RulePreset.Custom:
+                    return "Custom ruleset modified from a base preset.";
+                case RulePreset.Classic:
+                    return "Balanced Valheim Prop Hunt rules, clear noon skies, and standard timers.";
+                case RulePreset.PartyChaos:
+                    return "Fast swaps, extra decoys & smoke puffs, low whiff penalty, and golden sunset skies.";
+                case RulePreset.Hardcore:
+                    return "Steep whiff penalties, air swings punished, misty fog, no decoys, and no echo pulse.";
+                case RulePreset.NightHunt:
+                    return "Torchlit midnight hunt with extra smoke escapes and atmospheric shadows.";
+                case RulePreset.TinyTerror:
+                    return "Small props only, brisk hunt timer, extra decoys, and frantic chases.";
+                default:
+                    return "Prop Hunt rule preset.";
+            }
+        }
+
+        public static string NormalizeToken(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                return string.Empty;
+            }
+
+            char[] buf = new char[raw.Length];
+            int count = 0;
+            for (int i = 0; i < raw.Length; i++)
+            {
+                char c = raw[i];
+                if (char.IsLetterOrDigit(c))
+                {
+                    buf[count++] = char.ToLowerInvariant(c);
+                }
+            }
+
+            return new string(buf, 0, count);
+        }
+
+        public static bool TryParseBoolValue(string rawValue, bool currentValue, out bool parsed)
+        {
+            if (string.IsNullOrEmpty(rawValue) || string.Equals(rawValue, "toggle", StringComparison.OrdinalIgnoreCase))
+            {
+                parsed = !currentValue;
+                return true;
+            }
+
+            if (string.Equals(rawValue, "true", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(rawValue, "on", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(rawValue, "yes", StringComparison.OrdinalIgnoreCase) ||
+                rawValue == "1")
+            {
+                parsed = true;
+                return true;
+            }
+
+            if (string.Equals(rawValue, "false", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(rawValue, "off", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(rawValue, "no", StringComparison.OrdinalIgnoreCase) ||
+                rawValue == "0")
+            {
+                parsed = false;
+                return true;
+            }
+
+            parsed = currentValue;
+            return false;
+        }
+
+        public static bool TryParseCompetitiveMode(string rawValue, out MatchMode mode)
+        {
+            mode = MatchMode.Standard;
+            if (string.IsNullOrWhiteSpace(rawValue))
+            {
+                return false;
+            }
+
+            if (int.TryParse(rawValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out int num) &&
+                Enum.IsDefined(typeof(MatchMode), num))
+            {
+                MatchMode numericMode = (MatchMode)num;
+                if (numericMode.IsCompetitive())
+                {
+                    mode = numericMode;
+                    return true;
+                }
+                return false;
+            }
+
+            switch (NormalizeToken(rawValue))
+            {
+                case "standard":
+                case "classic":
+                    mode = MatchMode.Standard;
+                    return true;
+                case "infected":
+                case "infection":
+                    mode = MatchMode.Infected;
+                    return true;
+                case "proproulette":
+                case "roulette":
+                    mode = MatchMode.PropRoulette;
+                    return true;
+                case "doppelganger":
+                case "mimic":
+                case "mimics":
+                    mode = MatchMode.Doppelganger;
+                    return true;
+                case "tagswap":
+                case "swap":
+                case "tag":
+                    mode = MatchMode.TagSwap;
+                    return true;
+                case "freezetag":
+                case "freeze":
+                    mode = MatchMode.FreezeTag;
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        public static bool TryParseWeatherPreset(string rawValue, out ArenaWeatherPreset preset)
+        {
+            preset = ArenaWeatherPreset.ClearNoon;
+            if (string.IsNullOrWhiteSpace(rawValue))
+            {
+                return false;
+            }
+
+            if (int.TryParse(rawValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out int num) &&
+                Enum.IsDefined(typeof(ArenaWeatherPreset), num))
+            {
+                preset = (ArenaWeatherPreset)num;
+                return true;
+            }
+
+            switch (NormalizeToken(rawValue))
+            {
+                case "clearnoon":
+                case "clear":
+                case "noon":
+                case "day":
+                    preset = ArenaWeatherPreset.ClearNoon;
+                    return true;
+                case "goldensunset":
+                case "sunset":
+                case "dusk":
+                    preset = ArenaWeatherPreset.GoldenSunset;
+                    return true;
+                case "midnighttorchlight":
+                case "midnight":
+                case "night":
+                case "torchlight":
+                    preset = ArenaWeatherPreset.MidnightTorchlight;
+                    return true;
+                case "mistyfog":
+                case "misty":
+                case "fog":
+                    preset = ArenaWeatherPreset.MistyFog;
+                    return true;
+                case "thunderstorm":
+                case "thunder":
+                case "storm":
+                    preset = ArenaWeatherPreset.Thunderstorm;
+                    return true;
+                case "blizzard":
+                case "snow":
+                case "snowstorm":
+                    preset = ArenaWeatherPreset.Blizzard;
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        public static bool TryParseTierFilter(string rawValue, out PropTierFilter filter)
+        {
+            filter = PropTierFilter.All;
+            if (string.IsNullOrWhiteSpace(rawValue))
+            {
+                return false;
+            }
+
+            if (int.TryParse(rawValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out int num) &&
+                Enum.IsDefined(typeof(PropTierFilter), num))
+            {
+                filter = (PropTierFilter)num;
+                return true;
+            }
+
+            switch (NormalizeToken(rawValue))
+            {
+                case "all":
+                    filter = PropTierFilter.All;
+                    return true;
+                case "smallonly":
+                case "small":
+                    filter = PropTierFilter.SmallOnly;
+                    return true;
+                case "mediumonly":
+                case "medium":
+                    filter = PropTierFilter.MediumOnly;
+                    return true;
+                case "largeonly":
+                case "large":
+                    filter = PropTierFilter.LargeOnly;
+                    return true;
+                case "smallandmedium":
+                case "smallmedium":
+                    filter = PropTierFilter.SmallAndMedium;
+                    return true;
+                case "mediumandlarge":
+                case "mediumlarge":
+                    filter = PropTierFilter.MediumAndLarge;
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        public static bool TryParseLoadoutMode(string rawValue, out SeekerLoadoutMode mode)
+        {
+            mode = SeekerLoadoutMode.MatchKitSelector;
+            if (string.IsNullOrWhiteSpace(rawValue))
+            {
+                return false;
+            }
+
+            if (int.TryParse(rawValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out int num) &&
+                Enum.IsDefined(typeof(SeekerLoadoutMode), num))
+            {
+                mode = (SeekerLoadoutMode)num;
+                return true;
+            }
+
+            switch (NormalizeToken(rawValue))
+            {
+                case "matchkitselector":
+                case "matchkits":
+                case "kits":
+                case "kit":
+                    mode = SeekerLoadoutMode.MatchKitSelector;
+                    return true;
+                case "survivalgearnormalized":
+                case "survivalgear":
+                case "survival":
+                case "gear":
+                    mode = SeekerLoadoutMode.SurvivalGearNormalized;
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        public static bool TryParseRulePreset(string rawValue, out RulePreset preset)
+        {
+            preset = RulePreset.Classic;
+            if (string.IsNullOrWhiteSpace(rawValue))
+            {
+                return false;
+            }
+
+            if (int.TryParse(rawValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out int num) &&
+                num != (int)RulePreset.Custom &&
+                Enum.IsDefined(typeof(RulePreset), num))
+            {
+                preset = (RulePreset)num;
+                return true;
+            }
+
+            switch (NormalizeToken(rawValue))
+            {
+                case "classic":
+                case "default":
+                    preset = RulePreset.Classic;
+                    return true;
+                case "partychaos":
+                case "party":
+                case "chaos":
+                    preset = RulePreset.PartyChaos;
+                    return true;
+                case "hardcore":
+                case "hc":
+                    preset = RulePreset.Hardcore;
+                    return true;
+                case "nighthunt":
+                case "night":
+                    preset = RulePreset.NightHunt;
+                    return true;
+                case "tinyterror":
+                case "tiny":
+                    preset = RulePreset.TinyTerror;
+                    return true;
+                default:
+                    return false;
             }
         }
 

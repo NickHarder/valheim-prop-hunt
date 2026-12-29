@@ -189,9 +189,9 @@ namespace ValheimPropHunt.Arena
 
         public static Vector3 GetConfiguredArenaOrigin()
         {
-            float x = PropHuntConfig.ArenaCenterX != null ? PropHuntConfig.ArenaCenterX.Value : 0f;
+            float x = PropHuntConfig.ArenaCenterX != null ? PropHuntConfig.ArenaCenterX.Value : 4096f;
             float y = PropHuntConfig.ArenaAltitudeY != null ? Mathf.Max(5500f, PropHuntConfig.ArenaAltitudeY.Value) : 5600f;
-            float z = PropHuntConfig.ArenaCenterZ != null ? PropHuntConfig.ArenaCenterZ.Value : 0f;
+            float z = PropHuntConfig.ArenaCenterZ != null ? PropHuntConfig.ArenaCenterZ.Value : 4096f;
             return new Vector3(x, y, z);
         }
 
@@ -720,7 +720,8 @@ namespace ValheimPropHunt.Arena
                 ZdoArenaCleaner.DestroyTrackedZdos(ActiveServerArenaZdoIds);
                 ActiveServerArenaZdoIds.Clear();
             }
-            else if (_activeArenaInstanceId != 0)
+
+            if (_activeArenaInstanceId != 0)
             {
                 ZdoArenaCleaner.CleanupArena(_activeArenaInstanceId, center, ArenaCleanupRadius);
             }
@@ -835,6 +836,28 @@ namespace ValheimPropHunt.Arena
                 : (PropHuntState.HiderSpawnPos.sqrMagnitude > 1f ? PropHuntState.HiderSpawnPos : origin + Vector3.up * 1.5f);
 
             CharacterSnapshotService.WarpPlayerImmediate(local, returnPos, local.transform.rotation);
+
+            bool applyOobPenalty =
+                PropHuntState.CurrentPhase == PropHuntPhase.ActiveHunt &&
+                role == PlayerRole.Hider &&
+                PropHuntState.IsAlive(local) &&
+                (PropHuntState.CurrentMode == MatchMode.TagSwap || PropHuntState.CurrentMode == MatchMode.FreezeTag) &&
+                !PropHuntState.IsPlayerPetrified(local);
+
+            if (applyOobPenalty)
+            {
+                float currentHp = local.GetHealth();
+                float penalizedHp = currentHp > 5f ? Mathf.Max(5f, currentHp - 15f) : currentHp;
+                local.SetHealth(penalizedHp);
+                local.Message(
+                    MessageHud.MessageType.Center,
+                    "Out of bounds! Returned to spawn (-15 HP penalty).",
+                    0,
+                    null,
+                    false);
+                return;
+            }
+
             local.Message(MessageHud.MessageType.TopLeft, "Out of bounds! Returned to arena.", 0, null, false);
         }
 
@@ -883,6 +906,38 @@ namespace ValheimPropHunt.Arena
                 }
             }
 
+            int vfxTotal = 0;
+            var missingVfx = new List<string>();
+            if (PropCatalog.VerifiedVfxPrefabs != null)
+            {
+                for (int i = 0; i < PropCatalog.VerifiedVfxPrefabs.Count; i++)
+                {
+                    string prefabName = PropCatalog.VerifiedVfxPrefabs[i];
+                    vfxTotal++;
+                    if (ZNetScene.instance.GetPrefab(prefabName) == null)
+                    {
+                        missingVfx.Add(prefabName);
+                    }
+                }
+            }
+
+            int weaponTotal = 0;
+            var missingWeapons = new List<string>();
+            if (PropCatalog.VerifiedWeaponAndUtilityPrefabs != null)
+            {
+                for (int i = 0; i < PropCatalog.VerifiedWeaponAndUtilityPrefabs.Count; i++)
+                {
+                    string prefabName = PropCatalog.VerifiedWeaponAndUtilityPrefabs[i];
+                    weaponTotal++;
+                    bool found = (ObjectDB.instance != null && ObjectDB.instance.GetItemPrefab(prefabName) != null) ||
+                                 ZNetScene.instance.GetPrefab(prefabName) != null;
+                    if (!found)
+                    {
+                        missingWeapons.Add(prefabName);
+                    }
+                }
+            }
+
             int blueprintsChecked = 0;
             var missingBlueprintPrefabs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var blueprintErrors = new List<string>();
@@ -908,17 +963,72 @@ namespace ValheimPropHunt.Arena
                 }
             }
 
+            int customBlueprintsTotal = 0;
+            int customBlueprintsChecked = 0;
+            var missingCustomBlueprintPrefabs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var customBlueprintErrors = new List<string>();
+
+            try
+            {
+                if (Directory.Exists(CustomArenasDirectory))
+                {
+                    string[] customFiles = Directory.GetFiles(CustomArenasDirectory, "*.blueprint", SearchOption.TopDirectoryOnly);
+                    Array.Sort(customFiles, StringComparer.OrdinalIgnoreCase);
+                    customBlueprintsTotal = customFiles.Length;
+
+                    for (int i = 0; i < customFiles.Length; i++)
+                    {
+                        string filePath = customFiles[i];
+                        string arenaName = Path.GetFileNameWithoutExtension(filePath);
+                        try
+                        {
+                            BlueprintDefinition def = LoadCachedFileBlueprint(filePath);
+                            if (def == null)
+                            {
+                                customBlueprintErrors.Add($"{arenaName}(null)");
+                                continue;
+                            }
+
+                            customBlueprintsChecked++;
+                            for (int p = 0; p < def.Pieces.Count; p++)
+                            {
+                                string prefabName = def.Pieces[p].Prefab;
+                                if (ZNetScene.instance.GetPrefab(prefabName) == null)
+                                {
+                                    missingCustomBlueprintPrefabs.Add($"{arenaName}:{prefabName}");
+                                }
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            customBlueprintErrors.Add($"{arenaName}({ex.GetType().Name})");
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                customBlueprintErrors.Add($"CustomDir({ex.GetType().Name})");
+            }
+
             var sb = new StringBuilder();
             sb.Append($"Prefab Audit: Catalog {PropCatalog.DefaultProps.Count - missingCatalog.Count}/{PropCatalog.DefaultProps.Count} OK, ");
             sb.Append($"Structural {structuralTotal - missingStructural.Count}/{structuralTotal} OK, ");
             sb.Append($"Taunts {tauntTotal - missingTaunts.Count}/{tauntTotal} OK, ");
-            sb.Append($"Blueprints {blueprintsChecked}/{BuiltInArenaNames.Length} checked");
+            sb.Append($"VFX {vfxTotal - missingVfx.Count}/{vfxTotal} OK, ");
+            sb.Append($"Weapons {weaponTotal - missingWeapons.Count}/{weaponTotal} OK, ");
+            sb.Append($"Blueprints {blueprintsChecked}/{BuiltInArenaNames.Length} checked, ");
+            sb.Append($"CustomBlueprints {customBlueprintsChecked}/{customBlueprintsTotal} checked");
 
             if (missingCatalog.Count == 0 &&
                 missingStructural.Count == 0 &&
                 missingTaunts.Count == 0 &&
+                missingVfx.Count == 0 &&
+                missingWeapons.Count == 0 &&
                 missingBlueprintPrefabs.Count == 0 &&
-                blueprintErrors.Count == 0)
+                blueprintErrors.Count == 0 &&
+                missingCustomBlueprintPrefabs.Count == 0 &&
+                customBlueprintErrors.Count == 0)
             {
                 sb.Append(" — PASS (0 missing prefabs).");
             }
@@ -946,6 +1056,20 @@ namespace ValheimPropHunt.Arena
                     sb.Append(']');
                 }
 
+                if (missingVfx.Count > 0)
+                {
+                    sb.Append(" VFX=[");
+                    sb.Append(string.Join(", ", missingVfx));
+                    sb.Append(']');
+                }
+
+                if (missingWeapons.Count > 0)
+                {
+                    sb.Append(" Weapons=[");
+                    sb.Append(string.Join(", ", missingWeapons));
+                    sb.Append(']');
+                }
+
                 if (missingBlueprintPrefabs.Count > 0)
                 {
                     sb.Append(" Blueprints=[");
@@ -957,6 +1081,20 @@ namespace ValheimPropHunt.Arena
                 {
                     sb.Append(" LoadErrors=[");
                     sb.Append(string.Join(", ", blueprintErrors));
+                    sb.Append(']');
+                }
+
+                if (missingCustomBlueprintPrefabs.Count > 0)
+                {
+                    sb.Append(" CustomBlueprints=[");
+                    sb.Append(string.Join(", ", missingCustomBlueprintPrefabs));
+                    sb.Append(']');
+                }
+
+                if (customBlueprintErrors.Count > 0)
+                {
+                    sb.Append(" CustomErrors=[");
+                    sb.Append(string.Join(", ", customBlueprintErrors));
                     sb.Append(']');
                 }
             }
@@ -1563,7 +1701,9 @@ namespace ValheimPropHunt.Arena
         {
             private static bool Prefix(WearNTear __instance)
             {
-                if (__instance != null && __instance.transform.position.y >= PropHuntState.SkyArenaMinAltitudeY)
+                if (PropHuntState.IsInMatch &&
+                    __instance != null &&
+                    __instance.transform.position.y >= PropHuntState.SkyArenaMinAltitudeY)
                 {
                     return false;
                 }
@@ -1626,7 +1766,9 @@ namespace ValheimPropHunt.Arena
         {
             private static bool Prefix(StaticPhysics __instance)
             {
-                return !(__instance != null && __instance.transform.position.y >= PropHuntState.SkyArenaMinAltitudeY);
+                return !(PropHuntState.IsInMatch &&
+                         __instance != null &&
+                         __instance.transform.position.y >= PropHuntState.SkyArenaMinAltitudeY);
             }
         }
 
@@ -1635,7 +1777,9 @@ namespace ValheimPropHunt.Arena
         {
             private static bool Prefix(Plant __instance)
             {
-                return !(__instance != null && __instance.transform.position.y >= PropHuntState.SkyArenaMinAltitudeY);
+                return !(PropHuntState.IsInMatch &&
+                         __instance != null &&
+                         __instance.transform.position.y >= PropHuntState.SkyArenaMinAltitudeY);
             }
         }
 
@@ -1644,7 +1788,9 @@ namespace ValheimPropHunt.Arena
         {
             private static bool Prefix(SmokeSpawner __instance)
             {
-                return !(__instance != null && __instance.transform.position.y >= PropHuntState.SkyArenaMinAltitudeY);
+                return !(PropHuntState.IsInMatch &&
+                         __instance != null &&
+                         __instance.transform.position.y >= PropHuntState.SkyArenaMinAltitudeY);
             }
         }
     }

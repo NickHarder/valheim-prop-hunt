@@ -8,6 +8,7 @@ Validates:
   packaging/manifest.json, and packaging/thunderstore.toml (--verify-versions)
 - packaging/icon.png is a valid 256x256 PNG
 - README.md exists and is non-empty
+- CHANGELOG.md exists and is non-empty
 - src/ValheimPropHunt/bin/Release/net48/ValheimPropHunt.dll exists and is non-empty
 
 Outputs:
@@ -144,6 +145,7 @@ def package_thunderstore(
     manifest_path = repo_root / "packaging" / "manifest.json"
     icon_path = repo_root / "packaging" / "icon.png"
     readme_path = repo_root / "README.md"
+    changelog_path = repo_root / "CHANGELOG.md"
     if dll_path is None:
         dll_path = (
             repo_root
@@ -163,6 +165,7 @@ def package_thunderstore(
 
     validate_icon_png(icon_path)
     validate_non_empty_file(readme_path, "README.md")
+    validate_non_empty_file(changelog_path, "CHANGELOG.md")
     validate_non_empty_file(dll_path, "Release ValheimPropHunt.dll")
 
     dist_dir = repo_root / "dist"
@@ -177,6 +180,7 @@ def package_thunderstore(
         (manifest_path, "manifest.json"),
         (icon_path, "icon.png"),
         (readme_path, "README.md"),
+        (changelog_path, "CHANGELOG.md"),
         (dll_path, "plugins/ValheimPropHunt/ValheimPropHunt.dll"),
     ]
 

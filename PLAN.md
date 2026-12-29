@@ -566,3 +566,15 @@ While a match is active (or inside the sky arena `Y >= 5000f`), Prefix and cance
    - Upgraded `PropHuntMenuPanel` to a 2-tab `680x580` Valheim woodpanel (`Play & Loadout` + admin-gated `Rules & Mutators`) and updated `PropHuntHud` with dynamic weapon/whiff/utility cooldown readouts, `PreHide` `[1-4]` kit selector, and mode indicators.
 4. **Six Competitive Game Modes (`Core/MatchEnums.cs`, `Match/MatchSessionEngine.cs`, `Match/MatchStateMachine.cs`, `Combat/SpectatorDeathPatches.cs`)**:
    - Implemented `Standard`, `Infected` (`+15s` conversion bonus), `PropRoulette` (timed bounds-checked auto-morphs via `PH_ModeEvent`), `Doppelganger` (extra arena mimics + 15s mimic taunts + 25s Hider decoy recharges), `TagSwap` (zero-Spectator instant role reversal on tag), and `FreezeTag` (1 HP petrification immunity + 3m/2s cooperative teammate rescue with 50% HP restore, speed burst, and *Team Savior* superlative).
+
+---
+
+## v1.2.0 Architecture & Hardening Summary
+
+`v1.2.0` hardens multiplayer security, solo/bot replayability, tactical depth, and cross-mod coexistence across the codebase:
+
+- **Sync Protocol v6 & Dual-Mod Coexistence**: Upgraded `PH_ConfigSync` to protocol v6 (syncing `ActiveRulePreset` + `Custom` detection, AI bot counts, Echo Recon, Booby-Trap Decoys, and Possess Prop mutator flags). Shifted the default sky-arena origin to `(4096, 5600, 4096)` so 2D `ZoneSystem.GetZone` stays isolated from `(0, 0)` world spawn and `ValheimTTT`, backed by a shared `AppDomain` active-match mutex preventing concurrent minigame conflicts.
+- **AI Seeker Bots (`PropHuntBotController`) & Solo Arcade Target Hunt**: Added server-driven AI Seeker bots (`/ph bots <0-4>`) with patrol/investigate/chase loops, automatic solo AI Seeker spawning, and fleeing-mimic Arcade Target Hunt scoring with `S` / `A` / `B` / `C` ranks.
+- **Tactical Mechanics (`[R]` Echo Recon, Booby-Trap Decoys, Possess Prop)**: Added Seeker `[R]` Echo Recon Pulse for directional recon pings, upgraded Hider `[X]` Decoy Clones into armed booby traps when struck, and added the Possess Prop swap-in-place mutator.
+- **3-Tab `[F4]` Menu & Late-Joiner `/ph spectate`**: Expanded `PropHuntMenuPanel` to a 3-tab woodpanel (`[1]`/`[2]`/`[3]` tab hotkeys + Guide tab) with dynamic mode/preset descriptions, arena-aware Practice launch, and safe timestamped Base Capture naming. Added `/ph spectate` with full survival isolation for late joiners, `SurvivalScore` (*Tiny Daredevil* award + `Pts` scoreboard column), cumulative `TagSwap` hold-time tracking, per-player atomic crash-recovery snapshots, `HarpoonTether` throw/lock-break fixes, hover-snipe stealth hardening, and `ColliderRadiusHint` wiring.
+- **Expanded `Mono.Cecil` Static Security & Valheim 1.0 Audits**: Added automated `Mono.Cecil` invariants asserting `IsFromAuthoritativeServer` sender validation on all 11 client RPC handlers and zero calls to `ZNet.IsDedicated()` (enforcing `ZNet.instance.IsServer()` across listen and dedicated servers).

@@ -51,34 +51,68 @@ namespace ValheimPropHunt.Camera
         private static readonly List<WeakReference<Player>> TrackedPlayers = new List<WeakReference<Player>>();
         private static readonly object SyncLock = new object();
 
+        public static (float radius, float height) ComputeClampedDimensions(Bounds localBounds)
+        {
+            return ComputeClampedDimensions(localBounds, 0f);
+        }
+
+        public static (float radius, float height) ComputeClampedDimensions(Bounds localBounds, float radiusHint)
+        {
+            float computedRadius = Mathf.Max(localBounds.extents.x, localBounds.extents.z);
+            if (radiusHint > 0f)
+            {
+                computedRadius = Mathf.Max(computedRadius, radiusHint);
+            }
+
+            float radius = Mathf.Clamp(computedRadius, MinRadius, MaxRadius);
+            float height = Mathf.Clamp(localBounds.size.y, MinHeight, MaxHeight);
+            height = Mathf.Max(height, radius * 2f);
+            height = Mathf.Clamp(height, MinHeight, MaxHeight);
+            return (radius, height);
+        }
+
         public static void ComputeClampedDimensions(
             GameObject propVisualHolder,
             float scaleHint,
             out float radius,
             out float height)
         {
+            ComputeClampedDimensions(propVisualHolder, scaleHint, 0f, out radius, out height);
+        }
+
+        public static void ComputeClampedDimensions(
+            GameObject propVisualHolder,
+            float scaleHint,
+            float radiusHint,
+            out float radius,
+            out float height)
+        {
             if (TryComputeLocalRendererBounds(propVisualHolder, out Bounds localBounds))
             {
-                float maxExtentXZ = Mathf.Max(localBounds.extents.x, localBounds.extents.z);
-                radius = Mathf.Clamp(maxExtentXZ, MinRadius, MaxRadius);
-                height = Mathf.Clamp(localBounds.size.y, MinHeight, MaxHeight);
+                (radius, height) = ComputeClampedDimensions(localBounds, radiusHint);
             }
             else
             {
                 float safeHint = scaleHint > 0.05f ? scaleHint : 1.0f;
-                radius = Mathf.Clamp(safeHint * 0.40f, MinRadius, MaxRadius);
-                height = Mathf.Clamp(safeHint, MinHeight, MaxHeight);
-            }
+                float computedRadius = safeHint * 0.40f;
+                if (radiusHint > 0f)
+                {
+                    computedRadius = Mathf.Max(computedRadius, radiusHint);
+                }
 
-            height = Mathf.Max(height, radius * 2f);
-            height = Mathf.Clamp(height, MinHeight, MaxHeight);
+                radius = Mathf.Clamp(computedRadius, MinRadius, MaxRadius);
+                height = Mathf.Clamp(safeHint, MinHeight, MaxHeight);
+                height = Mathf.Max(height, radius * 2f);
+                height = Mathf.Clamp(height, MinHeight, MaxHeight);
+            }
         }
 
         public static bool CanFitPropBounds(
             Player player,
             GameObject propVisualHolder,
             float scaleHint,
-            out Vector3 safePosition)
+            out Vector3 safePosition,
+            float radiusHint = 0f)
         {
             safePosition = player != null ? player.transform.position : Vector3.zero;
             if (player == null)
@@ -86,12 +120,36 @@ namespace ValheimPropHunt.Camera
                 return false;
             }
 
-            ComputeClampedDimensions(propVisualHolder, scaleHint, out float radius, out float height);
+            return CanFitPropBoundsAt(
+                player,
+                player.transform.position,
+                propVisualHolder,
+                scaleHint,
+                out safePosition,
+                radiusHint,
+                null);
+        }
 
-            Vector3 basePos = player.transform.position;
-            float testRadius = radius * 0.90f;
-            float p0OffsetY = radius + 0.06f;
-            float p1OffsetY = Mathf.Max(radius + 0.07f, height - radius);
+        public static bool CanFitPropBoundsAt(
+            Player player,
+            Vector3 basePos,
+            GameObject propVisualHolder,
+            float scaleHint,
+            out Vector3 safePosition,
+            float radiusHint = 0f,
+            Transform ignoreTransform = null)
+        {
+            safePosition = basePos;
+            if (player == null)
+            {
+                return false;
+            }
+
+            ComputeClampedDimensions(propVisualHolder, scaleHint, radiusHint, out float radius, out float height);
+
+            float testRadius = radius * 0.98f;
+            float p0OffsetY = radius + 0.05f;
+            float p1OffsetY = Mathf.Max(p0OffsetY + 0.01f, height - radius);
 
             for (int i = 0; i < FitCandidateOffsets.Length; i++)
             {
@@ -111,7 +169,9 @@ namespace ValheimPropHunt.Camera
                 for (int j = 0; j < hitCount; j++)
                 {
                     Collider col = OverlapBuffer[j];
-                    if (col == null || col.transform.IsChildOf(player.transform))
+                    if (col == null ||
+                        col.transform.IsChildOf(player.transform) ||
+                        (ignoreTransform != null && col.transform.IsChildOf(ignoreTransform)))
                     {
                         continue;
                     }
@@ -130,7 +190,11 @@ namespace ValheimPropHunt.Camera
             return false;
         }
 
-        public static void ApplyPropCollider(Player player, GameObject propVisualHolder, float scaleHint)
+        public static void ApplyPropCollider(
+            Player player,
+            GameObject propVisualHolder,
+            float scaleHint,
+            float radiusHint = 0f)
         {
             if (player == null)
             {
@@ -154,7 +218,7 @@ namespace ValheimPropHunt.Camera
                 TrackPlayer(player);
             }
 
-            ComputeClampedDimensions(propVisualHolder, scaleHint, out float radius, out float height);
+            ComputeClampedDimensions(propVisualHolder, scaleHint, radiusHint, out float radius, out float height);
 
             capsule.radius = radius;
             capsule.height = height;

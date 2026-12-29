@@ -11,6 +11,8 @@ namespace ValheimPropHunt.Core
         public const float SkyArenaMinAltitudeY = 5450f;
         public const int DecoyTagPractice = 1;
         public const int DecoyTagHiderClone = 2;
+        private const string CrossModActiveGamemodeKey = "ValheimPartyMods.ActiveGamemode";
+        private const string CrossModPropHuntToken = "PropHunt";
 
         public static readonly int HashRole = "ph_role".GetStableHashCode();
         public static readonly int HashDisguiseHash = "ph_disguiseHash".GetStableHashCode();
@@ -55,12 +57,44 @@ namespace ValheimPropHunt.Core
         public static float FreezeRescueProgress01 { get; set; }
         public static IReadOnlyList<string> ServerAvailableArenas { get; set; } = Array.Empty<string>();
         public static string LobbySelectedArena { get; set; } = string.Empty;
+        public static bool IsLocalSpectatingLateJoin { get; set; }
+
+        public static void SetCrossModActiveFlag(bool active)
+        {
+            if (active)
+            {
+                AppDomain.CurrentDomain.SetData(CrossModActiveGamemodeKey, CrossModPropHuntToken);
+            }
+            else
+            {
+                string current = AppDomain.CurrentDomain.GetData(CrossModActiveGamemodeKey) as string;
+                if (string.Equals(current, CrossModPropHuntToken, StringComparison.Ordinal))
+                {
+                    AppDomain.CurrentDomain.SetData(CrossModActiveGamemodeKey, null);
+                }
+            }
+        }
+
+        public static bool IsOtherPartyModActive(out string otherMod)
+        {
+            string current = AppDomain.CurrentDomain.GetData(CrossModActiveGamemodeKey) as string;
+            if (!string.IsNullOrWhiteSpace(current) &&
+                !string.Equals(current, CrossModPropHuntToken, StringComparison.Ordinal))
+            {
+                otherMod = current;
+                return true;
+            }
+
+            otherMod = string.Empty;
+            return false;
+        }
 
         public static bool IsInMatch => CurrentPhase != PropHuntPhase.Lobby;
         public static bool IsRoundActive => CurrentPhase == PropHuntPhase.PreHide || CurrentPhase == PropHuntPhase.ActiveHunt;
         public static bool IsActiveHunt => CurrentPhase == PropHuntPhase.ActiveHunt;
         public static bool IsHuntOverdrive => CurrentPhase == PropHuntPhase.ActiveHunt && OverdriveWindowSec > 0f && PhaseRemainingSec > 0f && PhaseRemainingSec <= OverdriveWindowSec;
 
+        public static PlayerRole LocalRole => Player.m_localPlayer != null ? GetRole(Player.m_localPlayer) : PlayerRole.None;
         public static bool IsLocalParticipant => IsInMatch && Player.m_localPlayer != null && GetRole(Player.m_localPlayer) != PlayerRole.None;
         public static bool IsLocalDisguised => Player.m_localPlayer != null && IsDisguised(Player.m_localPlayer);
         public static bool IsLocalHider => Player.m_localPlayer != null && GetRole(Player.m_localPlayer) == PlayerRole.Hider;
@@ -368,6 +402,8 @@ namespace ValheimPropHunt.Core
             FreezeRescueProgress01 = 0f;
             LastWinningTeam = WinningTeam.Draw;
             LastRoundSummary = string.Empty;
+            IsLocalSpectatingLateJoin = false;
+            SetCrossModActiveFlag(false);
             SyncedRolesByPlayerId.Clear();
 
             Player local = Player.m_localPlayer;

@@ -47,12 +47,53 @@ namespace ValheimPropHunt.Match
         private static PlayerSnapshot _localSnapshot;
         private static Coroutine _warpHoldCoroutine;
         private static bool _suppressWarpHold;
+        private static string _activeRecoveryCachePath;
 
         public static bool HasActiveSnapshot => _localSnapshot != null;
         public static bool HasSavedInventory => _localSnapshot != null && _localSnapshot.InventoryData != null && _localSnapshot.InventoryData.Length > 0;
+        public static bool IsWarpHoldActive => _warpHoldCoroutine != null;
 
-        private static string RecoveryCachePath =>
+        private static string LegacyRecoveryCachePath =>
             Path.Combine(BepInEx.Paths.CachePath, "ValheimPropHunt_snapshot.json");
+
+        internal static string BuildSafeSnapshotKey(string playerName, long playerId)
+        {
+            string raw = playerName ?? string.Empty;
+            var chars = new char[Math.Min(raw.Length, 32)];
+            int len = 0;
+            for (int i = 0; i < raw.Length && len < chars.Length; i++)
+            {
+                char c = raw[i];
+                if ((c >= 'a' && c <= 'z') ||
+                    (c >= 'A' && c <= 'Z') ||
+                    (c >= '0' && c <= '9') ||
+                    c == '-' ||
+                    c == '_')
+                {
+                    chars[len++] = c;
+                }
+                else
+                {
+                    chars[len++] = '_';
+                }
+            }
+
+            string sanitized = new string(chars, 0, len).Trim('_');
+            if (string.IsNullOrEmpty(sanitized))
+            {
+                sanitized = "viking";
+            }
+
+            return playerId != 0L
+                ? sanitized + "_" + playerId.ToString(CultureInfo.InvariantCulture)
+                : sanitized;
+        }
+
+        private static string GetRecoveryCachePath(string playerName, long playerId)
+        {
+            string safeKey = BuildSafeSnapshotKey(playerName, playerId);
+            return Path.Combine(BepInEx.Paths.CachePath, $"ValheimPropHunt_snapshot_{safeKey}.json");
+        }
 
         public static void CaptureLocalSnapshot(Player player)
         {
@@ -145,6 +186,16 @@ namespace ValheimPropHunt.Match
 
                 seman.RemoveAllStatusEffects(true);
             }
+
+            // Unequip survival gear immediately after snapshot capture so cape/armor/trinket
+            // passives (e.g. Feather Cape slow-fall, set bonuses) never leak into sky-arena rounds.
+            player.UnequipAllItems();
+            if (seman != null)
+            {
+                seman.RemoveAllStatusEffects(true);
+            }
+
+            player.UpdateEquipmentStatusEffects();
 
             _localSnapshot = snap;
             TryWriteRecoveryCache(_localSnapshot);
@@ -270,6 +321,53 @@ namespace ValheimPropHunt.Match
 
         public static void RestoreLocalSnapshot(Player player)
         {
+            RestoreLocalSnapshotInternal(player, deleteRecoveryCache: true);
+        }
+
+        public static void RestoreAndSaveOnDisconnect(Player player)
+        {
+            if (!HasActiveSnapshot || player == null)
+            {
+                return;
+            }
+
+            CancelWarpHold();
+            _suppressWarpHold = true;
+            try
+            {
+                DisguiseVisualController.ClearAllDisguises();
+                PropColliderController.RestoreAllColliders();
+                SpectatorDeathPatches.ExitAllSpectators();
+                PropOrbitCameraPatches.ResetOrbit();
+                PropOrbitCameraPatches.ReleaseAllBodyLocks();
+                HoverSpoofPatches.ClearAllSpoofProxies();
+
+                RestoreLocalSnapshotInternal(player, deleteRecoveryCache: false);
+                ForcedPvpPatches.ResetPvpLock();
+
+                if (Game.instance != null)
+                {
+                    StatNormalizationPatches.BypassSaveBlock = true;
+                    try
+                    {
+                        Game.instance.SavePlayerProfile(false, false);
+                    }
+                    finally
+                    {
+                        StatNormalizationPatches.BypassSaveBlock = false;
+                    }
+                }
+
+                ClearSnapshot();
+            }
+            finally
+            {
+                _suppressWarpHold = false;
+            }
+        }
+
+        private static void RestoreLocalSnapshotInternal(Player player, bool deleteRecoveryCache)
+        {
             if (player == null || _localSnapshot == null)
             {
                 return;
@@ -304,38 +402,44 @@ namespace ValheimPropHunt.Match
             player.SetMaxEitr(Mathf.Max(0f, snap.MaxEitr), false);
             player.m_eitr = Mathf.Clamp(snap.Eitr, 0f, Mathf.Max(0f, player.GetMaxEitr()));
 
-            RestoreInventoryFromSnapshot(player, snap);
-
             SEMan seman = player.GetSEMan();
             if (seman != null)
             {
                 seman.RemoveAllStatusEffects(true);
-                if (snap.StatusEffects != null)
-                {
-                    for (int i = 0; i < snap.StatusEffects.Count; i++)
-                    {
-                        SavedStatusEffect saved = snap.StatusEffects[i];
-                        if (saved.NameHash == 0 || saved.RemainingTime <= 0f)
-                        {
-                            continue;
-                        }
+            }
 
-                        StatusEffect restored = seman.AddStatusEffect(
-                            saved.NameHash,
-                            resetTime: false,
-                            itemLevel: 0,
-                            skillLevel: 0f,
-                            variant: 0);
-                        if (restored != null && restored.m_ttl > 0f)
-                        {
-                            restored.m_time = Mathf.Clamp(restored.m_ttl - saved.RemainingTime, 0f, restored.m_ttl);
-                        }
+            RestoreInventoryFromSnapshot(player, snap);
+
+            if (seman != null && snap.StatusEffects != null)
+            {
+                for (int i = 0; i < snap.StatusEffects.Count; i++)
+                {
+                    SavedStatusEffect saved = snap.StatusEffects[i];
+                    if (saved.NameHash == 0 || saved.RemainingTime <= 0f)
+                    {
+                        continue;
+                    }
+
+                    StatusEffect restored = seman.AddStatusEffect(
+                        saved.NameHash,
+                        resetTime: false,
+                        itemLevel: 0,
+                        skillLevel: 0f,
+                        variant: 0);
+                    if (restored != null && restored.m_ttl > 0f)
+                    {
+                        restored.m_time = Mathf.Clamp(restored.m_ttl - saved.RemainingTime, 0f, restored.m_ttl);
                     }
                 }
             }
 
+            player.UpdateEquipmentStatusEffects();
+
             WarpPlayerImmediate(player, snap.Position, snap.Rotation);
-            ClearSnapshot();
+            if (deleteRecoveryCache)
+            {
+                ClearSnapshot();
+            }
         }
 
         private static void RestoreInventoryFromSnapshot(Player player, PlayerSnapshot snap)
@@ -407,8 +511,21 @@ namespace ValheimPropHunt.Match
 
         public static void ClearSnapshot()
         {
+            string cachedPath = _activeRecoveryCachePath;
+            PlayerSnapshot prev = _localSnapshot;
             _localSnapshot = null;
-            TryDeleteRecoveryCache();
+            _activeRecoveryCachePath = null;
+
+            if (!string.IsNullOrEmpty(cachedPath))
+            {
+                TryDeleteRecoveryCacheFile(cachedPath);
+            }
+            else if (prev != null)
+            {
+                TryDeleteRecoveryCacheFile(GetRecoveryCachePath(prev.PlayerName, prev.PlayerId));
+            }
+
+            TryDeleteRecoveryCacheFile(LegacyRecoveryCachePath);
         }
 
         private static string BuildItemFallbackKey(ItemDrop.ItemData item)
@@ -442,24 +559,7 @@ namespace ValheimPropHunt.Match
                 Player local = Player.m_localPlayer;
                 if (local != null && HasActiveSnapshot)
                 {
-                    _suppressWarpHold = true;
-                    try
-                    {
-                        DisguiseVisualController.ClearAllDisguises();
-                        PropColliderController.RestoreAllColliders();
-                        SpectatorDeathPatches.ExitAllSpectators();
-                        PropOrbitCameraPatches.ResetOrbit();
-                        PropOrbitCameraPatches.ReleaseAllBodyLocks();
-                        HoverSpoofPatches.ClearAllSpoofProxies();
-
-                        RestoreLocalSnapshot(local);
-                        ForcedPvpPatches.ResetPvpLock();
-                    }
-                    finally
-                    {
-                        _suppressWarpHold = false;
-                    }
-
+                    RestoreAndSaveOnDisconnect(local);
                     StatNormalizationPatches.BypassSaveBlock = true;
                     _didBypassSaveBlock = true;
                 }
@@ -487,45 +587,74 @@ namespace ValheimPropHunt.Match
 
             try
             {
-                if (File.Exists(RecoveryCachePath))
+                string playerCachePath = GetRecoveryCachePath(__instance.GetPlayerName(), __instance.GetPlayerID());
+                string matchedPath = null;
+                PlayerSnapshot recovered = null;
+
+                if (File.Exists(playerCachePath))
                 {
-                    string raw = File.ReadAllText(RecoveryCachePath);
-                    if (TryParseRecoveryCache(raw, out PlayerSnapshot recovered) &&
-                        recovered.PlayerId == __instance.GetPlayerID() &&
-                        (recovered.WorldUid == 0L || recovered.WorldUid == currentWorldUid))
+                    string raw = File.ReadAllText(playerCachePath);
+                    if (TryDeserializeRecoverySnapshotFromJson(raw, out PlayerSnapshot parsed) &&
+                        parsed.PlayerId == __instance.GetPlayerID() &&
+                        (parsed.WorldUid == 0L || parsed.WorldUid == currentWorldUid))
                     {
-                        ForcedPvpPatches.EnsureLocalPvp(recovered.PvpEnabled);
-
-                        if (recovered.MaxHealth > 0f)
-                        {
-                            __instance.SetMaxHealth(recovered.MaxHealth);
-                        }
-
-                        if (recovered.Health > 0f)
-                        {
-                            __instance.SetHealth(Mathf.Clamp(recovered.Health, 1f, Mathf.Max(1f, __instance.GetMaxHealth())));
-                        }
-
-                        if (recovered.MaxStamina > 0f)
-                        {
-                            __instance.SetMaxStamina(recovered.MaxStamina, false);
-                            __instance.m_stamina = Mathf.Clamp(recovered.Stamina, 0f, Mathf.Max(0f, __instance.GetMaxStamina()));
-                        }
-
-                        if (recovered.MaxEitr > 0f)
-                        {
-                            __instance.SetMaxEitr(recovered.MaxEitr, false);
-                            __instance.m_eitr = Mathf.Clamp(recovered.Eitr, 0f, Mathf.Max(0f, __instance.GetMaxEitr()));
-                        }
-
-                        RestoreInventoryFromSnapshot(__instance, recovered);
-
-                        WarpPlayerImmediate(__instance, recovered.Position, recovered.Rotation);
-                        TryDeleteRecoveryCache();
-                        Jotunn.Logger.LogInfo(
-                            $"[CharacterSnapshotService] Recovered orphaned pre-match snapshot at {recovered.Position}.");
-                        return;
+                        recovered = parsed;
+                        matchedPath = playerCachePath;
                     }
+                }
+
+                if (recovered == null && File.Exists(LegacyRecoveryCachePath))
+                {
+                    string raw = File.ReadAllText(LegacyRecoveryCachePath);
+                    if (TryDeserializeRecoverySnapshotFromJson(raw, out PlayerSnapshot parsed) &&
+                        parsed.PlayerId == __instance.GetPlayerID() &&
+                        (parsed.WorldUid == 0L || parsed.WorldUid == currentWorldUid))
+                    {
+                        recovered = parsed;
+                        matchedPath = LegacyRecoveryCachePath;
+                    }
+                }
+
+                if (recovered != null)
+                {
+                    ForcedPvpPatches.EnsureLocalPvp(recovered.PvpEnabled);
+
+                    if (recovered.MaxHealth > 0f)
+                    {
+                        __instance.SetMaxHealth(recovered.MaxHealth);
+                    }
+
+                    if (recovered.Health > 0f)
+                    {
+                        __instance.SetHealth(Mathf.Clamp(recovered.Health, 1f, Mathf.Max(1f, __instance.GetMaxHealth())));
+                    }
+
+                    if (recovered.MaxStamina > 0f)
+                    {
+                        __instance.SetMaxStamina(recovered.MaxStamina, false);
+                        __instance.m_stamina = Mathf.Clamp(recovered.Stamina, 0f, Mathf.Max(0f, __instance.GetMaxStamina()));
+                    }
+
+                    if (recovered.MaxEitr > 0f)
+                    {
+                        __instance.SetMaxEitr(recovered.MaxEitr, false);
+                        __instance.m_eitr = Mathf.Clamp(recovered.Eitr, 0f, Mathf.Max(0f, __instance.GetMaxEitr()));
+                    }
+
+                    SEMan seman = __instance.GetSEMan();
+                    if (seman != null)
+                    {
+                        seman.RemoveAllStatusEffects(true);
+                    }
+
+                    RestoreInventoryFromSnapshot(__instance, recovered);
+                    __instance.UpdateEquipmentStatusEffects();
+
+                    WarpPlayerImmediate(__instance, recovered.Position, recovered.Rotation);
+                    TryDeleteRecoveryCacheFile(matchedPath);
+                    Jotunn.Logger.LogInfo(
+                        $"[CharacterSnapshotService] Recovered orphaned pre-match snapshot at {recovered.Position}.");
+                    return;
                 }
             }
             catch (Exception ex)
@@ -577,50 +706,43 @@ namespace ValheimPropHunt.Match
             }
         }
 
-        private static void TryWriteRecoveryCache(PlayerSnapshot snap)
+        internal static string SerializeRecoverySnapshotToJson(PlayerSnapshot snap)
         {
-            try
+            if (snap == null)
             {
-                string dir = Path.GetDirectoryName(RecoveryCachePath);
-                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
-                {
-                    Directory.CreateDirectory(dir);
-                }
-
-                string invBase64 = snap.InventoryData != null && snap.InventoryData.Length > 0
-                    ? Convert.ToBase64String(snap.InventoryData)
-                    : string.Empty;
-
-                string json = string.Format(
-                    CultureInfo.InvariantCulture,
-                    "{{\"worldUid\":{0},\"playerId\":{1},\"x\":{2:F3},\"y\":{3:F3},\"z\":{4:F3},\"qx\":{5:F5},\"qy\":{6:F5},\"qz\":{7:F5},\"qw\":{8:F5},\"hp\":{9:F2},\"maxHp\":{10:F2},\"stam\":{11:F2},\"maxStam\":{12:F2},\"eitr\":{13:F2},\"maxEitr\":{14:F2},\"pvp\":{15},\"inventoryBase64\":\"{16}\"}}",
-                    snap.WorldUid,
-                    snap.PlayerId,
-                    snap.Position.x,
-                    snap.Position.y,
-                    snap.Position.z,
-                    snap.Rotation.x,
-                    snap.Rotation.y,
-                    snap.Rotation.z,
-                    snap.Rotation.w,
-                    snap.Health,
-                    snap.MaxHealth,
-                    snap.Stamina,
-                    snap.MaxStamina,
-                    snap.Eitr,
-                    snap.MaxEitr,
-                    snap.PvpEnabled ? "true" : "false",
-                    invBase64);
-
-                File.WriteAllText(RecoveryCachePath, json);
+                return string.Empty;
             }
-            catch (Exception ex)
-            {
-                Jotunn.Logger.LogWarning($"[CharacterSnapshotService] Unable to write snapshot recovery cache: {ex.Message}");
-            }
+
+            string invBase64 = snap.InventoryData != null && snap.InventoryData.Length > 0
+                ? Convert.ToBase64String(snap.InventoryData)
+                : string.Empty;
+            string escapedName = EscapeJsonString(snap.PlayerName ?? string.Empty);
+
+            return string.Format(
+                CultureInfo.InvariantCulture,
+                "{{\"worldUid\":{0},\"playerId\":{1},\"playerName\":\"{2}\",\"x\":{3:F3},\"y\":{4:F3},\"z\":{5:F3},\"qx\":{6:F5},\"qy\":{7:F5},\"qz\":{8:F5},\"qw\":{9:F5},\"hp\":{10:F2},\"maxHp\":{11:F2},\"stam\":{12:F2},\"maxStam\":{13:F2},\"eitr\":{14:F2},\"maxEitr\":{15:F2},\"pvp\":{16},\"publicRefPos\":{17},\"inventoryBase64\":\"{18}\"}}",
+                snap.WorldUid,
+                snap.PlayerId,
+                escapedName,
+                snap.Position.x,
+                snap.Position.y,
+                snap.Position.z,
+                snap.Rotation.x,
+                snap.Rotation.y,
+                snap.Rotation.z,
+                snap.Rotation.w,
+                snap.Health,
+                snap.MaxHealth,
+                snap.Stamina,
+                snap.MaxStamina,
+                snap.Eitr,
+                snap.MaxEitr,
+                snap.PvpEnabled ? "true" : "false",
+                snap.PublicRefPosition ? "true" : "false",
+                invBase64);
         }
 
-        private static bool TryParseRecoveryCache(string json, out PlayerSnapshot snap)
+        internal static bool TryDeserializeRecoverySnapshotFromJson(string json, out PlayerSnapshot snap)
         {
             snap = null;
             if (string.IsNullOrWhiteSpace(json))
@@ -637,6 +759,7 @@ namespace ValheimPropHunt.Match
             }
 
             TryExtractJsonLong(json, "worldUid", out long worldUid);
+            TryExtractJsonString(json, "playerName", out string rawName);
             TryExtractJsonFloat(json, "qx", out float qx);
             TryExtractJsonFloat(json, "qy", out float qy);
             TryExtractJsonFloat(json, "qz", out float qz);
@@ -658,6 +781,7 @@ namespace ValheimPropHunt.Match
             TryExtractJsonFloat(json, "eitr", out float eitr);
             TryExtractJsonFloat(json, "maxEitr", out float maxEitr);
             TryExtractJsonBool(json, "pvp", out bool pvp);
+            TryExtractJsonBool(json, "publicRefPos", out bool publicRefPos);
 
             byte[] inventoryData = null;
             if (TryExtractJsonString(json, "inventoryBase64", out string invBase64) &&
@@ -677,6 +801,7 @@ namespace ValheimPropHunt.Match
             {
                 WorldUid = worldUid,
                 PlayerId = playerId,
+                PlayerName = UnescapeJsonString(rawName ?? string.Empty),
                 Position = new Vector3(x, y, z),
                 Rotation = rot,
                 Health = hp,
@@ -686,16 +811,72 @@ namespace ValheimPropHunt.Match
                 Eitr = eitr,
                 MaxEitr = maxEitr,
                 PvpEnabled = pvp,
+                PublicRefPosition = publicRefPos,
                 InventoryData = inventoryData
             };
 
             return true;
         }
 
+        private static string EscapeJsonString(string value)
+        {
+            if (string.IsNullOrEmpty(value))
+            {
+                return string.Empty;
+            }
+
+            return value
+                .Replace("\\", "\\\\")
+                .Replace("\"", "\\\"")
+                .Replace("\r", " ")
+                .Replace("\n", " ");
+        }
+
+        private static string UnescapeJsonString(string value)
+        {
+            if (string.IsNullOrEmpty(value))
+            {
+                return string.Empty;
+            }
+
+            return value
+                .Replace("\\\"", "\"")
+                .Replace("\\\\", "\\");
+        }
+
+        private static void TryWriteRecoveryCache(PlayerSnapshot snap)
+        {
+            try
+            {
+                string path = GetRecoveryCachePath(snap.PlayerName, snap.PlayerId);
+                string dir = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+                {
+                    Directory.CreateDirectory(dir);
+                }
+
+                string json = SerializeRecoverySnapshotToJson(snap);
+                string tmpPath = path + ".tmp";
+                File.WriteAllText(tmpPath, json);
+
+                if (File.Exists(path))
+                {
+                    File.Delete(path);
+                }
+
+                File.Move(tmpPath, path);
+                _activeRecoveryCachePath = path;
+            }
+            catch (Exception ex)
+            {
+                Jotunn.Logger.LogWarning($"[CharacterSnapshotService] Unable to write snapshot recovery cache: {ex.Message}");
+            }
+        }
+
         private static bool TryExtractJsonString(string json, string key, out string value)
         {
             value = string.Empty;
-            System.Text.RegularExpressions.Match m = Regex.Match(json, $"\"{key}\"\\s*:\\s*\"([^\"]*)\"");
+            System.Text.RegularExpressions.Match m = Regex.Match(json, $"\"{key}\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"");
             if (!m.Success)
             {
                 return false;
@@ -729,13 +910,19 @@ namespace ValheimPropHunt.Match
             return m.Success && bool.TryParse(m.Groups[1].Value, out value);
         }
 
-        private static void TryDeleteRecoveryCache()
+        private static void TryDeleteRecoveryCacheFile(string path)
         {
             try
             {
-                if (File.Exists(RecoveryCachePath))
+                if (!string.IsNullOrEmpty(path) && File.Exists(path))
                 {
-                    File.Delete(RecoveryCachePath);
+                    File.Delete(path);
+                }
+
+                string tmpPath = !string.IsNullOrEmpty(path) ? path + ".tmp" : null;
+                if (!string.IsNullOrEmpty(tmpPath) && File.Exists(tmpPath))
+                {
+                    File.Delete(tmpPath);
                 }
             }
             catch (Exception ex)

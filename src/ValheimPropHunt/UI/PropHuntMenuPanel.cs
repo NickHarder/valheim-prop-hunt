@@ -9,6 +9,7 @@ using ValheimPropHunt.Arena;
 using ValheimPropHunt.Combat;
 using ValheimPropHunt.Config;
 using ValheimPropHunt.Core;
+using ValheimPropHunt.Match;
 
 namespace ValheimPropHunt.UI
 {
@@ -66,9 +67,14 @@ namespace ValheimPropHunt.UI
 
         private static readonly int[] DisguiseSwapPresets = { -1, 0, 1, 2, 3, 5 };
         private static readonly int[] SeekerCountPresets = { 0, 1, 2, 3, 4 };
+        private static readonly int[] BotSeekerCountPresets = { 0, 1, 2, 3, 4 };
         private static readonly int[] HuntTimerPresets = { 120, 180, 240, 300, 360 };
         private static readonly int[] AutoTauntPresets = { 0, 30, 45, 60, 90 };
         private static readonly int[] WhiffPenaltyPresets = { 0, 3, 5, 8, 10 };
+        private static readonly int[] RouletteSecPresets = { 15, 20, 30, 45, 60 };
+        private static readonly int[] MimicCountPresets = { 6, 10, 15, 20, 25, 30 };
+        private static readonly int[] ChargeCountPresets = { 0, 1, 2, 3, 4, 5 };
+        private static readonly int[] EchoCooldownPresets = { 0, 15, 20, 25, 30, 45, 60 };
 
         private static readonly Color HeaderGoldColor = new Color(1.0f, 0.85f, 0.45f, 1f);
         private static readonly Color SectionGoldColor = new Color(0.98f, 0.82f, 0.42f, 1f);
@@ -90,7 +96,6 @@ namespace ValheimPropHunt.UI
         private static bool _isOpen;
         private static bool _isBlockingInput;
         private static int _activeTab;
-        private static int _selectedPresetIndex;
         private static PropHuntPhase _lastObservedPhase = PropHuntPhase.Lobby;
 
         private struct LabelRef
@@ -128,10 +133,12 @@ namespace ValheimPropHunt.UI
         private static GameObject _panelObj;
         private static GameObject _tab0Obj;
         private static GameObject _tab1Obj;
+        private static GameObject _tab2Obj;
 
         private static LabelRef _statusSubtitleText;
         private static LabelRef _tab0ButtonText;
         private static LabelRef _tab1ButtonText;
+        private static LabelRef _tab2ButtonText;
         private static LabelRef _tab0SetupHeaderText;
         private static LabelRef _tab1RulesHeaderText;
 
@@ -145,12 +152,16 @@ namespace ValheimPropHunt.UI
         private static readonly Button[] VoteButtons = new Button[MaxVoteSlots];
         private static readonly LabelRef[] VoteButtonTexts = new LabelRef[MaxVoteSlots];
 
-        // Tab 0 — Admin Match Setup & Actions
+        // Tab 0 — Admin Match Setup & Actions + Late-Join Spectate
         private static LabelRef _lobbyModeText;
         private static LabelRef _lobbyPresetText;
         private static LabelRef _lobbyArenaText;
-        private static readonly List<Button> AdminButtons = new List<Button>(24);
-        private static readonly List<LabelRef> AdminActionStaticLabels = new List<LabelRef>(8);
+        private static LabelRef _lobbyBotsText;
+        private static LabelRef _lobbyDescriptionText;
+        private static Button _spectateButton;
+        private static LabelRef _spectateButtonText;
+        private static readonly List<Button> AdminButtons = new List<Button>(32);
+        private static readonly List<LabelRef> AdminActionStaticLabels = new List<LabelRef>(10);
 
         // Tab 1 — Admin Rules & Mutators
         private static LabelRef _weatherRuleText;
@@ -164,6 +175,16 @@ namespace ValheimPropHunt.UI
         private static LabelRef _autoTauntRuleText;
         private static LabelRef _whiffPenaltyRuleText;
         private static LabelRef _autoChainRuleText;
+        private static LabelRef _rouletteSecRuleText;
+        private static LabelRef _mimicsRuleText;
+        private static LabelRef _decoyChargesRuleText;
+        private static LabelRef _smokeChargesRuleText;
+        private static LabelRef _possessPropRuleText;
+        private static LabelRef _boobyTrapRuleText;
+        private static LabelRef _echoCdRuleText;
+
+        // Tab 2 — Guide & Live Controls
+        private static LabelRef _guideControlsBodyText;
 
         private static readonly List<string> VoteOptions = new List<string>(MaxVoteSlots);
         private static readonly List<int> VoteCounts = new List<int>(MaxVoteSlots);
@@ -172,7 +193,8 @@ namespace ValheimPropHunt.UI
 
         // Reusable StringBuilders (zero GC per frame when clean)
         private static readonly StringBuilder InlineBannerSb = new StringBuilder(192);
-        private static readonly StringBuilder MenuSb = new StringBuilder(192);
+        private static readonly StringBuilder MenuSb = new StringBuilder(384);
+        private static readonly StringBuilder GuideSb = new StringBuilder(640);
         private static int _cachedInlineBannerVersion = -1;
         private static KeyCode _cachedInlineBannerMenuKey = KeyCode.None;
         private static string _cachedInlineBannerLine = string.Empty;
@@ -195,8 +217,11 @@ namespace ValheimPropHunt.UI
 
         private static bool _hasRenderedLobbySetup;
         private static MatchMode _lastRenderedSelectedMode = (MatchMode)(-1);
-        private static int _lastRenderedPresetIndex = -1;
+        private static string _lastRenderedActivePreset;
         private static string _lastRenderedLobbyArena;
+        private static int _lastRenderedBotCount = -1;
+        private static bool _hasRenderedSpectate;
+        private static bool _lastRenderedShowSpectate;
 
         private static bool _hasRenderedRules;
         private static ArenaWeatherPreset _lastRenderedWeather = (ArenaWeatherPreset)(-1);
@@ -210,6 +235,25 @@ namespace ValheimPropHunt.UI
         private static int _lastRenderedAutoTauntSec = -1;
         private static int _lastRenderedWhiffHp = -1;
         private static bool _lastRenderedAutoChain;
+        private static int _lastRenderedRouletteSec = -1;
+        private static int _lastRenderedMimicCount = -1;
+        private static int _lastRenderedDecoyCharges = -1;
+        private static int _lastRenderedSmokeCharges = -1;
+        private static bool _lastRenderedPossessProp;
+        private static bool _lastRenderedBoobyTrap;
+        private static int _lastRenderedEchoCdSec = -1;
+
+        private static bool _hasRenderedGuide;
+        private static KeyCode _lastGuideMenuKey = KeyCode.None;
+        private static KeyCode _lastGuideScoreboardKey = KeyCode.None;
+        private static KeyCode _lastGuideDisguiseKey = KeyCode.None;
+        private static KeyCode _lastGuideRotLeftKey = KeyCode.None;
+        private static KeyCode _lastGuideRotRightKey = KeyCode.None;
+        private static KeyCode _lastGuideLockKey = KeyCode.None;
+        private static KeyCode _lastGuideTauntKey = KeyCode.None;
+        private static KeyCode _lastGuideDecoyKey = KeyCode.None;
+        private static KeyCode _lastGuideSmokeKey = KeyCode.None;
+        private static KeyCode _lastGuideReconKey = KeyCode.None;
 
         private static PropHuntPhase _lastRenderedPhase = (PropHuntPhase)(-1);
         private static string _lastRenderedArena;
@@ -323,7 +367,7 @@ namespace ValheimPropHunt.UI
             if (currentPhase != _lastObservedPhase)
             {
                 _lastObservedPhase = currentPhase;
-                if (_isOpen && currentPhase != PropHuntPhase.RoundEnd)
+                if (_isOpen && currentPhase != PropHuntPhase.RoundEnd && PropHuntState.IsLocalParticipant)
                 {
                     CloseMenu();
                 }
@@ -339,64 +383,84 @@ namespace ValheimPropHunt.UI
                     CloseMenu();
                     return;
                 }
+
+                // Wire [1]/[2]/[3] tab hotkeys and prevent [1]-[4] bleed-through to kit swaps or map votes while menu is open.
+                if (!textBlocked)
+                {
+                    if (IsSlotKeyDown(1))
+                    {
+                        SetActiveTab(0);
+                    }
+                    else if (IsSlotKeyDown(2))
+                    {
+                        SetActiveTab(1);
+                    }
+                    else if (IsSlotKeyDown(3))
+                    {
+                        SetActiveTab(2);
+                    }
+                }
+
+                if (_panelObj != null && _panelObj.activeSelf)
+                {
+                    RefreshDynamicLabels(force: false);
+                }
+
+                return;
             }
             else
             {
                 if (!textBlocked && menuKey != KeyCode.None && Input.GetKeyDown(menuKey))
                 {
                     OpenMenu();
+                    return;
                 }
             }
 
-            // Seeker Pre-Hide blindfold hotkeys [1]..[4] to hot-swap weapon kit immediately.
+            // Seeker Pre-Hide blindfold hotkeys [1]..[4] (Alpha + Keypad) to hot-swap weapon kit immediately.
             if (currentPhase == PropHuntPhase.PreHide &&
                 !textBlocked &&
                 PropHuntState.GetRole(Player.m_localPlayer) == PlayerRole.Seeker)
             {
-                if (Input.GetKeyDown(KeyCode.Alpha1))
+                if (IsSlotKeyDown(1))
                 {
                     SelectLoadout(SeekerLoadoutClass.ScoutBlade);
                 }
-                else if (Input.GetKeyDown(KeyCode.Alpha2))
+                else if (IsSlotKeyDown(2))
                 {
                     SelectLoadout(SeekerLoadoutClass.WardenSword);
                 }
-                else if (Input.GetKeyDown(KeyCode.Alpha3))
+                else if (IsSlotKeyDown(3))
                 {
                     SelectLoadout(SeekerLoadoutClass.BreakerMace);
                 }
-                else if (Input.GetKeyDown(KeyCode.Alpha4))
+                else if (IsSlotKeyDown(4))
                 {
                     SelectLoadout(SeekerLoadoutClass.SweeperPolearm);
                 }
             }
 
-            // Quick map vote hotkeys [1]..[4] during RoundEnd work even when the F4 menu is closed.
+            // Quick map vote hotkeys [1]..[4] (Alpha + Keypad) during RoundEnd work when the F4 menu is closed.
             if (currentPhase == PropHuntPhase.RoundEnd &&
                 VoteOptions.Count > 0 &&
                 !textBlocked)
             {
-                if (Input.GetKeyDown(KeyCode.Alpha1) && VoteOptions.Count >= 1)
+                if (IsSlotKeyDown(1) && VoteOptions.Count >= 1)
                 {
                     SelectMapVote(0);
                 }
-                else if (Input.GetKeyDown(KeyCode.Alpha2) && VoteOptions.Count >= 2)
+                else if (IsSlotKeyDown(2) && VoteOptions.Count >= 2)
                 {
                     SelectMapVote(1);
                 }
-                else if (Input.GetKeyDown(KeyCode.Alpha3) && VoteOptions.Count >= 3)
+                else if (IsSlotKeyDown(3) && VoteOptions.Count >= 3)
                 {
                     SelectMapVote(2);
                 }
-                else if (Input.GetKeyDown(KeyCode.Alpha4) && VoteOptions.Count >= 4)
+                else if (IsSlotKeyDown(4) && VoteOptions.Count >= 4)
                 {
                     SelectMapVote(3);
                 }
-            }
-
-            if (_isOpen && _panelObj != null && _panelObj.activeSelf)
-            {
-                RefreshDynamicLabels(force: false);
             }
         }
 
@@ -528,12 +592,29 @@ namespace ValheimPropHunt.UI
 
         private static void SetActiveTab(int tabIndex)
         {
-            int clamped = tabIndex == 1 ? 1 : 0;
+            int clamped = Mathf.Clamp(tabIndex, 0, 2);
             _activeTab = clamped;
             ApplyActiveTabVisibility(force: true);
             if (_isOpen && _panelObj != null && _panelObj.activeSelf)
             {
                 RefreshDynamicLabels(force: false);
+            }
+        }
+
+        private static bool IsSlotKeyDown(int slot)
+        {
+            switch (slot)
+            {
+                case 1:
+                    return Input.GetKeyDown(KeyCode.Alpha1) || Input.GetKeyDown(KeyCode.Keypad1);
+                case 2:
+                    return Input.GetKeyDown(KeyCode.Alpha2) || Input.GetKeyDown(KeyCode.Keypad2);
+                case 3:
+                    return Input.GetKeyDown(KeyCode.Alpha3) || Input.GetKeyDown(KeyCode.Keypad3);
+                case 4:
+                    return Input.GetKeyDown(KeyCode.Alpha4) || Input.GetKeyDown(KeyCode.Keypad4);
+                default:
+                    return false;
             }
         }
 
@@ -628,8 +709,8 @@ namespace ValheimPropHunt.UI
                 center,
                 center,
                 Vector2.zero,
-                680f,
-                580f,
+                740f,
+                650f,
                 false);
 
             if (_panelObj == null)
@@ -650,9 +731,9 @@ namespace ValheimPropHunt.UI
                 "HeaderTitle",
                 "VALHEIM PROP HUNT — LOBBY & RULES",
                 _panelObj.transform,
-                new Vector2(-22f, 256f),
-                540f,
-                28f,
+                new Vector2(-22f, 294f),
+                620f,
+                26f,
                 font,
                 18,
                 HeaderGoldColor,
@@ -662,9 +743,9 @@ namespace ValheimPropHunt.UI
                 "CloseButton",
                 "X",
                 _panelObj.transform,
-                new Vector2(294f, 256f),
+                new Vector2(326f, 294f),
                 36f,
-                28f,
+                26f,
                 15,
                 CloseMenu);
 
@@ -672,23 +753,23 @@ namespace ValheimPropHunt.UI
                 "StatusSubtitle",
                 string.Empty,
                 _panelObj.transform,
-                new Vector2(0f, 230f),
-                620f,
+                new Vector2(0f, 268f),
+                680f,
                 20f,
                 font,
                 12,
                 SubtitleColor,
                 TextAnchor.MiddleCenter);
 
-            // Tab Switcher (always interactive)
+            // 3-Tab Switcher (always interactive)
             Button tab0Btn = CreateMenuButton(
                 "TabPlayLoadoutButton",
                 "[1] Play & Loadout",
                 _panelObj.transform,
-                new Vector2(-158f, 198f),
-                304f,
+                new Vector2(-230f, 236f),
+                220f,
                 30f,
-                14,
+                13,
                 () => SetActiveTab(0));
             _tab0ButtonText = ExtractLabelRef(tab0Btn != null ? tab0Btn.gameObject : null);
 
@@ -696,26 +777,39 @@ namespace ValheimPropHunt.UI
                 "TabRulesMutatorsButton",
                 "[2] Rules & Mutators",
                 _panelObj.transform,
-                new Vector2(158f, 198f),
-                304f,
+                new Vector2(0f, 236f),
+                220f,
                 30f,
-                14,
+                13,
                 () => SetActiveTab(1));
             _tab1ButtonText = ExtractLabelRef(tab1Btn != null ? tab1Btn.gameObject : null);
+
+            Button tab2Btn = CreateMenuButton(
+                "TabGuideControlsButton",
+                "[3] Guide & Controls",
+                _panelObj.transform,
+                new Vector2(230f, 236f),
+                220f,
+                30f,
+                13,
+                () => SetActiveTab(2));
+            _tab2ButtonText = ExtractLabelRef(tab2Btn != null ? tab2Btn.gameObject : null);
 
             // Tab containers created via new GameObject (zero Object.Instantiate)
             _tab0Obj = CreateTabContainer("Tab0PlayLoadout", _panelObj.transform);
             _tab1Obj = CreateTabContainer("Tab1RulesMutators", _panelObj.transform);
+            _tab2Obj = CreateTabContainer("Tab2GuideControls", _panelObj.transform);
 
             BuildTab0Gui(font);
             BuildTab1Gui(font);
+            BuildTab2Gui(font);
 
             CreateMenuLabel(
                 "FooterHint",
                 "Host/admin rules are validated by server authority and synced to all players.",
                 _panelObj.transform,
-                new Vector2(0f, -258f),
-                620f,
+                new Vector2(0f, -296f),
+                680f,
                 20f,
                 font,
                 11,
@@ -737,7 +831,7 @@ namespace ValheimPropHunt.UI
             rt.anchorMax = new Vector2(0.5f, 0.5f);
             rt.pivot = new Vector2(0.5f, 0.5f);
             rt.anchoredPosition = Vector2.zero;
-            rt.sizeDelta = new Vector2(680f, 580f);
+            rt.sizeDelta = new Vector2(740f, 650f);
             return go;
         }
 
@@ -750,20 +844,20 @@ namespace ValheimPropHunt.UI
                 "KitSectionHeader",
                 "SEEKER WEAPON KIT & UTILITY  (Client Preference — [1]-[4] during Pre-Hide)",
                 root,
-                new Vector2(0f, 166f),
-                616f,
-                20f,
+                new Vector2(0f, 202f),
+                680f,
+                18f,
                 font,
-                13,
+                12,
                 SectionGoldColor,
                 TextAnchor.MiddleLeft);
 
             Vector2[] kitPositions =
             {
-                new Vector2(-157f, 134f),
-                new Vector2(157f, 134f),
-                new Vector2(-157f, 94f),
-                new Vector2(157f, 94f)
+                new Vector2(-173f, 168f),
+                new Vector2(173f, 168f),
+                new Vector2(-173f, 126f),
+                new Vector2(173f, 126f)
             };
 
             for (int i = 0; i < KitCount; i++)
@@ -774,9 +868,9 @@ namespace ValheimPropHunt.UI
                     string.Empty,
                     root,
                     kitPositions[i],
-                    302f,
-                    34f,
-                    13,
+                    334f,
+                    36f,
+                    12,
                     () => SelectLoadout(capturedClass));
                 KitButtons[i] = btn;
                 KitButtonTexts[i] = ExtractLabelRef(btn != null ? btn.gameObject : null);
@@ -784,11 +878,11 @@ namespace ValheimPropHunt.UI
 
             _utilityButton = CreateMenuButton(
                 "SeekerUtilityButton",
-                "Utility: Frost Tag Bow (12s)",
+                "Utility [2]: Frost Tag Bow (12s)",
                 root,
-                new Vector2(0f, 54f),
-                616f,
-                32f,
+                new Vector2(0f, 84f),
+                680f,
+                30f,
                 13,
                 OnToggleUtilityClicked);
             _utilityButtonText = ExtractLabelRef(_utilityButton != null ? _utilityButton.gameObject : null);
@@ -798,20 +892,20 @@ namespace ValheimPropHunt.UI
                 "MapVoteSectionHeader",
                 "NEXT MAP VOTE  (Hotkeys [1]-[4] during Round End)",
                 root,
-                new Vector2(0f, 20f),
-                616f,
-                20f,
+                new Vector2(0f, 52f),
+                680f,
+                18f,
                 font,
-                13,
+                12,
                 SectionGoldColor,
                 TextAnchor.MiddleLeft);
 
             Vector2[] votePositions =
             {
-                new Vector2(-157f, -10f),
-                new Vector2(157f, -10f),
-                new Vector2(-157f, -46f),
-                new Vector2(157f, -46f)
+                new Vector2(-173f, 24f),
+                new Vector2(173f, 24f),
+                new Vector2(-173f, -10f),
+                new Vector2(173f, -10f)
             };
 
             for (int i = 0; i < MaxVoteSlots; i++)
@@ -822,9 +916,9 @@ namespace ValheimPropHunt.UI
                     $"[{i + 1}] —",
                     root,
                     votePositions[i],
-                    302f,
-                    32f,
-                    13,
+                    334f,
+                    28f,
+                    12,
                     () => SelectMapVote(capturedIndex));
 
                 VoteButtons[i] = btn;
@@ -836,11 +930,11 @@ namespace ValheimPropHunt.UI
                 "LobbySetupSectionHeader",
                 "LOBBY MATCH SETUP & QUICK ACTIONS",
                 root,
-                new Vector2(0f, -82f),
-                616f,
-                20f,
+                new Vector2(0f, -42f),
+                680f,
+                18f,
                 font,
-                13,
+                12,
                 SectionGoldColor,
                 TextAnchor.MiddleLeft);
 
@@ -848,10 +942,10 @@ namespace ValheimPropHunt.UI
                 "LobbyModeButton",
                 "Mode: Standard",
                 root,
-                new Vector2(-209f, -114f),
-                198f,
-                32f,
-                13,
+                new Vector2(-250f, -74f),
+                180f,
+                30f,
+                12,
                 OnCycleMatchModeClicked,
                 trackStaticLabel: false);
             _lobbyModeText = ExtractLabelRef(modeBtn != null ? modeBtn.gameObject : null);
@@ -860,10 +954,10 @@ namespace ValheimPropHunt.UI
                 "LobbyPresetButton",
                 "Preset: Classic",
                 root,
-                new Vector2(0f, -114f),
-                198f,
-                32f,
-                13,
+                new Vector2(-70f, -74f),
+                168f,
+                30f,
+                12,
                 OnCycleRulePresetClicked,
                 trackStaticLabel: false);
             _lobbyPresetText = ExtractLabelRef(presetBtn != null ? presetBtn.gameObject : null);
@@ -872,20 +966,46 @@ namespace ValheimPropHunt.UI
                 "LobbyArenaButton",
                 "Arena: Auto-Rotation",
                 root,
-                new Vector2(209f, -114f),
-                198f,
-                32f,
-                13,
+                new Vector2(110f, -74f),
+                180f,
+                30f,
+                12,
                 OnCycleLobbyArenaClicked,
                 trackStaticLabel: false);
             _lobbyArenaText = ExtractLabelRef(arenaBtn != null ? arenaBtn.gameObject : null);
+
+            Button botsBtn = CreateAdminButton(
+                "LobbyBotsButton",
+                "Bots: 0",
+                root,
+                new Vector2(273f, -74f),
+                134f,
+                30f,
+                12,
+                OnCycleBotSeekersClicked,
+                trackStaticLabel: false);
+            _lobbyBotsText = ExtractLabelRef(botsBtn != null ? botsBtn.gameObject : null);
+
+            _lobbyDescriptionText = CreateMenuLabel(
+                "LobbyModePresetDescription",
+                string.Empty,
+                root,
+                new Vector2(0f, -106f),
+                680f,
+                26f,
+                font,
+                11,
+                SubtitleColor,
+                TextAnchor.MiddleCenter,
+                bestFit: true,
+                minFontSize: 9);
 
             CreateAdminButton(
                 "ActionStartMatchButton",
                 "Start Match",
                 root,
-                new Vector2(-209f, -154f),
-                198f,
+                new Vector2(-230f, -144f),
+                220f,
                 34f,
                 14,
                 OnStartMatchClicked,
@@ -895,45 +1015,64 @@ namespace ValheimPropHunt.UI
                 "ActionPracticeHiderButton",
                 "Practice Hider",
                 root,
-                new Vector2(0f, -154f),
-                198f,
+                new Vector2(0f, -144f),
+                220f,
                 34f,
                 14,
-                () => RequestHostCommand("practice hider", closeAfter: true),
+                OnPracticeHiderClicked,
                 trackStaticLabel: true);
 
             CreateAdminButton(
                 "ActionPracticeSeekerButton",
                 "Practice Seeker",
                 root,
-                new Vector2(209f, -154f),
-                198f,
+                new Vector2(230f, -144f),
+                220f,
                 34f,
                 14,
-                () => RequestHostCommand("practice seeker", closeAfter: true),
+                OnPracticeSeekerClicked,
                 trackStaticLabel: true);
 
             CreateAdminButton(
                 "ActionCaptureBaseButton",
                 "Capture Base (28m)",
                 root,
-                new Vector2(-157f, -194f),
-                302f,
+                new Vector2(-173f, -186f),
+                334f,
                 34f,
-                14,
-                () => RequestHostCommand("capture 28 CapturedBase", closeAfter: true),
+                13,
+                OnCaptureBaseClicked,
                 trackStaticLabel: true);
 
             CreateAdminButton(
                 "ActionStopMatchButton",
                 "Stop Match",
                 root,
-                new Vector2(157f, -194f),
-                302f,
+                new Vector2(173f, -186f),
+                334f,
                 34f,
-                14,
+                13,
                 () => RequestHostCommand("stop", closeAfter: true),
                 trackStaticLabel: true);
+
+            _spectateButton = CreateMenuButton(
+                "ActionSpectateActiveRoundButton",
+                "Spectate Active Round  (Join as Observer)",
+                root,
+                new Vector2(0f, -234f),
+                680f,
+                36f,
+                14,
+                OnSpectateActiveRoundClicked);
+            _spectateButtonText = ExtractLabelRef(_spectateButton != null ? _spectateButton.gameObject : null);
+            if (_spectateButtonText.IsValid)
+            {
+                _spectateButtonText.SetColor(SelectedGoldTextColor);
+            }
+            if (_spectateButton != null)
+            {
+                _spectateButton.gameObject.SetActive(false);
+            }
         }
 
         private static void BuildTab1Gui(Font font)
@@ -944,11 +1083,11 @@ namespace ValheimPropHunt.UI
                 "RulesTabSectionHeader",
                 "SERVER RULES & MUTATORS  (Click to cycle & sync)",
                 root,
-                new Vector2(0f, 164f),
-                616f,
-                22f,
+                new Vector2(0f, 202f),
+                680f,
+                20f,
                 font,
-                14,
+                13,
                 SectionGoldColor,
                 TextAnchor.MiddleLeft);
 
@@ -957,10 +1096,10 @@ namespace ValheimPropHunt.UI
                 "RuleWeatherButton",
                 "Weather: ClearNoon",
                 root,
-                new Vector2(-157f, 122f),
-                302f,
-                36f,
-                13,
+                new Vector2(-230f, 160f),
+                220f,
+                34f,
+                12,
                 OnCycleWeatherClicked,
                 trackStaticLabel: false);
             _weatherRuleText = ExtractLabelRef(weatherBtn != null ? weatherBtn.gameObject : null);
@@ -969,48 +1108,47 @@ namespace ValheimPropHunt.UI
                 "RuleTierFilterButton",
                 "Prop Tiers: All",
                 root,
-                new Vector2(157f, 122f),
-                302f,
-                36f,
-                13,
+                new Vector2(0f, 160f),
+                220f,
+                34f,
+                12,
                 OnCycleTierFilterClicked,
                 trackStaticLabel: false);
             _tierFilterRuleText = ExtractLabelRef(tierFilterBtn != null ? tierFilterBtn.gameObject : null);
 
-            // Row 2
             Button maxSwapsBtn = CreateAdminButton(
                 "RuleMaxSwapsButton",
                 "Disguise Swaps: Unlimited",
                 root,
-                new Vector2(-157f, 76f),
-                302f,
-                36f,
-                13,
+                new Vector2(230f, 160f),
+                220f,
+                34f,
+                12,
                 OnCycleDisguiseSwapsClicked,
                 trackStaticLabel: false);
             _maxSwapsRuleText = ExtractLabelRef(maxSwapsBtn != null ? maxSwapsBtn.gameObject : null);
 
+            // Row 2
             Button seekersBtn = CreateAdminButton(
                 "RuleSeekersButton",
                 "Seekers: Auto",
                 root,
-                new Vector2(157f, 76f),
-                302f,
-                36f,
-                13,
+                new Vector2(-230f, 116f),
+                220f,
+                34f,
+                12,
                 OnCycleSeekersOverrideClicked,
                 trackStaticLabel: false);
             _seekersRuleText = ExtractLabelRef(seekersBtn != null ? seekersBtn.gameObject : null);
 
-            // Row 3
             Button loadoutModeBtn = CreateAdminButton(
                 "RuleLoadoutModeButton",
                 "Seeker Kits: Match Kits",
                 root,
-                new Vector2(-157f, 30f),
-                302f,
-                36f,
-                13,
+                new Vector2(0f, 116f),
+                220f,
+                34f,
+                12,
                 OnToggleLoadoutModeClicked,
                 trackStaticLabel: false);
             _loadoutModeRuleText = ExtractLabelRef(loadoutModeBtn != null ? loadoutModeBtn.gameObject : null);
@@ -1019,23 +1157,23 @@ namespace ValheimPropHunt.UI
                 "RuleHuntTimerButton",
                 "Hunt Timer: 240s",
                 root,
-                new Vector2(157f, 30f),
-                302f,
-                36f,
-                13,
+                new Vector2(230f, 116f),
+                220f,
+                34f,
+                12,
                 OnCycleHuntTimerClicked,
                 trackStaticLabel: false);
             _huntTimerRuleText = ExtractLabelRef(huntBtn != null ? huntBtn.gameObject : null);
 
-            // Row 4
+            // Row 3
             Button hiderJumpBtn = CreateAdminButton(
                 "RuleHiderJumpButton",
                 "Hider Jump: ON",
                 root,
-                new Vector2(-157f, -16f),
-                302f,
-                36f,
-                13,
+                new Vector2(-230f, 72f),
+                220f,
+                34f,
+                12,
                 () => RequestHostCommand("set hiderjump toggle", closeAfter: false),
                 trackStaticLabel: false);
             _hiderJumpRuleText = ExtractLabelRef(hiderJumpBtn != null ? hiderJumpBtn.gameObject : null);
@@ -1044,59 +1182,145 @@ namespace ValheimPropHunt.UI
                 "RuleHiderSprintButton",
                 "Hider Sprint: ON",
                 root,
-                new Vector2(157f, -16f),
-                302f,
-                36f,
-                13,
+                new Vector2(0f, 72f),
+                220f,
+                34f,
+                12,
                 () => RequestHostCommand("set hidersprint toggle", closeAfter: false),
                 trackStaticLabel: false);
             _hiderSprintRuleText = ExtractLabelRef(hiderSprintBtn != null ? hiderSprintBtn.gameObject : null);
 
-            // Row 5
             Button autoTauntBtn = CreateAdminButton(
                 "RuleAutoTauntButton",
                 "Auto-Taunt: 60s",
                 root,
-                new Vector2(-157f, -62f),
-                302f,
-                36f,
-                13,
+                new Vector2(230f, 72f),
+                220f,
+                34f,
+                12,
                 OnCycleAutoTauntClicked,
                 trackStaticLabel: false);
             _autoTauntRuleText = ExtractLabelRef(autoTauntBtn != null ? autoTauntBtn.gameObject : null);
 
+            // Row 4
             Button whiffBtn = CreateAdminButton(
                 "RuleWhiffPenaltyButton",
                 "Whiff Penalty: 5 HP",
                 root,
-                new Vector2(157f, -62f),
-                302f,
-                36f,
-                13,
+                new Vector2(-230f, 28f),
+                220f,
+                34f,
+                12,
                 OnCycleWhiffPenaltyClicked,
                 trackStaticLabel: false);
             _whiffPenaltyRuleText = ExtractLabelRef(whiffBtn != null ? whiffBtn.gameObject : null);
 
-            // Row 6
             Button autoChainBtn = CreateAdminButton(
                 "RuleAutoChainButton",
                 "Auto-Chain: OFF",
                 root,
-                new Vector2(-157f, -108f),
-                302f,
-                36f,
-                13,
+                new Vector2(0f, 28f),
+                220f,
+                34f,
+                12,
                 () => RequestHostCommand("set autochain toggle", closeAfter: false),
                 trackStaticLabel: false);
             _autoChainRuleText = ExtractLabelRef(autoChainBtn != null ? autoChainBtn.gameObject : null);
 
+            Button rouletteSecBtn = CreateAdminButton(
+                "RuleRouletteSecButton",
+                "Roulette Sec: 30s",
+                root,
+                new Vector2(230f, 28f),
+                220f,
+                34f,
+                12,
+                OnCycleRouletteSecClicked,
+                trackStaticLabel: false);
+            _rouletteSecRuleText = ExtractLabelRef(rouletteSecBtn != null ? rouletteSecBtn.gameObject : null);
+
+            // Row 5
+            Button mimicsBtn = CreateAdminButton(
+                "RuleMimicsButton",
+                "Doppelganger Mimics: 15",
+                root,
+                new Vector2(-230f, -16f),
+                220f,
+                34f,
+                12,
+                OnCycleMimicCountClicked,
+                trackStaticLabel: false);
+            _mimicsRuleText = ExtractLabelRef(mimicsBtn != null ? mimicsBtn.gameObject : null);
+
+            Button decoyChargesBtn = CreateAdminButton(
+                "RuleDecoyChargesButton",
+                "Decoy Charges: 1",
+                root,
+                new Vector2(0f, -16f),
+                220f,
+                34f,
+                12,
+                OnCycleDecoyChargesClicked,
+                trackStaticLabel: false);
+            _decoyChargesRuleText = ExtractLabelRef(decoyChargesBtn != null ? decoyChargesBtn.gameObject : null);
+
+            Button smokeChargesBtn = CreateAdminButton(
+                "RuleSmokeChargesButton",
+                "Smoke Charges: 1",
+                root,
+                new Vector2(230f, -16f),
+                220f,
+                34f,
+                12,
+                OnCycleSmokeChargesClicked,
+                trackStaticLabel: false);
+            _smokeChargesRuleText = ExtractLabelRef(smokeChargesBtn != null ? smokeChargesBtn.gameObject : null);
+
+            // Row 6
+            Button possessPropBtn = CreateAdminButton(
+                "RulePossessPropButton",
+                "Possess Prop: OFF",
+                root,
+                new Vector2(-230f, -60f),
+                220f,
+                34f,
+                12,
+                () => RequestHostCommand("set possessprop toggle", closeAfter: false),
+                trackStaticLabel: false);
+            _possessPropRuleText = ExtractLabelRef(possessPropBtn != null ? possessPropBtn.gameObject : null);
+
+            Button boobyTrapBtn = CreateAdminButton(
+                "RuleBoobyTrapButton",
+                "Booby-Trap Decoys: OFF",
+                root,
+                new Vector2(0f, -60f),
+                220f,
+                34f,
+                12,
+                () => RequestHostCommand("set boobytrap toggle", closeAfter: false),
+                trackStaticLabel: false);
+            _boobyTrapRuleText = ExtractLabelRef(boobyTrapBtn != null ? boobyTrapBtn.gameObject : null);
+
+            Button echoCdBtn = CreateAdminButton(
+                "RuleEchoPulseCdButton",
+                "Echo Pulse CD: 25s",
+                root,
+                new Vector2(230f, -60f),
+                220f,
+                34f,
+                12,
+                OnCycleEchoCooldownClicked,
+                trackStaticLabel: false);
+            _echoCdRuleText = ExtractLabelRef(echoCdBtn != null ? echoCdBtn.gameObject : null);
+
+            // Row 7
             CreateAdminButton(
                 "RuleReloadCfgButton",
-                "Reload .cfg",
+                "Reload .cfg from Disk",
                 root,
-                new Vector2(157f, -108f),
-                302f,
-                36f,
+                new Vector2(0f, -108f),
+                280f,
+                34f,
                 13,
                 () => RequestHostCommand("reload", closeAfter: false),
                 trackStaticLabel: true);
@@ -1105,13 +1329,103 @@ namespace ValheimPropHunt.UI
                 "RulesTabInfoNote",
                 "Live rule changes sync immediately to all connected players.\nClient keybinds and Seeker Weapon Kits remain customizable per player.",
                 root,
-                new Vector2(0f, -172f),
-                616f,
-                42f,
+                new Vector2(0f, -175f),
+                680f,
+                44f,
                 font,
                 12,
                 FooterColor,
                 TextAnchor.MiddleCenter);
+        }
+
+        private static void BuildTab2Gui(Font font)
+        {
+            Transform root = _tab2Obj.transform;
+
+            CreateMenuLabel(
+                "GuideModesHeader",
+                "COMPETITIVE MODES & SOLO PRACTICE",
+                root,
+                new Vector2(0f, 200f),
+                680f,
+                18f,
+                font,
+                13,
+                SectionGoldColor,
+                TextAnchor.MiddleLeft);
+
+            CreateMenuLabel(
+                "GuideModesBody",
+                "• Standard: Classic Hiders vs Seekers. Survive to 0:00 or eliminate all hidden props.\n" +
+                "• Infected: Eliminated Hiders respawn as Seekers and join the hunt.\n" +
+                "• Prop Roulette: Hiders auto-morph into random props on a timer — adapt fast!\n" +
+                "• Doppelganger: Extra arena mimic props spawn; Hider decoys recharge every 25s.\n" +
+                "• Tag Swap: Tagging a Hider swaps roles — don't be Seeker when the timer ends!\n" +
+                "• Freeze Tag: Tagged Hiders petrify; alive Hiders stand nearby for 2s to rescue.\n" +
+                "• Practice & Bots: Practice Hider/Seeker solo, or set Bots (1-4) for AI Seeker matches!",
+                root,
+                new Vector2(0f, 116f),
+                680f,
+                142f,
+                font,
+                12,
+                SubtitleColor,
+                TextAnchor.UpperLeft,
+                bestFit: true,
+                minFontSize: 10);
+
+            CreateMenuLabel(
+                "GuideTipsHeader",
+                "HIDER & SEEKER STRATEGY TIPS",
+                root,
+                new Vector2(0f, 28f),
+                680f,
+                18f,
+                font,
+                13,
+                SectionGoldColor,
+                TextAnchor.MiddleLeft);
+
+            CreateMenuLabel(
+                "GuideTipsBody",
+                "• Hiders: Match local decor, lock position to peek with free orbit camera, taunt for +HP & speed burst, and save Decoy/Smoke to break line of sight.\n" +
+                "• Seekers: Watch for odd alignment or duplicate props. Wrong swings cost HP; hitting Hiders heals HP. Combine [MMB] Special, Utility [2], and Echo Pulse!",
+                root,
+                new Vector2(0f, -20f),
+                680f,
+                72f,
+                font,
+                12,
+                SubtitleColor,
+                TextAnchor.UpperLeft,
+                bestFit: true,
+                minFontSize: 10);
+
+            CreateMenuLabel(
+                "GuideControlsHeader",
+                "LIVE CONFIGURED CONTROLS & HOTKEYS",
+                root,
+                new Vector2(0f, -72f),
+                680f,
+                18f,
+                font,
+                13,
+                SectionGoldColor,
+                TextAnchor.MiddleLeft);
+
+            _guideControlsBodyText = CreateMenuLabel(
+                "GuideControlsBody",
+                string.Empty,
+                root,
+                new Vector2(0f, -172f),
+                680f,
+                172f,
+                font,
+                12,
+                DefaultButtonTextColor,
+                TextAnchor.UpperLeft,
+                bestFit: true,
+                minFontSize: 10);
         }
 
         private static Button CreateAdminButton(
@@ -1155,9 +1469,11 @@ namespace ValheimPropHunt.UI
 
             _tab0Obj = null;
             _tab1Obj = null;
+            _tab2Obj = null;
             _statusSubtitleText = default;
             _tab0ButtonText = default;
             _tab1ButtonText = default;
+            _tab2ButtonText = default;
             _tab0SetupHeaderText = default;
             _tab1RulesHeaderText = default;
 
@@ -1182,6 +1498,10 @@ namespace ValheimPropHunt.UI
             _lobbyModeText = default;
             _lobbyPresetText = default;
             _lobbyArenaText = default;
+            _lobbyBotsText = default;
+            _lobbyDescriptionText = default;
+            _spectateButton = null;
+            _spectateButtonText = default;
 
             _weatherRuleText = default;
             _tierFilterRuleText = default;
@@ -1194,6 +1514,14 @@ namespace ValheimPropHunt.UI
             _autoTauntRuleText = default;
             _whiffPenaltyRuleText = default;
             _autoChainRuleText = default;
+            _rouletteSecRuleText = default;
+            _mimicsRuleText = default;
+            _decoyChargesRuleText = default;
+            _smokeChargesRuleText = default;
+            _possessPropRuleText = default;
+            _boobyTrapRuleText = default;
+            _echoCdRuleText = default;
+            _guideControlsBodyText = default;
 
             ResetDirtyCaches();
         }
@@ -1209,6 +1537,64 @@ namespace ValheimPropHunt.UI
             {
                 RequestHostCommand($"start {selectedArena.Trim()}", closeAfter: true);
             }
+        }
+
+        private static void OnPracticeHiderClicked()
+        {
+            string selectedArena = PropHuntState.LobbySelectedArena;
+            if (string.IsNullOrWhiteSpace(selectedArena))
+            {
+                RequestHostCommand("practice hider", closeAfter: true);
+            }
+            else
+            {
+                RequestHostCommand($"practice hider {selectedArena.Trim()}", closeAfter: true);
+            }
+        }
+
+        private static void OnPracticeSeekerClicked()
+        {
+            string selectedArena = PropHuntState.LobbySelectedArena;
+            if (string.IsNullOrWhiteSpace(selectedArena))
+            {
+                RequestHostCommand("practice seeker", closeAfter: true);
+            }
+            else
+            {
+                RequestHostCommand($"practice seeker {selectedArena.Trim()}", closeAfter: true);
+            }
+        }
+
+        private static void OnCaptureBaseClicked()
+        {
+            string arenaName = "CapturedBase_" + DateTime.Now.ToString("HHmmss");
+            RequestHostCommand($"capture 28 {arenaName} --save-only", closeAfter: true);
+
+            Player local = Player.m_localPlayer;
+            if (local != null)
+            {
+                KeyCode menuKey = PropHuntConfig.MenuKey != null ? PropHuntConfig.MenuKey.Value : KeyCode.F4;
+                string keyLabel = GetCachedMenuKeyLabel(menuKey);
+                local.Message(
+                    MessageHud.MessageType.TopLeft,
+                    $"Captured '{arenaName}' (save-only) — pick it in the [{keyLabel}] Arena selector when ready!",
+                    0,
+                    null,
+                    false);
+            }
+        }
+
+        private static void OnSpectateActiveRoundClicked()
+        {
+            CloseMenu();
+            MatchStateMachine.RequestJoinSpectatorClient();
+        }
+
+        private static void OnCycleBotSeekersClicked()
+        {
+            int current = PropHuntConfig.EffectiveBotSeekerCount;
+            int next = GetNextPreset(BotSeekerCountPresets, current);
+            RequestHostCommand($"set bots {next}", closeAfter: false);
         }
 
         private static void OnCycleMatchModeClicked()
@@ -1229,9 +1615,21 @@ namespace ValheimPropHunt.UI
 
         private static void OnCycleRulePresetClicked()
         {
-            _selectedPresetIndex = (_selectedPresetIndex + 1) % RulePresetCycle.Length;
-            RulePreset preset = RulePresetCycle[_selectedPresetIndex];
-            RequestHostCommand($"preset {GetPresetCommandToken(preset)}", closeAfter: false);
+            RulePreset currentPreset = PropHuntConfig.ActiveRulePreset;
+            RulePreset next = RulePresetCycle[0];
+            if (currentPreset != RulePreset.Custom)
+            {
+                for (int i = 0; i < RulePresetCycle.Length; i++)
+                {
+                    if (RulePresetCycle[i] == currentPreset)
+                    {
+                        next = RulePresetCycle[(i + 1) % RulePresetCycle.Length];
+                        break;
+                    }
+                }
+            }
+
+            RequestHostCommand($"preset {GetPresetCommandToken(next)}", closeAfter: false);
             if (_isOpen && _panelObj != null && _panelObj.activeSelf)
             {
                 RefreshLobbySetupButtons(IsLocalPlayerAdmin());
@@ -1364,6 +1762,41 @@ namespace ValheimPropHunt.UI
             RequestHostCommand($"set whiff {next}", closeAfter: false);
         }
 
+        private static void OnCycleRouletteSecClicked()
+        {
+            int current = Mathf.RoundToInt(PropHuntConfig.EffectivePropRouletteIntervalSeconds);
+            int next = GetNextPreset(RouletteSecPresets, current);
+            RequestHostCommand($"set roulettesec {next}", closeAfter: false);
+        }
+
+        private static void OnCycleMimicCountClicked()
+        {
+            int current = PropHuntConfig.EffectiveDoppelgangerMimicCount;
+            int next = GetNextPreset(MimicCountPresets, current);
+            RequestHostCommand($"set mimics {next}", closeAfter: false);
+        }
+
+        private static void OnCycleDecoyChargesClicked()
+        {
+            int current = PropHuntConfig.EffectiveDecoyChargesPerRound;
+            int next = GetNextPreset(ChargeCountPresets, current);
+            RequestHostCommand($"set decoycharges {next}", closeAfter: false);
+        }
+
+        private static void OnCycleSmokeChargesClicked()
+        {
+            int current = PropHuntConfig.EffectiveSmokeChargesPerRound;
+            int next = GetNextPreset(ChargeCountPresets, current);
+            RequestHostCommand($"set smokecharges {next}", closeAfter: false);
+        }
+
+        private static void OnCycleEchoCooldownClicked()
+        {
+            int current = Mathf.RoundToInt(PropHuntConfig.EffectiveSeekerEchoCooldownSeconds);
+            int next = GetNextPreset(EchoCooldownPresets, current);
+            RequestHostCommand($"set echocd {next}", closeAfter: false);
+        }
+
         private static int GetNextPreset(int[] presets, int currentValue)
         {
             for (int i = 0; i < presets.Length; i++)
@@ -1394,10 +1827,15 @@ namespace ValheimPropHunt.UI
                 RefreshLoadoutAndUtilityButtons();
                 RefreshVoteButtons();
                 RefreshLobbySetupButtons(isAdmin);
+                RefreshSpectateButton();
+            }
+            else if (_activeTab == 1)
+            {
+                RefreshTab1RuleButtons(isAdmin);
             }
             else
             {
-                RefreshTab1RuleButtons(isAdmin);
+                RefreshTab2GuideControls();
             }
         }
 
@@ -1410,15 +1848,22 @@ namespace ValheimPropHunt.UI
 
             _lastRenderedActiveTab = _activeTab;
             bool tab0 = _activeTab == 0;
+            bool tab1 = _activeTab == 1;
+            bool tab2 = _activeTab == 2;
 
             if (_tab0Obj != null && _tab0Obj.activeSelf != tab0)
             {
                 _tab0Obj.SetActive(tab0);
             }
 
-            if (_tab1Obj != null && _tab1Obj.activeSelf == tab0)
+            if (_tab1Obj != null && _tab1Obj.activeSelf != tab1)
             {
-                _tab1Obj.SetActive(!tab0);
+                _tab1Obj.SetActive(tab1);
+            }
+
+            if (_tab2Obj != null && _tab2Obj.activeSelf != tab2)
+            {
+                _tab2Obj.SetActive(tab2);
             }
 
             if (_tab0ButtonText.IsValid)
@@ -1429,8 +1874,14 @@ namespace ValheimPropHunt.UI
 
             if (_tab1ButtonText.IsValid)
             {
-                _tab1ButtonText.SetText(!tab0 ? "* [2] Rules & Mutators" : "[2] Rules & Mutators");
-                _tab1ButtonText.SetColor(!tab0 ? SelectedGoldTextColor : DefaultButtonTextColor);
+                _tab1ButtonText.SetText(tab1 ? "* [2] Rules & Mutators" : "[2] Rules & Mutators");
+                _tab1ButtonText.SetColor(tab1 ? SelectedGoldTextColor : DefaultButtonTextColor);
+            }
+
+            if (_tab2ButtonText.IsValid)
+            {
+                _tab2ButtonText.SetText(tab2 ? "* [3] Guide & Controls" : "[3] Guide & Controls");
+                _tab2ButtonText.SetColor(tab2 ? SelectedGoldTextColor : DefaultButtonTextColor);
             }
         }
 
@@ -1574,8 +2025,10 @@ namespace ValheimPropHunt.UI
 
                     SeekerLoadoutClass cls = AllLoadoutClasses[i];
                     SeekerWeaponStats stats = SeekerWeaponCatalog.GetStats(cls);
-                    int dmg = Mathf.RoundToInt(SeekerWeaponCatalog.ScaleDamage(stats.PrimaryDamage, baseMeleeDmg));
-                    int whiff = Mathf.RoundToInt(SeekerWeaponCatalog.ScaleWhiffPenalty(stats.BaseWhiffPenaltyHp, baseWhiffHp));
+                    int primaryDmg = Mathf.RoundToInt(SeekerWeaponCatalog.ScaleDamage(stats.PrimaryDamage, baseMeleeDmg));
+                    int secondaryDmg = Mathf.RoundToInt(SeekerWeaponCatalog.ScaleDamage(stats.SecondaryDamage, baseMeleeDmg));
+                    int primaryWhiff = Mathf.RoundToInt(SeekerWeaponCatalog.ScaleWhiffPenalty(stats.BaseWhiffPenaltyHp, baseWhiffHp));
+                    int secondaryWhiff = Mathf.RoundToInt(SeekerWeaponCatalog.ScaleWhiffPenalty(stats.SecondaryWhiffPenaltyHp, baseWhiffHp));
                     bool selected = cls == activeLoadout;
 
                     MenuSb.Clear();
@@ -1586,10 +2039,18 @@ namespace ValheimPropHunt.UI
 
                     MenuSb.Append(stats.DisplayName);
                     MenuSb.Append(" (");
-                    MenuSb.Append(dmg);
-                    MenuSb.Append(" dmg / -");
-                    MenuSb.Append(whiff);
-                    MenuSb.Append(" HP)");
+                    MenuSb.Append(primaryDmg);
+                    MenuSb.Append('/');
+                    MenuSb.Append(secondaryDmg);
+                    MenuSb.Append(" MMB dmg)\nWhiff: -");
+                    MenuSb.Append(primaryWhiff);
+                    MenuSb.Append("/-");
+                    MenuSb.Append(secondaryWhiff);
+                    MenuSb.Append(" HP");
+                    if (stats.AllowSecondaryAreaSpin)
+                    {
+                        MenuSb.Append(" (360° Spin)");
+                    }
 
                     txt.SetText(MenuSb.ToString());
                     txt.SetColor(selected ? SelectedGoldTextColor : DefaultButtonTextColor);
@@ -1609,7 +2070,7 @@ namespace ValheimPropHunt.UI
                     string utilName = SeekerWeaponCatalog.GetUtilityDisplayName(activeUtility);
                     int cdSec = Mathf.RoundToInt(SeekerWeaponCatalog.GetUtilityCooldownSeconds(activeUtility));
                     MenuSb.Clear();
-                    MenuSb.Append("Utility: ");
+                    MenuSb.Append("Utility [2]: ");
                     MenuSb.Append(utilName);
                     MenuSb.Append(" (");
                     MenuSb.Append(cdSec);
@@ -1689,9 +2150,14 @@ namespace ValheimPropHunt.UI
         private static void RefreshLobbySetupButtons(bool isAdmin)
         {
             MatchMode selectedMode = PropHuntConfig.EffectiveSelectedMatchMode;
+            string activePreset = PropHuntConfig.ActiveRulePreset.ToString();
             string lobbyArena = PropHuntState.LobbySelectedArena ?? string.Empty;
+            int botCount = PropHuntConfig.EffectiveBotSeekerCount;
 
-            if (!_hasRenderedLobbySetup || _lastRenderedSelectedMode != selectedMode)
+            bool modeChanged = !_hasRenderedLobbySetup || _lastRenderedSelectedMode != selectedMode;
+            bool presetChanged = !_hasRenderedLobbySetup || !string.Equals(_lastRenderedActivePreset, activePreset, StringComparison.Ordinal);
+
+            if (modeChanged)
             {
                 _lastRenderedSelectedMode = selectedMode;
                 if (_lobbyModeText.IsValid)
@@ -1706,17 +2172,43 @@ namespace ValheimPropHunt.UI
                 }
             }
 
-            if (!_hasRenderedLobbySetup || _lastRenderedPresetIndex != _selectedPresetIndex)
+            if (presetChanged)
             {
-                _lastRenderedPresetIndex = _selectedPresetIndex;
+                _lastRenderedActivePreset = activePreset;
                 if (_lobbyPresetText.IsValid)
                 {
-                    RulePreset preset = RulePresetCycle[_selectedPresetIndex % RulePresetCycle.Length];
                     MenuSb.Clear();
                     MenuSb.Append("Preset: ");
-                    MenuSb.Append(GetPresetDisplayName(preset));
+                    MenuSb.Append(activePreset);
                     _lobbyPresetText.SetText(MenuSb.ToString());
-                    _lobbyPresetText.SetColor(isAdmin ? DefaultButtonTextColor : DisabledButtonTextColor);
+                    bool isDefaultClassic = string.Equals(activePreset, "Classic", StringComparison.OrdinalIgnoreCase);
+                    _lobbyPresetText.SetColor(!isAdmin
+                        ? DisabledButtonTextColor
+                        : (!isDefaultClassic ? ActiveRuleTextColor : DefaultButtonTextColor));
+                }
+            }
+
+            if (modeChanged || presetChanged)
+            {
+                if (_lobbyDescriptionText.IsValid)
+                {
+                    string modeDesc = PropCatalog.GetModeDescription(selectedMode) ?? string.Empty;
+                    string presetDesc = TryParseNamedPreset(activePreset, out RulePreset namedPreset)
+                        ? (PropCatalog.GetPresetDescription(namedPreset) ?? string.Empty)
+                        : "Custom rule mix modified from preset defaults.";
+
+                    MenuSb.Clear();
+                    MenuSb.Append(modeDesc);
+                    if (presetDesc.Length > 0)
+                    {
+                        if (MenuSb.Length > 0)
+                        {
+                            MenuSb.Append("  |  ");
+                        }
+                        MenuSb.Append(presetDesc);
+                    }
+
+                    _lobbyDescriptionText.SetText(MenuSb.ToString());
                 }
             }
 
@@ -1735,7 +2227,48 @@ namespace ValheimPropHunt.UI
                 }
             }
 
+            if (!_hasRenderedLobbySetup || _lastRenderedBotCount != botCount)
+            {
+                _lastRenderedBotCount = botCount;
+                if (_lobbyBotsText.IsValid)
+                {
+                    MenuSb.Clear();
+                    MenuSb.Append("Bots: ");
+                    MenuSb.Append(botCount);
+                    _lobbyBotsText.SetText(MenuSb.ToString());
+                    _lobbyBotsText.SetColor(!isAdmin
+                        ? DisabledButtonTextColor
+                        : (botCount > 0 ? ActiveRuleTextColor : DefaultButtonTextColor));
+                }
+            }
+
             _hasRenderedLobbySetup = true;
+        }
+
+        private static void RefreshSpectateButton()
+        {
+            if (_spectateButton == null)
+            {
+                return;
+            }
+
+            bool showSpectate = PropHuntState.IsInMatch &&
+                                !PropHuntState.IsLocalParticipant &&
+                                !PropHuntState.IsLocalSpectatingLateJoin;
+
+            if (_hasRenderedSpectate && _lastRenderedShowSpectate == showSpectate)
+            {
+                return;
+            }
+
+            _hasRenderedSpectate = true;
+            _lastRenderedShowSpectate = showSpectate;
+            if (_spectateButton.gameObject.activeSelf != showSpectate)
+            {
+                _spectateButton.gameObject.SetActive(showSpectate);
+            }
+
+            _spectateButton.interactable = showSpectate;
         }
 
         private static void RefreshTab1RuleButtons(bool isAdmin)
@@ -1751,6 +2284,13 @@ namespace ValheimPropHunt.UI
             int autoTauntSec = Mathf.RoundToInt(PropHuntConfig.EffectiveAutoTauntReminderSeconds);
             int whiffHp = Mathf.RoundToInt(PropHuntConfig.EffectiveWrongHitPenaltyHp);
             bool autoChain = PropHuntConfig.EffectiveAutoChainRounds;
+            int rouletteSec = Mathf.RoundToInt(PropHuntConfig.EffectivePropRouletteIntervalSeconds);
+            int mimicCount = PropHuntConfig.EffectiveDoppelgangerMimicCount;
+            int decoyCharges = PropHuntConfig.EffectiveDecoyChargesPerRound;
+            int smokeCharges = PropHuntConfig.EffectiveSmokeChargesPerRound;
+            bool possessProp = PropHuntConfig.EffectivePossessPropMode;
+            bool boobyTrap = PropHuntConfig.EffectiveBoobyTrapDecoys;
+            int echoCdSec = Mathf.RoundToInt(PropHuntConfig.EffectiveSeekerEchoCooldownSeconds);
 
             if (!_hasRenderedRules || _lastRenderedWeather != weather)
             {
@@ -1933,7 +2473,195 @@ namespace ValheimPropHunt.UI
                 }
             }
 
+            if (!_hasRenderedRules || _lastRenderedRouletteSec != rouletteSec)
+            {
+                _lastRenderedRouletteSec = rouletteSec;
+                if (_rouletteSecRuleText.IsValid)
+                {
+                    MenuSb.Clear();
+                    MenuSb.Append("Roulette Sec: ");
+                    MenuSb.Append(rouletteSec);
+                    MenuSb.Append('s');
+                    _rouletteSecRuleText.SetText(MenuSb.ToString());
+                    _rouletteSecRuleText.SetColor(!isAdmin
+                        ? DisabledButtonTextColor
+                        : (rouletteSec != 30 ? ActiveRuleTextColor : DefaultButtonTextColor));
+                }
+            }
+
+            if (!_hasRenderedRules || _lastRenderedMimicCount != mimicCount)
+            {
+                _lastRenderedMimicCount = mimicCount;
+                if (_mimicsRuleText.IsValid)
+                {
+                    MenuSb.Clear();
+                    MenuSb.Append("Doppelganger Mimics: ");
+                    MenuSb.Append(mimicCount);
+                    _mimicsRuleText.SetText(MenuSb.ToString());
+                    _mimicsRuleText.SetColor(!isAdmin
+                        ? DisabledButtonTextColor
+                        : (mimicCount != 15 ? ActiveRuleTextColor : DefaultButtonTextColor));
+                }
+            }
+
+            if (!_hasRenderedRules || _lastRenderedDecoyCharges != decoyCharges)
+            {
+                _lastRenderedDecoyCharges = decoyCharges;
+                if (_decoyChargesRuleText.IsValid)
+                {
+                    MenuSb.Clear();
+                    MenuSb.Append("Decoy Charges: ");
+                    MenuSb.Append(decoyCharges);
+                    _decoyChargesRuleText.SetText(MenuSb.ToString());
+                    _decoyChargesRuleText.SetColor(!isAdmin
+                        ? DisabledButtonTextColor
+                        : (decoyCharges != 1 ? ActiveRuleTextColor : DefaultButtonTextColor));
+                }
+            }
+
+            if (!_hasRenderedRules || _lastRenderedSmokeCharges != smokeCharges)
+            {
+                _lastRenderedSmokeCharges = smokeCharges;
+                if (_smokeChargesRuleText.IsValid)
+                {
+                    MenuSb.Clear();
+                    MenuSb.Append("Smoke Charges: ");
+                    MenuSb.Append(smokeCharges);
+                    _smokeChargesRuleText.SetText(MenuSb.ToString());
+                    _smokeChargesRuleText.SetColor(!isAdmin
+                        ? DisabledButtonTextColor
+                        : (smokeCharges != 1 ? ActiveRuleTextColor : DefaultButtonTextColor));
+                }
+            }
+
+            if (!_hasRenderedRules || _lastRenderedPossessProp != possessProp)
+            {
+                _lastRenderedPossessProp = possessProp;
+                if (_possessPropRuleText.IsValid)
+                {
+                    _possessPropRuleText.SetText(possessProp ? "Possess Prop: ON" : "Possess Prop: OFF");
+                    _possessPropRuleText.SetColor(!isAdmin
+                        ? DisabledButtonTextColor
+                        : (possessProp ? EnabledToggleTextColor : DefaultButtonTextColor));
+                }
+            }
+
+            if (!_hasRenderedRules || _lastRenderedBoobyTrap != boobyTrap)
+            {
+                _lastRenderedBoobyTrap = boobyTrap;
+                if (_boobyTrapRuleText.IsValid)
+                {
+                    _boobyTrapRuleText.SetText(boobyTrap ? "Booby-Trap Decoys: ON" : "Booby-Trap Decoys: OFF");
+                    _boobyTrapRuleText.SetColor(!isAdmin
+                        ? DisabledButtonTextColor
+                        : (boobyTrap ? EnabledToggleTextColor : DefaultButtonTextColor));
+                }
+            }
+
+            if (!_hasRenderedRules || _lastRenderedEchoCdSec != echoCdSec)
+            {
+                _lastRenderedEchoCdSec = echoCdSec;
+                if (_echoCdRuleText.IsValid)
+                {
+                    MenuSb.Clear();
+                    MenuSb.Append("Echo Pulse CD: ");
+                    if (echoCdSec <= 0)
+                    {
+                        MenuSb.Append("Off");
+                    }
+                    else
+                    {
+                        MenuSb.Append(echoCdSec);
+                        MenuSb.Append('s');
+                    }
+
+                    _echoCdRuleText.SetText(MenuSb.ToString());
+                    _echoCdRuleText.SetColor(!isAdmin
+                        ? DisabledButtonTextColor
+                        : (echoCdSec <= 0 ? ActiveRuleTextColor : DefaultButtonTextColor));
+                }
+            }
+
             _hasRenderedRules = true;
+        }
+
+        private static void RefreshTab2GuideControls()
+        {
+            if (!_guideControlsBodyText.IsValid)
+            {
+                return;
+            }
+
+            KeyCode menuKey = PropHuntConfig.MenuKey != null ? PropHuntConfig.MenuKey.Value : KeyCode.F4;
+            KeyCode scoreboardKey = PropHuntConfig.ScoreboardKey != null ? PropHuntConfig.ScoreboardKey.Value : KeyCode.F3;
+            KeyCode disguiseKey = PropHuntConfig.DisguiseKey != null ? PropHuntConfig.DisguiseKey.Value : KeyCode.G;
+            KeyCode rotLeftKey = PropHuntConfig.RotateLeftKey != null ? PropHuntConfig.RotateLeftKey.Value : KeyCode.Q;
+            KeyCode rotRightKey = PropHuntConfig.RotateRightKey != null ? PropHuntConfig.RotateRightKey.Value : KeyCode.E;
+            KeyCode lockKey = PropHuntConfig.LockPositionKey != null ? PropHuntConfig.LockPositionKey.Value : KeyCode.F;
+            KeyCode tauntKey = PropHuntConfig.TauntKey != null ? PropHuntConfig.TauntKey.Value : KeyCode.T;
+            KeyCode decoyKey = PropHuntConfig.DecoyDropKey != null ? PropHuntConfig.DecoyDropKey.Value : KeyCode.X;
+            KeyCode smokeKey = PropHuntConfig.SmokePuffKey != null ? PropHuntConfig.SmokePuffKey.Value : KeyCode.C;
+            KeyCode reconKey = PropHuntConfig.ReconKey != null ? PropHuntConfig.ReconKey.Value : KeyCode.R;
+
+            if (_hasRenderedGuide &&
+                _lastGuideMenuKey == menuKey &&
+                _lastGuideScoreboardKey == scoreboardKey &&
+                _lastGuideDisguiseKey == disguiseKey &&
+                _lastGuideRotLeftKey == rotLeftKey &&
+                _lastGuideRotRightKey == rotRightKey &&
+                _lastGuideLockKey == lockKey &&
+                _lastGuideTauntKey == tauntKey &&
+                _lastGuideDecoyKey == decoyKey &&
+                _lastGuideSmokeKey == smokeKey &&
+                _lastGuideReconKey == reconKey)
+            {
+                return;
+            }
+
+            _hasRenderedGuide = true;
+            _lastGuideMenuKey = menuKey;
+            _lastGuideScoreboardKey = scoreboardKey;
+            _lastGuideDisguiseKey = disguiseKey;
+            _lastGuideRotLeftKey = rotLeftKey;
+            _lastGuideRotRightKey = rotRightKey;
+            _lastGuideLockKey = lockKey;
+            _lastGuideTauntKey = tauntKey;
+            _lastGuideDecoyKey = decoyKey;
+            _lastGuideSmokeKey = smokeKey;
+            _lastGuideReconKey = reconKey;
+
+            GuideSb.Clear();
+            GuideSb.Append('[');
+            GuideSb.Append(menuKey);
+            GuideSb.Append("] Toggle Menu  |  [");
+            GuideSb.Append(scoreboardKey);
+            GuideSb.AppendLine("] Hold Scoreboard  |  [1]-[3] Menu Tabs  |  [1]-[4] Pre-Hide Kits & Map Vote");
+
+            GuideSb.Append("Hiders:  [");
+            GuideSb.Append(disguiseKey);
+            GuideSb.Append("] Copy/Possess Prop  |  [");
+            GuideSb.Append(rotLeftKey);
+            GuideSb.Append('/');
+            GuideSb.Append(rotRightKey);
+            GuideSb.Append("] Rotate  |  [");
+            GuideSb.Append(lockKey);
+            GuideSb.AppendLine("] Lock Position (Free Orbit Camera)");
+
+            GuideSb.Append("Hider Abilities:  [");
+            GuideSb.Append(tauntKey);
+            GuideSb.Append("] Spatial Taunt (+HP & Burst)  |  [");
+            GuideSb.Append(decoyKey);
+            GuideSb.Append("] Drop Decoy  |  [");
+            GuideSb.Append(smokeKey);
+            GuideSb.AppendLine("] Smoke Puff Escape");
+
+            GuideSb.Append("Seekers:  [1] Melee ([MMB] Special)  |  [2] Utility Gadget  |  [3] Lantern  |  [");
+            GuideSb.Append(reconKey);
+            GuideSb.AppendLine("] Echo Pulse Recon");
+
+            GuideSb.Append("Spectators:  [LMB / RMB] Cycle Players  |  [WASD + Space / Ctrl] Free-Fly Camera");
+
+            _guideControlsBodyText.SetText(GuideSb.ToString());
         }
 
         private static void ResetDirtyCaches()
@@ -1949,8 +2677,11 @@ namespace ValheimPropHunt.UI
 
             _hasRenderedLobbySetup = false;
             _lastRenderedSelectedMode = (MatchMode)(-1);
-            _lastRenderedPresetIndex = -1;
+            _lastRenderedActivePreset = null;
             _lastRenderedLobbyArena = null;
+            _lastRenderedBotCount = -1;
+            _hasRenderedSpectate = false;
+            _lastRenderedShowSpectate = false;
 
             _hasRenderedRules = false;
             _lastRenderedWeather = (ArenaWeatherPreset)(-1);
@@ -1961,6 +2692,23 @@ namespace ValheimPropHunt.UI
             _lastRenderedHuntSec = -1;
             _lastRenderedAutoTauntSec = -1;
             _lastRenderedWhiffHp = -1;
+            _lastRenderedRouletteSec = -1;
+            _lastRenderedMimicCount = -1;
+            _lastRenderedDecoyCharges = -1;
+            _lastRenderedSmokeCharges = -1;
+            _lastRenderedEchoCdSec = -1;
+
+            _hasRenderedGuide = false;
+            _lastGuideMenuKey = KeyCode.None;
+            _lastGuideScoreboardKey = KeyCode.None;
+            _lastGuideDisguiseKey = KeyCode.None;
+            _lastGuideRotLeftKey = KeyCode.None;
+            _lastGuideRotRightKey = KeyCode.None;
+            _lastGuideLockKey = KeyCode.None;
+            _lastGuideTauntKey = KeyCode.None;
+            _lastGuideDecoyKey = KeyCode.None;
+            _lastGuideSmokeKey = KeyCode.None;
+            _lastGuideReconKey = KeyCode.None;
 
             _lastRenderedPhase = (PropHuntPhase)(-1);
             _lastRenderedArena = null;
@@ -1979,7 +2727,9 @@ namespace ValheimPropHunt.UI
             Font font,
             int fontSize,
             Color color,
-            TextAnchor alignment)
+            TextAnchor alignment,
+            bool bestFit = false,
+            int minFontSize = 10)
         {
             Vector2 center = new Vector2(0.5f, 0.5f);
             GameObject go = GUIManager.Instance.CreateText(
@@ -2017,14 +2767,31 @@ namespace ValheimPropHunt.UI
                 labelRef.UiText.alignment = alignment;
                 labelRef.UiText.supportRichText = false;
                 labelRef.UiText.raycastTarget = false;
+                if (bestFit)
+                {
+                    labelRef.UiText.horizontalOverflow = HorizontalWrapMode.Wrap;
+                    labelRef.UiText.verticalOverflow = VerticalWrapMode.Truncate;
+                    labelRef.UiText.resizeTextForBestFit = true;
+                    labelRef.UiText.resizeTextMinSize = minFontSize;
+                    labelRef.UiText.resizeTextMaxSize = fontSize;
+                }
             }
             else if (labelRef.TmpText != null)
             {
-                labelRef.TmpText.alignment = alignment == TextAnchor.MiddleLeft
-                    ? TextAlignmentOptions.MidlineLeft
-                    : TextAlignmentOptions.Center;
+                labelRef.TmpText.alignment = alignment == TextAnchor.UpperLeft
+                    ? TextAlignmentOptions.TopLeft
+                    : (alignment == TextAnchor.MiddleLeft
+                        ? TextAlignmentOptions.MidlineLeft
+                        : TextAlignmentOptions.Center);
                 labelRef.TmpText.richText = false;
                 labelRef.TmpText.raycastTarget = false;
+                if (bestFit)
+                {
+                    labelRef.TmpText.textWrappingMode = TextWrappingModes.Normal;
+                    labelRef.TmpText.enableAutoSizing = true;
+                    labelRef.TmpText.fontSizeMin = minFontSize;
+                    labelRef.TmpText.fontSizeMax = fontSize;
+                }
             }
 
             return labelRef;
@@ -2069,7 +2836,7 @@ namespace ValheimPropHunt.UI
             {
                 labelRef.UiText.fontSize = fontSize;
                 labelRef.UiText.resizeTextForBestFit = true;
-                labelRef.UiText.resizeTextMinSize = 10;
+                labelRef.UiText.resizeTextMinSize = 9;
                 labelRef.UiText.resizeTextMaxSize = fontSize;
                 labelRef.UiText.alignment = TextAnchor.MiddleCenter;
                 labelRef.UiText.supportRichText = false;
@@ -2078,7 +2845,7 @@ namespace ValheimPropHunt.UI
             {
                 labelRef.TmpText.fontSize = fontSize;
                 labelRef.TmpText.enableAutoSizing = true;
-                labelRef.TmpText.fontSizeMin = 10f;
+                labelRef.TmpText.fontSizeMin = 9f;
                 labelRef.TmpText.fontSizeMax = fontSize;
                 labelRef.TmpText.alignment = TextAlignmentOptions.Center;
                 labelRef.TmpText.richText = false;
@@ -2162,21 +2929,46 @@ namespace ValheimPropHunt.UI
             }
         }
 
-        private static string GetPresetDisplayName(RulePreset preset)
+        private static bool TryParseNamedPreset(string presetName, out RulePreset preset)
         {
-            switch (preset)
+            preset = RulePreset.Classic;
+            if (string.IsNullOrWhiteSpace(presetName))
             {
-                case RulePreset.PartyChaos:
-                    return "PartyChaos";
-                case RulePreset.Hardcore:
-                    return "Hardcore";
-                case RulePreset.NightHunt:
-                    return "NightHunt";
-                case RulePreset.TinyTerror:
-                    return "TinyTerror";
-                default:
-                    return "Classic";
+                return false;
             }
+
+            string normalized = presetName.Replace(" ", string.Empty).Trim();
+            if (string.Equals(normalized, "Classic", StringComparison.OrdinalIgnoreCase))
+            {
+                preset = RulePreset.Classic;
+                return true;
+            }
+
+            if (string.Equals(normalized, "PartyChaos", StringComparison.OrdinalIgnoreCase))
+            {
+                preset = RulePreset.PartyChaos;
+                return true;
+            }
+
+            if (string.Equals(normalized, "Hardcore", StringComparison.OrdinalIgnoreCase))
+            {
+                preset = RulePreset.Hardcore;
+                return true;
+            }
+
+            if (string.Equals(normalized, "NightHunt", StringComparison.OrdinalIgnoreCase))
+            {
+                preset = RulePreset.NightHunt;
+                return true;
+            }
+
+            if (string.Equals(normalized, "TinyTerror", StringComparison.OrdinalIgnoreCase))
+            {
+                preset = RulePreset.TinyTerror;
+                return true;
+            }
+
+            return false;
         }
 
         private static string GetPresetCommandToken(RulePreset preset)

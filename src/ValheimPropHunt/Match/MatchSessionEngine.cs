@@ -19,6 +19,8 @@ namespace ValheimPropHunt.Match
         public int RoundWhiffs { get; set; }
         public int RoundDecoysBaited { get; set; }
         public float SurvivalScore { get; set; }
+        public float TinySurvivalSeconds { get; set; }
+        public float DisguiseHoldSeconds { get; set; }
         public bool IsFrozen { get; set; }
         public int RoundRescues { get; set; }
     }
@@ -32,8 +34,11 @@ namespace ValheimPropHunt.Match
     {
         private readonly List<MatchParticipant> _participants = new List<MatchParticipant>();
         private readonly HashSet<long> _previousSeekerKeys = new HashSet<long>();
-        private readonly Dictionary<string, int> _lifetimeWinsByName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        private readonly Dictionary<string, int> _lifetimeElimsByName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<long, int> _lifetimeWinsByPlayerId = new Dictionary<long, int>();
+        private readonly Dictionary<long, int> _lifetimeElimsByPlayerId = new Dictionary<long, int>();
+        private readonly Dictionary<long, string> _latestNameByPlayerId = new Dictionary<long, string>();
+        private readonly Dictionary<string, int> _legacyWinsByName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, int> _legacyElimsByName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         private readonly List<string> _voteOptions = new List<string>();
         private readonly Dictionary<long, int> _votesByVoterKey = new Dictionary<long, int>();
 
@@ -113,6 +118,42 @@ namespace ValheimPropHunt.Match
             }
         }
 
+        public int GetLifetimeWins(long playerId)
+        {
+            if (playerId == 0L)
+            {
+                return 0;
+            }
+
+            return _lifetimeWinsByPlayerId.TryGetValue(playerId, out int value) ? value : 0;
+        }
+
+        public int GetLifetimeEliminations(long playerId)
+        {
+            if (playerId == 0L)
+            {
+                return 0;
+            }
+
+            return _lifetimeElimsByPlayerId.TryGetValue(playerId, out int value) ? value : 0;
+        }
+
+        public string GetLifetimePlayerName(long playerId)
+        {
+            if (playerId == 0L)
+            {
+                return string.Empty;
+            }
+
+            return _latestNameByPlayerId.TryGetValue(playerId, out string name) ? name : string.Empty;
+        }
+
+        public void GetLifetimeStats(long playerId, out int wins, out int eliminations)
+        {
+            wins = GetLifetimeWins(playerId);
+            eliminations = GetLifetimeEliminations(playerId);
+        }
+
         public int GetLifetimeWins(string playerName)
         {
             if (string.IsNullOrEmpty(playerName))
@@ -120,7 +161,23 @@ namespace ValheimPropHunt.Match
                 return 0;
             }
 
-            return _lifetimeWinsByName.TryGetValue(playerName, out int value) ? value : 0;
+            int best = -1;
+            foreach (KeyValuePair<long, string> kvp in _latestNameByPlayerId)
+            {
+                if (string.Equals(kvp.Value, playerName, StringComparison.OrdinalIgnoreCase) &&
+                    _lifetimeWinsByPlayerId.TryGetValue(kvp.Key, out int val) &&
+                    val > best)
+                {
+                    best = val;
+                }
+            }
+
+            if (best >= 0)
+            {
+                return best;
+            }
+
+            return _legacyWinsByName.TryGetValue(playerName, out int legacy) ? legacy : 0;
         }
 
         public int GetLifetimeEliminations(string playerName)
@@ -130,7 +187,23 @@ namespace ValheimPropHunt.Match
                 return 0;
             }
 
-            return _lifetimeElimsByName.TryGetValue(playerName, out int value) ? value : 0;
+            int best = -1;
+            foreach (KeyValuePair<long, string> kvp in _latestNameByPlayerId)
+            {
+                if (string.Equals(kvp.Value, playerName, StringComparison.OrdinalIgnoreCase) &&
+                    _lifetimeElimsByPlayerId.TryGetValue(kvp.Key, out int val) &&
+                    val > best)
+                {
+                    best = val;
+                }
+            }
+
+            if (best >= 0)
+            {
+                return best;
+            }
+
+            return _legacyElimsByName.TryGetValue(playerName, out int legacy) ? legacy : 0;
         }
 
         public void ClearCurrentParticipants()
@@ -143,10 +216,53 @@ namespace ValheimPropHunt.Match
         {
             _participants.Clear();
             _previousSeekerKeys.Clear();
-            _lifetimeWinsByName.Clear();
-            _lifetimeElimsByName.Clear();
+            _lifetimeWinsByPlayerId.Clear();
+            _lifetimeElimsByPlayerId.Clear();
+            _latestNameByPlayerId.Clear();
+            _legacyWinsByName.Clear();
+            _legacyElimsByName.Clear();
             LastEliminationBonusSeconds = 0f;
             ClearMapVote();
+        }
+
+        public bool AddLateSpectator(long peerUid, long playerId, string playerName)
+        {
+            if (FindParticipant(playerId, peerUid, playerName) != null)
+            {
+                return false;
+            }
+
+            string name = playerName ?? string.Empty;
+            int wins = playerId != 0L ? GetLifetimeWins(playerId) : GetLifetimeWins(name);
+            int elims = playerId != 0L ? GetLifetimeEliminations(playerId) : GetLifetimeEliminations(name);
+
+            if (playerId != 0L && !string.IsNullOrEmpty(name))
+            {
+                _latestNameByPlayerId[playerId] = name;
+            }
+
+            _participants.Add(new MatchParticipant
+            {
+                PeerUid = peerUid,
+                PlayerId = playerId,
+                PlayerName = name,
+                Role = PlayerRole.Spectator,
+                Alive = false,
+                Wins = wins,
+                Eliminations = elims,
+                RoundEliminations = 0,
+                PlainSightSeconds = 0f,
+                RoundTaunts = 0,
+                RoundWhiffs = 0,
+                RoundDecoysBaited = 0,
+                SurvivalScore = 0f,
+                TinySurvivalSeconds = 0f,
+                DisguiseHoldSeconds = 0f,
+                IsFrozen = false,
+                RoundRescues = 0
+            });
+
+            return true;
         }
 
         public static int ComputeSeekerCount(int playerCount, MatchMode mode)
@@ -242,12 +358,28 @@ namespace ValheimPropHunt.Match
                     continue;
                 }
 
-                int wins = Math.Max(src.Wins, GetLifetimeWins(name));
-                int elims = Math.Max(src.Eliminations, GetLifetimeEliminations(name));
-                if (!string.IsNullOrEmpty(name))
+                int wins;
+                int elims;
+                if (src.PlayerId != 0L)
                 {
-                    _lifetimeWinsByName[name] = wins;
-                    _lifetimeElimsByName[name] = elims;
+                    wins = Math.Max(src.Wins, GetLifetimeWins(src.PlayerId));
+                    elims = Math.Max(src.Eliminations, GetLifetimeEliminations(src.PlayerId));
+                    _lifetimeWinsByPlayerId[src.PlayerId] = wins;
+                    _lifetimeElimsByPlayerId[src.PlayerId] = elims;
+                    if (!string.IsNullOrEmpty(name))
+                    {
+                        _latestNameByPlayerId[src.PlayerId] = name;
+                    }
+                }
+                else
+                {
+                    wins = Math.Max(src.Wins, GetLifetimeWins(name));
+                    elims = Math.Max(src.Eliminations, GetLifetimeEliminations(name));
+                    if (!string.IsNullOrEmpty(name))
+                    {
+                        _legacyWinsByName[name] = wins;
+                        _legacyElimsByName[name] = elims;
+                    }
                 }
 
                 _participants.Add(new MatchParticipant
@@ -265,6 +397,8 @@ namespace ValheimPropHunt.Match
                     RoundWhiffs = 0,
                     RoundDecoysBaited = 0,
                     SurvivalScore = 0f,
+                    TinySurvivalSeconds = 0f,
+                    DisguiseHoldSeconds = 0f,
                     IsFrozen = false,
                     RoundRescues = 0
                 });
@@ -513,6 +647,17 @@ namespace ValheimPropHunt.Match
             out WinningTeam winner,
             out string summary)
         {
+            return EvaluateWinCondition(mode, remainingSec, decoysRemaining, out winner, out summary, 0);
+        }
+
+        public bool EvaluateWinCondition(
+            MatchMode mode,
+            float remainingSec,
+            int decoysRemaining,
+            out WinningTeam winner,
+            out string summary,
+            int activeBotSeekers)
+        {
             winner = WinningTeam.Draw;
             summary = string.Empty;
 
@@ -555,7 +700,7 @@ namespace ValheimPropHunt.Match
             }
 
             int hiders = HidersAlive;
-            int seekers = SeekersAlive;
+            int seekers = SeekersAlive + Math.Max(0, activeBotSeekers);
 
             if (mode == MatchMode.TagSwap)
             {
@@ -583,7 +728,17 @@ namespace ValheimPropHunt.Match
                 if (remainingSec <= 0f)
                 {
                     winner = WinningTeam.Hiders;
-                    summary = $"{hiders} Hider(s) held the disguise at 0:00!";
+                    MatchParticipant topHolder = FindTopDisguiseHolder();
+                    if (topHolder != null && topHolder.DisguiseHoldSeconds > 0f && !string.IsNullOrWhiteSpace(topHolder.PlayerName))
+                    {
+                        int holdSec = (int)Math.Round(topHolder.DisguiseHoldSeconds, MidpointRounding.AwayFromZero);
+                        summary = $"{hiders} Hider(s) held the disguise at 0:00! Longest hold: {topHolder.PlayerName} ({holdSec}s)";
+                    }
+                    else
+                    {
+                        summary = $"{hiders} Hider(s) held the disguise at 0:00!";
+                    }
+
                     return true;
                 }
 
@@ -656,9 +811,17 @@ namespace ValheimPropHunt.Match
                 if (won)
                 {
                     p.Wins++;
-                    if (!string.IsNullOrEmpty(p.PlayerName))
+                    if (p.PlayerId != 0L)
                     {
-                        _lifetimeWinsByName[p.PlayerName] = p.Wins;
+                        _lifetimeWinsByPlayerId[p.PlayerId] = p.Wins;
+                        if (!string.IsNullOrEmpty(p.PlayerName))
+                        {
+                            _latestNameByPlayerId[p.PlayerId] = p.PlayerName;
+                        }
+                    }
+                    else if (!string.IsNullOrEmpty(p.PlayerName))
+                    {
+                        _legacyWinsByName[p.PlayerName] = p.Wins;
                     }
                 }
             }
@@ -674,20 +837,51 @@ namespace ValheimPropHunt.Match
 
             if (winner == WinningTeam.Hiders)
             {
-                var survivors = new List<string>();
+                var survivorParticipants = new List<MatchParticipant>();
                 for (int i = 0; i < _participants.Count; i++)
                 {
                     MatchParticipant p = _participants[i];
                     if (p.Alive && p.Role == PlayerRole.Hider && !string.IsNullOrWhiteSpace(p.PlayerName))
                     {
-                        survivors.Add(p.PlayerName);
+                        survivorParticipants.Add(p);
                     }
                 }
 
-                if (survivors.Count > 0)
+                if (survivorParticipants.Count > 1)
                 {
-                    parts.Add("Survivors: " + string.Join(", ", survivors));
+                    survivorParticipants.Sort((a, b) =>
+                    {
+                        int holdCmp = b.DisguiseHoldSeconds.CompareTo(a.DisguiseHoldSeconds);
+                        if (holdCmp != 0)
+                        {
+                            return holdCmp;
+                        }
+
+                        return b.SurvivalScore.CompareTo(a.SurvivalScore);
+                    });
                 }
+
+                if (survivorParticipants.Count > 0)
+                {
+                    var survivorNames = new List<string>(survivorParticipants.Count);
+                    for (int i = 0; i < survivorParticipants.Count; i++)
+                    {
+                        survivorNames.Add(survivorParticipants[i].PlayerName);
+                    }
+
+                    parts.Add("Survivors: " + string.Join(", ", survivorNames));
+                }
+            }
+
+            MatchParticipant topHolder = FindTopDisguiseHolder();
+            if (topHolder != null &&
+                topHolder.DisguiseHoldSeconds > 0f &&
+                !string.IsNullOrWhiteSpace(topHolder.PlayerName) &&
+                (string.IsNullOrEmpty(baseSummary) ||
+                 baseSummary.IndexOf("Longest hold:", StringComparison.OrdinalIgnoreCase) < 0))
+            {
+                int holdSec = (int)Math.Round(topHolder.DisguiseHoldSeconds, MidpointRounding.AwayFromZero);
+                parts.Add($"Longest Hold: {topHolder.PlayerName} ({holdSec}s)");
             }
 
             if (winner == WinningTeam.Seekers || winner == WinningTeam.Hiders)
@@ -764,9 +958,22 @@ namespace ValheimPropHunt.Match
             }
         }
 
+        public void RecordTagSwapHoldTick(long playerId, float dt)
+        {
+            if (playerId == 0L || dt <= 0f || float.IsNaN(dt) || float.IsInfinity(dt))
+            {
+                return;
+            }
+
+            MatchParticipant participant = FindParticipant(playerId);
+            if (participant != null && participant.Alive && participant.Role == PlayerRole.Hider && !participant.IsFrozen)
+            {
+                participant.DisguiseHoldSeconds += dt;
+            }
+        }
+
         public void RecordSurvivalTick(long playerId, PropSizeTier tier, float seconds, float tierMultiplier)
         {
-            _ = tier;
             if (playerId == 0L ||
                 seconds <= 0f || float.IsNaN(seconds) || float.IsInfinity(seconds) ||
                 tierMultiplier <= 0f || float.IsNaN(tierMultiplier) || float.IsInfinity(tierMultiplier))
@@ -775,10 +982,36 @@ namespace ValheimPropHunt.Match
             }
 
             MatchParticipant participant = FindParticipant(playerId);
-            if (participant != null && participant.Alive && participant.Role == PlayerRole.Hider)
+            if (participant != null && participant.Alive && participant.Role == PlayerRole.Hider && !participant.IsFrozen)
             {
                 participant.SurvivalScore += seconds * tierMultiplier;
+                if (tier == PropSizeTier.Small)
+                {
+                    participant.TinySurvivalSeconds += seconds;
+                }
             }
+        }
+
+        private MatchParticipant FindTopDisguiseHolder()
+        {
+            MatchParticipant best = null;
+            for (int i = 0; i < _participants.Count; i++)
+            {
+                MatchParticipant p = _participants[i];
+                if (p.DisguiseHoldSeconds <= 0f || string.IsNullOrWhiteSpace(p.PlayerName))
+                {
+                    continue;
+                }
+
+                if (best == null ||
+                    p.DisguiseHoldSeconds > best.DisguiseHoldSeconds ||
+                    (Math.Abs(p.DisguiseHoldSeconds - best.DisguiseHoldSeconds) < 0.01f && p.SurvivalScore > best.SurvivalScore))
+                {
+                    best = p;
+                }
+            }
+
+            return best;
         }
 
         public List<string> BuildPartyAwards()
@@ -790,6 +1023,8 @@ namespace ValheimPropHunt.Match
             MatchParticipant bestWhiffer = null;
             MatchParticipant bestTrickster = null;
             MatchParticipant bestSavior = null;
+            MatchParticipant bestDaredevil = null;
+            MatchParticipant bestEscapist = null;
 
             for (int i = 0; i < _participants.Count; i++)
             {
@@ -828,6 +1063,20 @@ namespace ValheimPropHunt.Match
                 {
                     bestSavior = p;
                 }
+
+                if (p.SurvivalScore >= 10f &&
+                    (bestDaredevil == null || p.SurvivalScore > bestDaredevil.SurvivalScore))
+                {
+                    bestDaredevil = p;
+                }
+
+                if (p.DisguiseHoldSeconds >= 10f &&
+                    (bestEscapist == null ||
+                     p.DisguiseHoldSeconds > bestEscapist.DisguiseHoldSeconds ||
+                     (Math.Abs(p.DisguiseHoldSeconds - bestEscapist.DisguiseHoldSeconds) < 0.01f && p.SurvivalScore > bestEscapist.SurvivalScore)))
+                {
+                    bestEscapist = p;
+                }
             }
 
             if (bestPlainSight != null)
@@ -858,6 +1107,18 @@ namespace ValheimPropHunt.Match
             {
                 string rescueWord = bestSavior.RoundRescues == 1 ? "rescue" : "rescues";
                 awards.Add($"Team Savior: {bestSavior.PlayerName} ({bestSavior.RoundRescues} {rescueWord})");
+            }
+
+            if (bestDaredevil != null)
+            {
+                int pts = (int)Math.Round(bestDaredevil.SurvivalScore, MidpointRounding.AwayFromZero);
+                awards.Add($"Tiny Daredevil: {bestDaredevil.PlayerName} ({pts} survival pts)");
+            }
+
+            if (bestEscapist != null)
+            {
+                int holdSec = (int)Math.Round(bestEscapist.DisguiseHoldSeconds, MidpointRounding.AwayFromZero);
+                awards.Add($"Master Escapist: {bestEscapist.PlayerName} ({holdSec}s disguised)");
             }
 
             return awards;
@@ -1105,9 +1366,17 @@ namespace ValheimPropHunt.Match
                 {
                     candidate.Eliminations++;
                     candidate.RoundEliminations++;
-                    if (!string.IsNullOrEmpty(candidate.PlayerName))
+                    if (candidate.PlayerId != 0L)
                     {
-                        _lifetimeElimsByName[candidate.PlayerName] = candidate.Eliminations;
+                        _lifetimeElimsByPlayerId[candidate.PlayerId] = candidate.Eliminations;
+                        if (!string.IsNullOrEmpty(candidate.PlayerName))
+                        {
+                            _latestNameByPlayerId[candidate.PlayerId] = candidate.PlayerName;
+                        }
+                    }
+                    else if (!string.IsNullOrEmpty(candidate.PlayerName))
+                    {
+                        _legacyElimsByName[candidate.PlayerName] = candidate.Eliminations;
                     }
 
                     return;

@@ -165,6 +165,11 @@ namespace ValheimPropHunt.Match
                             {
                                 speed *= PropHuntConfig.EffectiveOverdriveSeekerSpeedBonus;
                             }
+
+                            if (PropHuntState.LocalRole == PlayerRole.Seeker)
+                            {
+                                speed *= ForcedPvpPatches.GetLocalDecoySlowMultiplier();
+                            }
                         }
                     }
 
