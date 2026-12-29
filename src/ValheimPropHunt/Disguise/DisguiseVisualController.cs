@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using Jotunn.Managers;
 using UnityEngine;
 using UnityEngine.Rendering;
 using ValheimPropHunt.Camera;
@@ -21,6 +22,11 @@ namespace ValheimPropHunt.Disguise
         private const float WispSparkIntervalSeconds = 0.28f;
         private const float WispSparkLifetimeSeconds = 0.45f;
         private const float IceVfxLifetimeSeconds = 3.0f;
+        private const int MaxPooledFootprints = 48;
+        private const float DefaultFootprintLifetimeSec = 3.5f;
+        private const float DefaultHearthDryRadiusMeters = 4.0f;
+        private const float FootprintStrideDistanceMeters = 1.45f;
+        private const float FireplaceCacheRefreshIntervalSec = 1.5f;
 
         private static readonly int HashVfxIceHit = "vfx_ice_hit".GetStableHashCode();
         private static readonly int HashSfxIceHit = "sfx_ice_hit".GetStableHashCode();
@@ -28,6 +34,8 @@ namespace ValheimPropHunt.Disguise
         private static readonly int ShaderPropEmissionColor = Shader.PropertyToID("_EmissionColor");
         private static readonly Color PetrifiedTintColor = new Color(0.55f, 0.88f, 1.0f, 1.0f);
         private static readonly Color PetrifiedEmissionColor = new Color(0.12f, 0.35f, 0.55f, 1.0f);
+        private static readonly Color FootprintFrostBaseColor = new Color(0.76f, 0.92f, 1.0f, 0.72f);
+        private static readonly Color FootprintMudBaseColor = new Color(0.24f, 0.17f, 0.11f, 0.72f);
 
         private sealed class DisguiseVisualState
         {
@@ -38,6 +46,7 @@ namespace ValheimPropHunt.Disguise
             public bool IsDisguised;
             public bool IsGuessWhoVariant;
             public byte GuessWhoVariantId;
+            public VikingVisualCloneFactory.ClonedVikingVisual GuessWhoVikingVisual;
             public GuessWhoNpcController.VillagerVisualRig GuessWhoRig;
             public bool HasCapturedAnimatorState;
             public AnimatorCullingMode OriginalCullingMode;
@@ -45,16 +54,40 @@ namespace ValheimPropHunt.Disguise
             public bool WasPetrified;
             public bool HasLastWorldPos;
             public Vector3 LastWorldPos;
+            public bool HasLastYaw;
+            public float LastYawDeg;
             public bool WasGrounded = true;
             public float MovePhase;
             public float LandingSquashTimer;
             public float TauntBounceTimer;
             public float NextWispSparkTime;
 
+            public bool HasLastFootprintPos;
+            public Vector3 LastFootprintPos = Vector3.zero;
+            public bool NextFootIsLeft = false;
+
             public readonly Dictionary<Renderer, RendererSnapshot> RendererSnapshots = new Dictionary<Renderer, RendererSnapshot>();
             public readonly Dictionary<GameObject, bool> EquipmentObjectStates = new Dictionary<GameObject, bool>();
             public readonly Dictionary<Light, bool> LightStates = new Dictionary<Light, bool>();
             public readonly Dictionary<ParticleSystem, ParticleSnapshot> ParticleStates = new Dictionary<ParticleSystem, ParticleSnapshot>();
+        }
+
+        private sealed class PooledFootprintDecal
+        {
+            public GameObject Root;
+            public Renderer Renderer;
+            public MaterialPropertyBlock PropBlock;
+            public float SpawnTime;
+            public float Lifetime;
+            public bool IsFrost;
+            public bool Active;
+        }
+
+        private sealed class FootprintPlayerTrack
+        {
+            public bool HasLastPos;
+            public Vector3 LastPos;
+            public bool NextFootIsLeft;
         }
 
         private sealed class WispSparkFader : MonoBehaviour
@@ -114,6 +147,13 @@ namespace ValheimPropHunt.Disguise
 
         private static MaterialPropertyBlock _petrifiedPropertyBlock;
         private static Material _sharedWispSparkMaterial;
+        private static Material _sharedFootprintMaterial;
+        private static readonly PooledFootprintDecal[] FootprintPool = new PooledFootprintDecal[MaxPooledFootprints];
+        private static int _nextFootprintPoolIndex;
+        private static int _activeFootprintCount;
+        private static readonly Dictionary<long, FootprintPlayerTrack> FootprintTracksByPlayerId = new Dictionary<long, FootprintPlayerTrack>(16);
+        private static readonly List<Fireplace> CachedFireplaces = new List<Fireplace>(32);
+        private static float _nextFireplaceCacheRefreshTime;
 
         internal static bool HasActiveDisguises => _trackedDisguiseCount > 0;
 
@@ -268,7 +308,7 @@ namespace ValheimPropHunt.Disguise
 
         public static void ApplyGuessWhoVariantVisual(Player player, byte variantId)
         {
-            if (player == null)
+            if (player == null || GUIManager.IsHeadless())
             {
                 return;
             }
@@ -293,14 +333,22 @@ namespace ValheimPropHunt.Disguise
                 HoverSpoofPatches.ClearSpoofProxy(player);
             }
 
-            if (state.IsGuessWhoVariant &&
-                state.GuessWhoRig != null &&
-                state.GuessWhoRig.Root != null)
+            bool hasActiveVikingVisual = state.GuessWhoVikingVisual != null && state.GuessWhoVikingVisual.Root != null;
+            bool hasActiveFallbackRig = state.GuessWhoRig != null && state.GuessWhoRig.Root != null;
+
+            if (state.IsGuessWhoVariant && (hasActiveVikingVisual || hasActiveFallbackRig))
             {
                 if (state.GuessWhoVariantId != clampedVariant)
                 {
                     state.GuessWhoVariantId = clampedVariant;
-                    GuessWhoNpcController.ApplyVariantColorsToRig(state.GuessWhoRig, clampedVariant);
+                    if (hasActiveVikingVisual)
+                    {
+                        VikingVisualCloneFactory.ApplyVillagerVariant(state.GuessWhoVikingVisual, clampedVariant);
+                    }
+                    else if (hasActiveFallbackRig)
+                    {
+                        GuessWhoNpcController.ApplyVariantColorsToRig(state.GuessWhoRig, clampedVariant);
+                    }
                 }
 
                 if (Time.unscaledTime >= state.NextSuppressSweepTime)
@@ -318,17 +366,38 @@ namespace ValheimPropHunt.Disguise
                 state.VisualHolder = null;
             }
 
-            GuessWhoNpcController.VillagerVisualRig rig = GuessWhoNpcController.CreateVillagerVisualRig(
-                $"PH_GuessWhoPlayer_{player.GetPlayerID()}",
-                clampedVariant,
-                player.transform);
+            // Create unparented first so VisEquipment.UpdateVisuals() runs cleanly before parenting under Player.
+            VikingVisualCloneFactory.ClonedVikingVisual vikingVisual =
+                VikingVisualCloneFactory.CreateVillagerClone(clampedVariant, null);
 
-            state.GuessWhoRig = rig;
-            state.VisualHolder = rig != null ? rig.Root : null;
+            if (vikingVisual != null && vikingVisual.Root != null)
+            {
+                state.GuessWhoVikingVisual = vikingVisual;
+                state.GuessWhoRig = null;
+                state.VisualHolder = vikingVisual.Root;
+                vikingVisual.Root.transform.SetParent(player.transform, false);
+                vikingVisual.Root.transform.localPosition = Vector3.zero;
+                vikingVisual.Root.transform.localRotation = Quaternion.identity;
+                vikingVisual.Root.transform.localScale = Vector3.one;
+            }
+            else
+            {
+                GuessWhoNpcController.VillagerVisualRig rig = GuessWhoNpcController.CreateVillagerVisualRig(
+                    $"PH_GuessWhoPlayer_{player.GetPlayerID()}",
+                    clampedVariant,
+                    player.transform);
+
+                state.GuessWhoVikingVisual = null;
+                state.GuessWhoRig = rig;
+                state.VisualHolder = rig != null ? rig.Root : null;
+            }
+
             state.IsGuessWhoVariant = true;
             state.GuessWhoVariantId = clampedVariant;
             state.HasLastWorldPos = true;
             state.LastWorldPos = player.transform.position;
+            state.HasLastYaw = true;
+            state.LastYawDeg = player.transform.eulerAngles.y;
             state.WasGrounded = player.IsOnGround();
             state.MovePhase = 0f;
 
@@ -369,12 +438,15 @@ namespace ValheimPropHunt.Disguise
             state.IsDisguised = false;
             state.IsGuessWhoVariant = false;
             state.GuessWhoVariantId = 0;
+            state.GuessWhoVikingVisual = null;
             state.GuessWhoRig = null;
             state.PrefabHash = 0;
             state.PropFlags = 0;
             state.NextSuppressSweepTime = 0f;
             state.WasPetrified = false;
             state.HasLastWorldPos = false;
+            state.HasLastYaw = false;
+            state.HasLastFootprintPos = false;
             state.MovePhase = 0f;
             state.LandingSquashTimer = 0f;
             state.TauntBounceTimer = 0f;
@@ -506,6 +578,7 @@ namespace ValheimPropHunt.Disguise
             }
 
             HoverSpoofPatches.ClearAllSpoofProxies();
+            ClearAllFootprints();
         }
 
         public static void TriggerLocalTauntBounce(Player player)
@@ -523,12 +596,21 @@ namespace ValheimPropHunt.Disguise
 
         public static void TickDisguiseVisuals(float dt)
         {
-            if (dt <= 0f || !HasActiveDisguises)
+            if (dt <= 0f || GUIManager.IsHeadless())
             {
                 return;
             }
 
             float safeDt = Mathf.Min(dt, 0.25f);
+            float now = Time.unscaledTime;
+
+            TickWeatherFootprints(now);
+
+            if (!HasActiveDisguises)
+            {
+                return;
+            }
+
             SharedTickPlayers.Clear();
 
             lock (TrackLock)
@@ -548,7 +630,6 @@ namespace ValheimPropHunt.Disguise
                 _trackedDisguiseCount = TrackedPlayers.Count;
             }
 
-            float now = Time.unscaledTime;
             bool wisplightActive = PropHuntConfig.EffectiveWisplightActive;
 
             for (int i = 0; i < SharedTickPlayers.Count; i++)
@@ -559,15 +640,19 @@ namespace ValheimPropHunt.Disguise
                     continue;
                 }
 
-                if (state.IsGuessWhoVariant && state.GuessWhoRig != null && state.GuessWhoRig.Root != null)
+                if (state.IsGuessWhoVariant &&
+                    ((state.GuessWhoVikingVisual != null && state.GuessWhoVikingVisual.Root != null) ||
+                     (state.GuessWhoRig != null && state.GuessWhoRig.Root != null)))
                 {
                     Vector3 curPos = p.transform.position;
+                    Vector3 planarVelGw = Vector3.zero;
                     float speed = 0f;
                     if (state.HasLastWorldPos)
                     {
                         Vector3 d = curPos - state.LastWorldPos;
                         d.y = 0f;
-                        speed = d.magnitude / safeDt;
+                        planarVelGw = d / safeDt;
+                        speed = planarVelGw.magnitude;
                     }
                     else
                     {
@@ -575,8 +660,35 @@ namespace ValheimPropHunt.Disguise
                     }
 
                     state.LastWorldPos = curPos;
-                    GuessWhoNpcAnimState anim = speed > 0.25f ? GuessWhoNpcAnimState.Walk : GuessWhoNpcAnimState.Idle;
-                    GuessWhoNpcController.AnimateVillagerRig(state.GuessWhoRig, anim, speed, safeDt, ref state.MovePhase);
+
+                    float curYaw = p.transform.eulerAngles.y;
+                    float turnSpeedRad = 0f;
+                    if (state.HasLastYaw)
+                    {
+                        turnSpeedRad = Mathf.DeltaAngle(state.LastYawDeg, curYaw) * Mathf.Deg2Rad / safeDt;
+                    }
+                    else
+                    {
+                        state.HasLastYaw = true;
+                    }
+
+                    state.LastYawDeg = curYaw;
+
+                    if (state.GuessWhoVikingVisual != null && state.GuessWhoVikingVisual.Root != null)
+                    {
+                        float forwardSpeed = Vector3.Dot(planarVelGw, p.transform.forward);
+                        VikingVisualCloneFactory.UpdateLocomotion(
+                            state.GuessWhoVikingVisual,
+                            forwardSpeed,
+                            turnSpeedRad,
+                            p.IsOnGround(),
+                            isAttacking: false);
+                    }
+                    else if (state.GuessWhoRig != null && state.GuessWhoRig.Root != null)
+                    {
+                        GuessWhoNpcAnimState anim = speed > 0.25f ? GuessWhoNpcAnimState.Walk : GuessWhoNpcAnimState.Idle;
+                        GuessWhoNpcController.AnimateVillagerRig(state.GuessWhoRig, anim, speed, safeDt, ref state.MovePhase);
+                    }
 
                     if (now >= state.NextSuppressSweepTime)
                     {
@@ -919,14 +1031,10 @@ namespace ValheimPropHunt.Disguise
             {
                 if (role == PlayerRole.Hider && alive)
                 {
-                    if (player == Player.m_localPlayer)
-                    {
-                        ApplyGuessWhoVariantVisual(player, (byte)PropHuntState.LocalGuessWhoVariantId);
-                    }
-                    else if (States.TryGetValue(player, out DisguiseVisualState remoteState) && remoteState.IsDisguised)
-                    {
-                        ClearDisguise(player);
-                    }
+                    byte variantId = player == Player.m_localPlayer
+                        ? (byte)Mathf.Clamp(PropHuntState.LocalGuessWhoVariantId, 0, GuessWhoSimulation.VariantCount - 1)
+                        : PropHuntState.GetGuessWhoVariant(player);
+                    ApplyGuessWhoVariantVisual(player, variantId);
                 }
                 else if (IsVisuallyDisguised(player))
                 {
@@ -1201,6 +1309,401 @@ namespace ValheimPropHunt.Disguise
             holder.SetActive(false);
             holder.transform.SetParent(null, false);
             UnityEngine.Object.Destroy(holder);
+        }
+
+        public static void ClearAllFootprints()
+        {
+            for (int i = 0; i < FootprintPool.Length; i++)
+            {
+                PooledFootprintDecal decal = FootprintPool[i];
+                if (decal == null)
+                {
+                    continue;
+                }
+
+                decal.Active = false;
+                if (decal.Root != null && decal.Root.activeSelf)
+                {
+                    decal.Root.SetActive(false);
+                }
+            }
+
+            _activeFootprintCount = 0;
+            _nextFootprintPoolIndex = 0;
+            FootprintTracksByPlayerId.Clear();
+            CachedFireplaces.Clear();
+            _nextFireplaceCacheRefreshTime = 0f;
+            PropHuntState.LocalHearthDryActive = false;
+        }
+
+        private static void TickWeatherFootprints(float now)
+        {
+            // Always tick fadeout on any currently visible pooled footprint decals.
+            if (_activeFootprintCount > 0)
+            {
+                int remainingActive = 0;
+                for (int i = 0; i < FootprintPool.Length; i++)
+                {
+                    PooledFootprintDecal decal = FootprintPool[i];
+                    if (decal == null || !decal.Active)
+                    {
+                        continue;
+                    }
+
+                    if (decal.Root == null)
+                    {
+                        decal.Active = false;
+                        continue;
+                    }
+
+                    float elapsed = now - decal.SpawnTime;
+                    if (elapsed >= decal.Lifetime)
+                    {
+                        decal.Active = false;
+                        decal.Root.SetActive(false);
+                        continue;
+                    }
+
+                    float fade01 = 1f - Mathf.Clamp01(elapsed / Mathf.Max(0.1f, decal.Lifetime));
+                    if (decal.Renderer != null && decal.PropBlock != null)
+                    {
+                        Color baseColor = decal.IsFrost ? FootprintFrostBaseColor : FootprintMudBaseColor;
+                        baseColor.a *= fade01;
+                        decal.PropBlock.SetColor(ShaderPropColor, baseColor);
+                        decal.Renderer.SetPropertyBlock(decal.PropBlock);
+                    }
+
+                    remainingActive++;
+                }
+
+                _activeFootprintCount = remainingActive;
+            }
+
+            if (!PropHuntState.IsRoundActive ||
+                !PropHuntConfig.EffectiveWeatherFootprintsEnabled ||
+                !IsFootprintWeatherActive(out bool isFrost))
+            {
+                PropHuntState.LocalHearthDryActive = false;
+                return;
+            }
+
+            PropHuntBalanceData balance = PropHuntBalanceConfig.Current;
+            float dryRadius = balance != null && balance.HearthDryRadiusMeters > 0.1f
+                ? balance.HearthDryRadiusMeters
+                : DefaultHearthDryRadiusMeters;
+            float lifetimeSec = balance != null && balance.FootprintLifetimeSec > 0.25f
+                ? balance.FootprintLifetimeSec
+                : DefaultFootprintLifetimeSec;
+
+            if (now >= _nextFireplaceCacheRefreshTime)
+            {
+                RefreshFireplaceCache();
+                _nextFireplaceCacheRefreshTime = now + FireplaceCacheRefreshIntervalSec;
+            }
+
+            List<Player> allPlayers = Player.GetAllPlayers();
+            if (allPlayers == null || allPlayers.Count == 0)
+            {
+                PropHuntState.LocalHearthDryActive = false;
+                return;
+            }
+
+            bool updatedLocalDry = false;
+            float strideSq = FootprintStrideDistanceMeters * FootprintStrideDistanceMeters;
+
+            for (int i = 0; i < allPlayers.Count; i++)
+            {
+                Player p = allPlayers[i];
+                if (p == null ||
+                    PropHuntState.GetRole(p) != PlayerRole.Hider ||
+                    !PropHuntState.IsAlive(p) ||
+                    p.IsDead() ||
+                    PropHuntState.IsPlayerPetrified(p))
+                {
+                    continue;
+                }
+
+                Vector3 curPos = p.transform.position;
+                bool isBurningPropDisguise = IsDisguisedAsBurningHeatSource(p);
+                bool nearBurningHearth = !isBurningPropDisguise && IsNearBurningFireplace(curPos, dryRadius);
+                bool isDry = isBurningPropDisguise || nearBurningHearth;
+
+                if (p == Player.m_localPlayer)
+                {
+                    PropHuntState.LocalHearthDryActive = isDry;
+                    updatedLocalDry = true;
+                }
+
+                long pid = p.GetPlayerID();
+                if (!FootprintTracksByPlayerId.TryGetValue(pid, out FootprintPlayerTrack track))
+                {
+                    track = new FootprintPlayerTrack
+                    {
+                        HasLastPos = true,
+                        LastPos = curPos,
+                        NextFootIsLeft = false
+                    };
+                    FootprintTracksByPlayerId[pid] = track;
+                    continue;
+                }
+
+                if (isDry || PropHuntState.IsPositionLocked(p) || !p.IsOnGround())
+                {
+                    track.HasLastPos = true;
+                    track.LastPos = curPos;
+                    continue;
+                }
+
+                if (!track.HasLastPos)
+                {
+                    track.HasLastPos = true;
+                    track.LastPos = curPos;
+                    continue;
+                }
+
+                Vector3 delta = curPos - track.LastPos;
+                delta.y = 0f;
+                float distSq = delta.sqrMagnitude;
+                if (distSq < strideSq)
+                {
+                    continue;
+                }
+
+                // Skip teleport snaps (> 8m in one frame) so portal/body-swap warps do not leave stray footprints.
+                if (distSq > 64f)
+                {
+                    track.LastPos = curPos;
+                    continue;
+                }
+
+                float headingYaw = Mathf.Atan2(delta.x, delta.z) * Mathf.Rad2Deg;
+                Vector3 right = Quaternion.Euler(0f, headingYaw, 0f) * Vector3.right;
+                float sideSign = track.NextFootIsLeft ? -1f : 1f;
+                track.NextFootIsLeft = !track.NextFootIsLeft;
+                track.LastPos = curPos;
+
+                Vector3 printPos = curPos + right * (sideSign * 0.14f) + Vector3.up * 0.035f;
+                SpawnPooledFootprintDecal(printPos, headingYaw, isFrost, lifetimeSec, now);
+            }
+
+            if (!updatedLocalDry)
+            {
+                PropHuntState.LocalHearthDryActive = false;
+            }
+        }
+
+        private static bool IsFootprintWeatherActive(out bool isFrost)
+        {
+            isFrost = false;
+
+            ArenaWeatherPreset preset = PropHuntConfig.EffectiveWeatherPreset;
+            if (preset == ArenaWeatherPreset.Blizzard)
+            {
+                isFrost = true;
+                return true;
+            }
+
+            if (preset == ArenaWeatherPreset.Thunderstorm || preset == ArenaWeatherPreset.MistyFog)
+            {
+                isFrost = false;
+                return true;
+            }
+
+            EnvSetup currentEnv = EnvMan.instance != null ? EnvMan.instance.GetCurrentEnvironment() : null;
+            string envName = currentEnv != null ? currentEnv.m_name : null;
+            if (string.IsNullOrEmpty(envName))
+            {
+                return false;
+            }
+
+            if (envName.IndexOf("Snow", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                envName.IndexOf("Blizzard", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                envName.IndexOf("DeepNorth", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                isFrost = true;
+                return true;
+            }
+
+            if (envName.IndexOf("Thunder", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                envName.IndexOf("Rain", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                envName.IndexOf("Mist", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                envName.IndexOf("Fog", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                envName.IndexOf("Swamp", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                isFrost = false;
+                return true;
+            }
+
+            return false;
+        }
+
+        private static bool IsDisguisedAsBurningHeatSource(Player player)
+        {
+            if (player == null || !PropHuntState.IsDisguised(player))
+            {
+                return false;
+            }
+
+            int propFlags = PropHuntState.GetPropFlags(player);
+            if ((propFlags & PropHuntState.PropFlagFireplaceBurning) == 0)
+            {
+                return false;
+            }
+
+            int prefabHash = PropHuntState.GetDisguiseHash(player);
+            if (prefabHash == 0 ||
+                !PropWhitelist.TryGetEntry(prefabHash, out PropWhitelistEntry entry) ||
+                entry == null ||
+                string.IsNullOrEmpty(entry.PrefabName))
+            {
+                return false;
+            }
+
+            string name = entry.PrefabName;
+            return name.IndexOf("brazier", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   name.IndexOf("sconce", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   name.IndexOf("torch", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   name.IndexOf("hearth", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   name.IndexOf("fire_pit", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   name.IndexOf("bonfire", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private static void RefreshFireplaceCache()
+        {
+            CachedFireplaces.Clear();
+            Fireplace[] all = UnityEngine.Object.FindObjectsByType<Fireplace>(FindObjectsSortMode.None);
+            if (all == null)
+            {
+                return;
+            }
+
+            for (int i = 0; i < all.Length; i++)
+            {
+                if (all[i] != null)
+                {
+                    CachedFireplaces.Add(all[i]);
+                }
+            }
+        }
+
+        private static bool IsNearBurningFireplace(Vector3 worldPos, float radiusMeters)
+        {
+            float radiusSq = radiusMeters * radiusMeters;
+            for (int i = CachedFireplaces.Count - 1; i >= 0; i--)
+            {
+                Fireplace fp = CachedFireplaces[i];
+                if (fp == null)
+                {
+                    CachedFireplaces.RemoveAt(i);
+                    continue;
+                }
+
+                if (!fp.gameObject.activeInHierarchy || !fp.IsBurning())
+                {
+                    continue;
+                }
+
+                if ((fp.transform.position - worldPos).sqrMagnitude <= radiusSq)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static void SpawnPooledFootprintDecal(
+            Vector3 worldPos,
+            float yawDeg,
+            bool isFrost,
+            float lifetimeSec,
+            float now)
+        {
+            int slot = _nextFootprintPoolIndex;
+            _nextFootprintPoolIndex = (_nextFootprintPoolIndex + 1) % MaxPooledFootprints;
+
+            PooledFootprintDecal decal = FootprintPool[slot];
+            if (decal == null || decal.Root == null)
+            {
+                GameObject quad = GameObject.CreatePrimitive(PrimitiveType.Quad);
+                if (quad == null)
+                {
+                    return;
+                }
+
+                quad.name = $"PH_FootprintDecal_{slot}";
+                Collider col = quad.GetComponent<Collider>();
+                if (col != null)
+                {
+                    col.enabled = false;
+                    UnityEngine.Object.Destroy(col);
+                }
+
+                Renderer rend = quad.GetComponent<Renderer>();
+                if (rend != null)
+                {
+                    rend.shadowCastingMode = ShadowCastingMode.Off;
+                    rend.receiveShadows = false;
+                    Material mat = GetOrCreateFootprintMaterial();
+                    if (mat != null)
+                    {
+                        rend.sharedMaterial = mat;
+                    }
+                }
+
+                decal = new PooledFootprintDecal
+                {
+                    Root = quad,
+                    Renderer = rend,
+                    PropBlock = new MaterialPropertyBlock()
+                };
+                FootprintPool[slot] = decal;
+            }
+
+            Transform tf = decal.Root.transform;
+            tf.position = worldPos;
+            tf.rotation = Quaternion.Euler(90f, yawDeg, 0f);
+            tf.localScale = new Vector3(0.22f, 0.34f, 1f);
+
+            decal.SpawnTime = now;
+            decal.Lifetime = lifetimeSec;
+            decal.IsFrost = isFrost;
+
+            if (decal.Renderer != null && decal.PropBlock != null)
+            {
+                decal.PropBlock.SetColor(ShaderPropColor, isFrost ? FootprintFrostBaseColor : FootprintMudBaseColor);
+                decal.Renderer.SetPropertyBlock(decal.PropBlock);
+            }
+
+            if (!decal.Root.activeSelf)
+            {
+                decal.Root.SetActive(true);
+            }
+
+            if (!decal.Active)
+            {
+                decal.Active = true;
+                _activeFootprintCount++;
+            }
+        }
+
+        private static Material GetOrCreateFootprintMaterial()
+        {
+            if (_sharedFootprintMaterial != null)
+            {
+                return _sharedFootprintMaterial;
+            }
+
+            Shader shader = Shader.Find("Sprites/Default") ?? Shader.Find("Standard");
+            if (shader == null)
+            {
+                return null;
+            }
+
+            var mat = new Material(shader);
+            mat.color = Color.white;
+            _sharedFootprintMaterial = mat;
+            return _sharedFootprintMaterial;
         }
 
         private static DisguiseVisualState GetOrCreateState(Player player)

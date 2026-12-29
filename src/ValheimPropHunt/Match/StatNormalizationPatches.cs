@@ -152,7 +152,6 @@ namespace ValheimPropHunt.Match
                         PropHuntBalanceData balance = PropHuntBalanceConfig.Current;
                         float eikthyrSpeedMult = balance != null ? balance.EikthyrSpeedMultiplier : 1.22f;
                         float ratatoskSpeedMult = balance != null ? balance.RatatoskSpeedMultiplier : 1.18f;
-                        float balanceHiderCap = balance != null ? balance.MaxHiderSpeedMultiplier : 1.55f;
 
                         if (role == PlayerRole.Hider)
                         {
@@ -187,9 +186,7 @@ namespace ValheimPropHunt.Match
                                 hiderMult *= ratatoskSpeedMult;
                             }
 
-                            float maxHiderCap = Mathf.Max(
-                                1.0f,
-                                Mathf.Min(PropHuntConfig.EffectiveMaxHiderSpeedMultiplier, balanceHiderCap));
+                            float maxHiderCap = Mathf.Max(1.0f, PropHuntConfig.EffectiveMaxHiderSpeedMultiplier);
                             if (hiderMult > maxHiderCap)
                             {
                                 hiderMult = maxHiderCap;

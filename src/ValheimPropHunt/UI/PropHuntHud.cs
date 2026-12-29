@@ -26,9 +26,14 @@ namespace ValheimPropHunt.UI
         private static readonly Color LateJoinBannerColor = new Color(0.96f, 0.88f, 0.66f, 0.96f);
         private static readonly Color StatusPillGoldColor = new Color(1.0f, 0.88f, 0.36f, 1f);
         private static readonly Color StatusPillCyanColor = new Color(0.55f, 0.94f, 1.0f, 1f);
+        private static readonly Color StatusPillAmberColor = new Color(1.0f, 0.74f, 0.28f, 1f);
+        private static readonly Color BeehiveVignetteBaseColor = new Color(0.98f, 0.68f, 0.14f, 0.30f);
+        private static readonly Color BeehiveBannerColor = new Color(1.0f, 0.82f, 0.26f, 0.96f);
 
         private static bool _initialized;
         private static bool _isHudHidden;
+        private static bool _decoyEventHooked;
+        private static bool _localDecoyCloneActive;
         private static GameObject _rootObj;
         private static GameObject _blindfoldObj;
         private static Text _blindfoldText;
@@ -36,6 +41,9 @@ namespace ValheimPropHunt.UI
         private static Text _topBarText;
         private static GameObject _statusPillObj;
         private static Text _statusPillText;
+        private static GameObject _beehiveVignetteObj;
+        private static readonly Image[] BeehiveEdgeImages = new Image[4];
+        private static Text _beehiveBannerText;
         private static GameObject _lateJoinBannerObj;
         private static Text _lateJoinBannerText;
         private static GameObject _controlsHintObj;
@@ -102,6 +110,10 @@ namespace ValheimPropHunt.UI
         private static int _lastPillGwTotal = -1;
         private static int _lastPillGwSwapTenths = -1;
         private static KeyCode _lastPillGwKey = KeyCode.None;
+        private static bool _lastPillMirageActive;
+        private static int _lastPillMirageTenths = -1;
+        private static KeyCode _lastPillMirageKey = KeyCode.None;
+        private static bool _lastPillHearthDry;
 
         // Dirty-state caches for HUD texts
         private static int _lastBlindfoldSec = -1;
@@ -183,13 +195,18 @@ namespace ValheimPropHunt.UI
 
         public static void Initialize()
         {
-            if (_initialized)
+            if (_initialized || GUIManager.IsHeadless())
             {
                 return;
             }
 
             _initialized = true;
             GUIManager.OnCustomGUIAvailable += BuildGui;
+            if (!_decoyEventHooked)
+            {
+                _decoyEventHooked = true;
+                HiderAbilityController.OnLocalClutchAbilityRequested += HandleLocalClutchAbilityRequested;
+            }
 
             if (GUIManager.CustomGUIFront != null)
             {
@@ -205,6 +222,13 @@ namespace ValheimPropHunt.UI
             _onboardingToastShown = false;
             _lobbyPlayerSpawnTime = -1f;
             _lastObservedLocalPlayer = null;
+            _localDecoyCloneActive = false;
+
+            if (_decoyEventHooked)
+            {
+                _decoyEventHooked = false;
+                HiderAbilityController.OnLocalClutchAbilityRequested -= HandleLocalClutchAbilityRequested;
+            }
 
             if (!_initialized)
             {
@@ -216,12 +240,31 @@ namespace ValheimPropHunt.UI
             DestroyGui();
         }
 
+        public static void SetLocalDecoyCloneActive(bool active)
+        {
+            _localDecoyCloneActive = active;
+        }
+
+        private static void HandleLocalClutchAbilityRequested(
+            ClutchAbilityType type,
+            int prefabHash,
+            Vector3 worldPos,
+            float yaw,
+            float scaleHint)
+        {
+            if (type == ClutchAbilityType.DecoyDrop)
+            {
+                _localDecoyCloneActive = true;
+            }
+        }
+
         public static void ResetHudState()
         {
             PropHuntMenuPanel.ResetState();
             ScoreboardEntries.Clear();
             _scoreboardDirty = true;
             _lastScoreboardRound = -1;
+            _localDecoyCloneActive = false;
             ResetDirtyTextCaches();
             ResetCountdownTrackers();
             HideAllPanels();
@@ -293,6 +336,7 @@ namespace ValheimPropHunt.UI
                 SetActiveSafe(_blindfoldObj, false);
                 SetActiveSafe(_topBarObj, false);
                 SetActiveSafe(_statusPillObj, false);
+                SetActiveSafe(_beehiveVignetteObj, false);
                 SetActiveSafe(_controlsHintObj, false);
                 SetActiveSafe(_roundBannerObj, false);
                 SetActiveSafe(_scoreboardObj, false);
@@ -320,10 +364,16 @@ namespace ValheimPropHunt.UI
 
             PropHuntPhase phase = PropHuntState.CurrentPhase;
             MatchMode mode = PropHuntState.CurrentMode;
+            if (phase != PropHuntPhase.PreHide && phase != PropHuntPhase.ActiveHunt)
+            {
+                _localDecoyCloneActive = false;
+            }
 
             Player local = Player.m_localPlayer;
             PlayerRole localRole = local != null ? PropHuntState.GetRole(local) : PlayerRole.None;
             int wholeSec = Mathf.Max(0, Mathf.CeilToInt(PropHuntState.PhaseRemainingSec));
+
+            UpdateBeehiveVignette(phase);
 
             if (PropHuntState.IsInMatch && PropHuntState.IsLocalParticipant)
             {
@@ -1038,7 +1088,7 @@ namespace ValheimPropHunt.UI
                 string menuKeyLabel = GetCachedKeyLabel(ref _cachedMenuKey, ref _cachedMenuKeyLabel, menuKey);
                 local.Message(
                     MessageHud.MessageType.TopLeft,
-                    $"Valheim Prop Hunt v1.5 ready! Press [{menuKeyLabel}] for Quick Start, Bots, Loadouts & Rules",
+                    $"Valheim Prop Hunt v1.6 ready! Press [{menuKeyLabel}] for Quick Start, Bots, Loadouts & Rules",
                     0,
                     null,
                     false);
@@ -1231,16 +1281,53 @@ namespace ValheimPropHunt.UI
                     : 0;
             }
 
-            bool anyVisible = showWisp || forsakenMode != 0 || meadTenths > 0 || portalSec > 0 || showGuessWho;
+            bool hasActiveDecoyClone = _localDecoyCloneActive ||
+                                       PropHuntState.LocalMirageSwapCooldownRemaining > 0.05f ||
+                                       (PropHuntConfig.EffectiveDecoyChargesPerRound > 0 &&
+                                        PropHuntState.LocalDecoyCharges < PropHuntConfig.EffectiveDecoyChargesPerRound);
+            bool showMirageSwap = isActiveHunt &&
+                                  isAliveCombatant &&
+                                  localRole == PlayerRole.Hider &&
+                                  PropHuntConfig.EffectiveMirageDecoySwapEnabled &&
+                                  hasActiveDecoyClone;
+            int mirageTenths = (showMirageSwap && PropHuntState.LocalMirageSwapCooldownRemaining > 0.05f)
+                ? Mathf.Max(1, Mathf.RoundToInt(PropHuntState.LocalMirageSwapCooldownRemaining * 10f))
+                : 0;
+            KeyCode mirageKey = PropHuntConfig.DecoyDropKey != null ? PropHuntConfig.DecoyDropKey.Value : KeyCode.X;
+
+            bool showHearthDry = isActiveHunt &&
+                                 isAliveCombatant &&
+                                 localRole == PlayerRole.Hider &&
+                                 PropHuntConfig.EffectiveWeatherFootprintsEnabled &&
+                                 PropHuntState.LocalHearthDryActive &&
+                                 IsStormOrWetWeatherActive();
+
+            bool anyVisible = showWisp ||
+                              forsakenMode != 0 ||
+                              meadTenths > 0 ||
+                              portalSec > 0 ||
+                              showGuessWho ||
+                              showMirageSwap ||
+                              showHearthDry;
             SetActiveSafe(_statusPillObj, anyVisible);
             if (!anyVisible)
             {
                 return;
             }
 
-            Color targetColor = (forsakenMode == 2 || forsakenMode == 3 || (showGuessWho && gwCompleted >= gwTotal))
-                ? StatusPillGoldColor
-                : StatusPillCyanColor;
+            Color targetColor;
+            if (forsakenMode == 2 || forsakenMode == 3 || (showGuessWho && gwCompleted >= gwTotal))
+            {
+                targetColor = StatusPillGoldColor;
+            }
+            else if (showHearthDry)
+            {
+                targetColor = StatusPillAmberColor;
+            }
+            else
+            {
+                targetColor = StatusPillCyanColor;
+            }
             if (_statusPillText.color != targetColor)
             {
                 _statusPillText.color = targetColor;
@@ -1258,7 +1345,11 @@ namespace ValheimPropHunt.UI
                 _lastPillGwCompleted == gwCompleted &&
                 _lastPillGwTotal == gwTotal &&
                 _lastPillGwSwapTenths == gwSwapTenths &&
-                _lastPillGwKey == gwKey)
+                _lastPillGwKey == gwKey &&
+                _lastPillMirageActive == showMirageSwap &&
+                _lastPillMirageTenths == mirageTenths &&
+                _lastPillMirageKey == mirageKey &&
+                _lastPillHearthDry == showHearthDry)
             {
                 return;
             }
@@ -1276,12 +1367,50 @@ namespace ValheimPropHunt.UI
             _lastPillGwTotal = gwTotal;
             _lastPillGwSwapTenths = gwSwapTenths;
             _lastPillGwKey = gwKey;
+            _lastPillMirageActive = showMirageSwap;
+            _lastPillMirageTenths = mirageTenths;
+            _lastPillMirageKey = mirageKey;
+            _lastPillHearthDry = showHearthDry;
 
             StatusPillSb.Clear();
             bool hasSegment = false;
 
+            if (showHearthDry)
+            {
+                StatusPillSb.Append("HEARTH WARM (Dry)");
+                hasSegment = true;
+            }
+
+            if (showMirageSwap)
+            {
+                if (hasSegment)
+                {
+                    StatusPillSb.Append("   |   ");
+                }
+
+                string mirageKeyStr = GetCachedKeyLabel(ref _cachedDecoyKey, ref _cachedDecoyKeyLabel, mirageKey);
+                StatusPillSb.Append("[Alt+");
+                StatusPillSb.Append(mirageKeyStr);
+                StatusPillSb.Append("] Mirage Swap ");
+                if (mirageTenths > 0)
+                {
+                    AppendTenthsSeconds(StatusPillSb, mirageTenths);
+                }
+                else
+                {
+                    StatusPillSb.Append("READY");
+                }
+
+                hasSegment = true;
+            }
+
             if (showGuessWho)
             {
+                if (hasSegment)
+                {
+                    StatusPillSb.Append("   |   ");
+                }
+
                 StatusPillSb.Append("Tasks: ");
                 StatusPillSb.Append(gwCompleted);
                 StatusPillSb.Append('/');
@@ -1374,6 +1503,69 @@ namespace ValheimPropHunt.UI
             _statusPillText.text = StatusPillSb.ToString();
         }
 
+        private static bool IsStormOrWetWeatherActive()
+        {
+            ArenaWeatherPreset preset = PropHuntConfig.EffectiveWeatherPreset;
+            if (preset == ArenaWeatherPreset.Thunderstorm ||
+                preset == ArenaWeatherPreset.Blizzard ||
+                preset == ArenaWeatherPreset.MistyFog)
+            {
+                return true;
+            }
+
+            EnvMan env = EnvMan.instance;
+            EnvSetup currentEnv = env != null ? env.GetCurrentEnvironment() : null;
+            string envName = currentEnv != null ? currentEnv.m_name : null;
+            if (string.IsNullOrEmpty(envName))
+            {
+                return false;
+            }
+
+            return envName.IndexOf("rain", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   envName.IndexOf("storm", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   envName.IndexOf("snow", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   envName.IndexOf("blizzard", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   envName.IndexOf("mist", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private static void UpdateBeehiveVignette(PropHuntPhase phase)
+        {
+            if (_beehiveVignetteObj == null)
+            {
+                return;
+            }
+
+            float remaining = PropHuntState.LocalBeehiveDistractionRemaining;
+            bool show = phase == PropHuntPhase.ActiveHunt && remaining > 0.01f;
+            SetActiveSafe(_beehiveVignetteObj, show);
+            if (!show)
+            {
+                return;
+            }
+
+            float fade = Mathf.Clamp01(remaining / 0.6f);
+            float buzz = 0.72f + 0.28f * Mathf.Sin(Time.unscaledTime * 28f);
+            float alpha = BeehiveVignetteBaseColor.a * fade * buzz;
+            Color edgeColor = new Color(BeehiveVignetteBaseColor.r, BeehiveVignetteBaseColor.g, BeehiveVignetteBaseColor.b, alpha);
+
+            for (int i = 0; i < BeehiveEdgeImages.Length; i++)
+            {
+                if (BeehiveEdgeImages[i] != null)
+                {
+                    BeehiveEdgeImages[i].color = edgeColor;
+                }
+            }
+
+            if (_beehiveBannerText != null)
+            {
+                _beehiveBannerText.color = new Color(
+                    BeehiveBannerColor.r,
+                    BeehiveBannerColor.g,
+                    BeehiveBannerColor.b,
+                    BeehiveBannerColor.a * fade);
+            }
+        }
+
         private static void AppendTenthsSeconds(StringBuilder sb, int tenths)
         {
             int safe = Math.Max(0, tenths);
@@ -1388,6 +1580,7 @@ namespace ValheimPropHunt.UI
             SetActiveSafe(_blindfoldObj, false);
             SetActiveSafe(_topBarObj, false);
             SetActiveSafe(_statusPillObj, false);
+            SetActiveSafe(_beehiveVignetteObj, false);
             SetActiveSafe(_lateJoinBannerObj, false);
             SetActiveSafe(_controlsHintObj, false);
             SetActiveSafe(_roundBannerObj, false);
@@ -1479,6 +1672,10 @@ namespace ValheimPropHunt.UI
             _lastPillGwTotal = -1;
             _lastPillGwSwapTenths = -1;
             _lastPillGwKey = KeyCode.None;
+            _lastPillMirageActive = false;
+            _lastPillMirageTenths = -1;
+            _lastPillMirageKey = KeyCode.None;
+            _lastPillHearthDry = false;
         }
 
         private static void ResetCountdownTrackers()
@@ -1499,6 +1696,11 @@ namespace ValheimPropHunt.UI
 
         private static void BuildGui()
         {
+            if (GUIManager.IsHeadless())
+            {
+                return;
+            }
+
             DestroyGui();
 
             if (GUIManager.CustomGUIFront == null || GUIManager.Instance == null)
@@ -1583,6 +1785,62 @@ namespace ValheimPropHunt.UI
             _statusPillText.resizeTextForBestFit = true;
             _statusPillText.resizeTextMinSize = 11;
             _statusPillText.resizeTextMaxSize = 15;
+
+            // Amber buzzing screen-edge vignette overlay for Beehive Booby-Decoy distraction
+            _beehiveVignetteObj = new GameObject("PropHuntBeehiveVignette", typeof(RectTransform));
+            _beehiveVignetteObj.transform.SetParent(_rootObj.transform, false);
+            StretchFull(_beehiveVignetteObj.GetComponent<RectTransform>());
+
+            GameObject topEdge = CreatePanel(
+                "BeehiveEdgeTop",
+                _beehiveVignetteObj.transform,
+                new Vector2(0f, 1f),
+                new Vector2(1f, 1f),
+                new Vector2(0f, -54f),
+                Vector2.zero,
+                BeehiveVignetteBaseColor);
+            GameObject bottomEdge = CreatePanel(
+                "BeehiveEdgeBottom",
+                _beehiveVignetteObj.transform,
+                new Vector2(0f, 0f),
+                new Vector2(1f, 0f),
+                Vector2.zero,
+                new Vector2(0f, 54f),
+                BeehiveVignetteBaseColor);
+            GameObject leftEdge = CreatePanel(
+                "BeehiveEdgeLeft",
+                _beehiveVignetteObj.transform,
+                new Vector2(0f, 0f),
+                new Vector2(0f, 1f),
+                new Vector2(0f, 54f),
+                new Vector2(54f, -54f),
+                BeehiveVignetteBaseColor);
+            GameObject rightEdge = CreatePanel(
+                "BeehiveEdgeRight",
+                _beehiveVignetteObj.transform,
+                new Vector2(1f, 0f),
+                new Vector2(1f, 1f),
+                new Vector2(-54f, 54f),
+                new Vector2(0f, -54f),
+                BeehiveVignetteBaseColor);
+
+            BeehiveEdgeImages[0] = topEdge.GetComponent<Image>();
+            BeehiveEdgeImages[1] = bottomEdge.GetComponent<Image>();
+            BeehiveEdgeImages[2] = leftEdge.GetComponent<Image>();
+            BeehiveEdgeImages[3] = rightEdge.GetComponent<Image>();
+
+            _beehiveBannerText = CreateTextElement(
+                "BeehiveBuzzBannerText",
+                _beehiveVignetteObj.transform,
+                font,
+                22,
+                BeehiveBannerColor,
+                TextAnchor.MiddleCenter,
+                new Vector2(0.5f, 1f),
+                new Vector2(0.5f, 1f),
+                new Vector2(-280f, -124f),
+                new Vector2(280f, -92f));
+            _beehiveBannerText.text = "THE BEES ARE NOT HAPPY!";
 
             // Subtle top-center pill for non-participating players when a match is in progress
             _lateJoinBannerObj = CreatePanel(
@@ -1702,6 +1960,12 @@ namespace ValheimPropHunt.UI
             _topBarText = null;
             _statusPillObj = null;
             _statusPillText = null;
+            _beehiveVignetteObj = null;
+            for (int i = 0; i < BeehiveEdgeImages.Length; i++)
+            {
+                BeehiveEdgeImages[i] = null;
+            }
+            _beehiveBannerText = null;
             _lateJoinBannerObj = null;
             _lateJoinBannerText = null;
             _controlsHintObj = null;

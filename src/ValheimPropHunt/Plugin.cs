@@ -27,7 +27,7 @@ namespace ValheimPropHunt
     {
         public const string PluginGuid = "com.nharder.valheimprophunt";
         public const string PluginName = "ValheimPropHunt";
-        public const string PluginVersion = "1.5.0";
+        public const string PluginVersion = "1.6.0";
 
         public static Plugin Instance { get; private set; }
 
@@ -46,6 +46,15 @@ namespace ValheimPropHunt
             PropHuntBalanceConfig.OnBalanceChanged += HandleServerBalanceChanged;
             PropWhitelist.Initialize();
             MatchStateMachine.InitializeRpcs();
+            PartyHubBridge.Register(
+                "Prop Hunt",
+                PluginVersion,
+                PropHuntConfig.MenuKey != null ? PropHuntConfig.MenuKey.Value.ToString() : "F4",
+                MatchModeExtensions.GetPartyHubSubModes(),
+                () => MatchStateMachine.GetAvailableArenas().ToArray(),
+                MatchStateMachine.StartLegFromPartyHub,
+                MatchStateMachine.StopLegFromPartyHub,
+                () => PropHuntState.IsInMatch);
 
             CommandManager.Instance.AddConsoleCommand(new PropHuntConsoleCommand());
 
@@ -81,6 +90,8 @@ namespace ValheimPropHunt
                 TauntAudioManager.UpdateInput();
                 HiderAbilityController.UpdateInput();
                 ForcedPvpPatches.UpdateSeekerEchoRecon();
+                PropHuntMusicController.UpdateMusic(Time.deltaTime);
+                PropHuntTacticalRadar.UpdateRadar(Time.deltaTime);
                 PropHuntHud.UpdateHud();
             }
         }
@@ -98,12 +109,15 @@ namespace ValheimPropHunt
             }
 
             PropHuntState.SetCrossModActiveFlag(false);
+            PartyHubBridge.Unregister();
             MatchStateMachine.Shutdown();
             PropHuntBotController.DestroyMaterials();
             GuessWhoNpcController.DestroyMaterials();
 
             if (!_isHeadless)
             {
+                PropHuntMusicController.Reset();
+                PropHuntTacticalRadar.Dispose();
                 PropHuntHud.ResetHudState();
                 PropHuntHud.Dispose();
             }
@@ -139,6 +153,7 @@ namespace ValheimPropHunt
         private static void CleanupRuntimeState(bool resetWorldSession)
         {
             DisguiseVisualController.ClearAllDisguises();
+            DisguiseVisualController.ClearAllFootprints();
             PropColliderController.RestoreAllColliders();
             SpectatorDeathPatches.ExitAllSpectators();
             PropOrbitCameraPatches.ResetOrbit();
@@ -160,6 +175,9 @@ namespace ValheimPropHunt
             PropSampler.ResetCooldown();
             PropHuntHud.ResetHudState();
             PropHuntMenuPanel.ResetState();
+            PropHuntMusicController.Reset();
+            PropHuntTacticalRadar.ClearRoundMarkers();
+            PropHuntTacticalRadar.RestoreOriginalMap();
             SwingWrongHitDebouncer.Reset();
 
             if (resetWorldSession)
@@ -734,6 +752,12 @@ namespace ValheimPropHunt
                     "set mead toggle",
                     "set guesswhonpcs 30",
                     "set maxspeed 1.55",
+                    "set weatherfootprints toggle",
+                    "set mirageswap toggle",
+                    "set beehivedecoys toggle",
+                    "set wardbell toggle",
+                    "set tacticalradar toggle",
+                    "set musicstingers toggle",
                     "capture 28 CapturedBase",
                     "arenas",
                     "status",

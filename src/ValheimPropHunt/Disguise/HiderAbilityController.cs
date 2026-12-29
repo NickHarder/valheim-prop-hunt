@@ -66,9 +66,15 @@ namespace ValheimPropHunt.Disguise
         public static event Action<Vector3, Vector3> OnLocalAnkleBiterTackle;
         public static event Action OnLocalRequestHuginBait;
         public static event Action OnLocalRequestForsakenSurge;
+        public static event Action OnLocalRequestMirageSwap;
 
         public static bool IsAnkleBiterActiveNow()
         {
+            if (PropHuntState.CurrentMode == MatchMode.GuessWho)
+            {
+                return false;
+            }
+
             return PropHuntState.IsActiveHunt &&
                    (PropHuntState.CurrentMode == MatchMode.HunterRevenge ||
                     (PropHuntConfig.EffectiveAnkleBiterEnabled && PropHuntState.IsHuntOverdrive));
@@ -316,7 +322,15 @@ namespace ValheimPropHunt.Disguise
             KeyCode decoyKey = PropHuntConfig.DecoyDropKey != null ? PropHuntConfig.DecoyDropKey.Value : KeyCode.X;
             if (Input.GetKeyDown(decoyKey))
             {
-                TryTriggerLocalDecoyDrop(local, isPractice, now);
+                bool altHeld = Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt);
+                if (altHeld && PropHuntConfig.EffectiveMirageDecoySwapEnabled)
+                {
+                    TryTriggerLocalMirageSwap(local);
+                }
+                else
+                {
+                    TryTriggerLocalDecoyDrop(local, isPractice, now);
+                }
             }
 
             KeyCode smokeKey = PropHuntConfig.SmokePuffKey != null ? PropHuntConfig.SmokePuffKey.Value : KeyCode.C;
@@ -411,6 +425,39 @@ namespace ValheimPropHunt.Disguise
             }
 
             TauntAudioManager.PlaySpatialTauntAt(worldPos, 4, 1.25f, 0.45f);
+        }
+
+        private static void TryTriggerLocalMirageSwap(Player local)
+        {
+            if (local == null)
+            {
+                return;
+            }
+
+            if (PropHuntState.CurrentPhase != PropHuntPhase.ActiveHunt)
+            {
+                local.Message(
+                    MessageHud.MessageType.TopLeft,
+                    "Mirage Swap unlocks when the hunt begins!",
+                    0,
+                    null,
+                    false);
+                return;
+            }
+
+            float cooldownRemaining = PropHuntState.LocalMirageSwapCooldownRemaining;
+            if (cooldownRemaining > 0f)
+            {
+                local.Message(
+                    MessageHud.MessageType.TopLeft,
+                    $"Mirage Swap recharging: {cooldownRemaining:0.0}s",
+                    0,
+                    null,
+                    false);
+                return;
+            }
+
+            OnLocalRequestMirageSwap?.Invoke();
         }
 
         private static void TryTriggerLocalDecoyDrop(Player local, bool isPractice, float now)

@@ -10,7 +10,7 @@ namespace ValheimPropHunt.Config
 {
     public static class PropHuntConfig
     {
-        public const byte ConfigSyncProtocolVersion = 9;
+        public const byte ConfigSyncProtocolVersion = 10;
         private const byte SyncProtocolVersion = ConfigSyncProtocolVersion;
         private const double DiskReloadDebounceSeconds = 0.5;
         private const double SelfWriteIgnoreMilliseconds = 750.0;
@@ -76,6 +76,12 @@ namespace ValheimPropHunt.Config
         public static ConfigEntry<bool> ArenaPortalsAndMeadEnabled { get; private set; }
         public static ConfigEntry<float> MaxHiderSpeedMultiplier { get; private set; }
         public static ConfigEntry<int> GuessWhoNpcCount { get; private set; }
+        public static ConfigEntry<bool> WeatherFootprintsEnabled { get; private set; }
+        public static ConfigEntry<bool> MirageDecoySwapEnabled { get; private set; }
+        public static ConfigEntry<bool> BeehiveBoobyDecoysEnabled { get; private set; }
+        public static ConfigEntry<bool> WardBellEnabled { get; private set; }
+        public static ConfigEntry<bool> TacticalRadarEnabled { get; private set; }
+        public static ConfigEntry<bool> MusicStingersEnabled { get; private set; }
 
         public static ConfigEntry<KeyCode> DisguiseKey { get; private set; }
         public static ConfigEntry<KeyCode> RotateLeftKey { get; private set; }
@@ -167,6 +173,12 @@ namespace ValheimPropHunt.Config
         private static bool _syncArenaPortalsAndMeadEnabled;
         private static float _syncMaxHiderSpeedMultiplier = 1.55f;
         private static int _syncGuessWhoNpcCount = 30;
+        private static bool _syncWeatherFootprintsEnabled = true;
+        private static bool _syncMirageDecoySwapEnabled = true;
+        private static bool _syncBeehiveBoobyDecoysEnabled = true;
+        private static bool _syncWardBellEnabled = true;
+        private static bool _syncTacticalRadarEnabled = true;
+        private static bool _syncMusicStingersEnabled = true;
 
         public static float EffectivePreHideSeconds =>
             _hasSyncedOverrides ? _syncPreHideSeconds : (PreHideSeconds?.Value ?? 35f);
@@ -442,6 +454,24 @@ namespace ValheimPropHunt.Config
                 _hasSyncedOverrides ? _syncGuessWhoNpcCount : (GuessWhoNpcCount?.Value ?? 30),
                 24,
                 36);
+
+        public static bool EffectiveWeatherFootprintsEnabled =>
+            _hasSyncedOverrides ? _syncWeatherFootprintsEnabled : (WeatherFootprintsEnabled?.Value ?? true);
+
+        public static bool EffectiveMirageDecoySwapEnabled =>
+            _hasSyncedOverrides ? _syncMirageDecoySwapEnabled : (MirageDecoySwapEnabled?.Value ?? true);
+
+        public static bool EffectiveBeehiveBoobyDecoysEnabled =>
+            _hasSyncedOverrides ? _syncBeehiveBoobyDecoysEnabled : (BeehiveBoobyDecoysEnabled?.Value ?? true);
+
+        public static bool EffectiveWardBellEnabled =>
+            _hasSyncedOverrides ? _syncWardBellEnabled : (WardBellEnabled?.Value ?? true);
+
+        public static bool EffectiveTacticalRadarEnabled =>
+            _hasSyncedOverrides ? _syncTacticalRadarEnabled : (TacticalRadarEnabled?.Value ?? true);
+
+        public static bool EffectiveMusicStingersEnabled =>
+            _hasSyncedOverrides ? _syncMusicStingersEnabled : (MusicStingersEnabled?.Value ?? true);
 
         public static bool EffectiveWisplightActive =>
             EffectiveSelectedMatchMode == MatchMode.WispHunt || EffectiveWisplightHuntEnabled;
@@ -980,6 +1010,60 @@ namespace ValheimPropHunt.Config
                     new AcceptableValueRange<int>(24, 36),
                     AdminOnlyTag()));
 
+            WeatherFootprintsEnabled = config.Bind(
+                "Gameplay",
+                "WeatherFootprintsEnabled",
+                true,
+                new ConfigDescription(
+                    "If true, moving Hiders leave short-lived frost/mud footprints during wet or snowy weather (suppressed near lit hearths or as fire props).",
+                    null,
+                    AdminOnlyTag()));
+
+            MirageDecoySwapEnabled = config.Bind(
+                "Gameplay",
+                "MirageDecoySwapEnabled",
+                true,
+                new ConfigDescription(
+                    "If true, Hiders can press Alt+X to swap positions atomically with their active decoy clone.",
+                    null,
+                    AdminOnlyTag()));
+
+            BeehiveBoobyDecoysEnabled = config.Bind(
+                "Gameplay",
+                "BeehiveBoobyDecoysEnabled",
+                true,
+                new ConfigDescription(
+                    "If true, striking a Beehive prop or armed Beehive Booby-Decoy unleashes a short distracting bee swarm on the Seeker.",
+                    null,
+                    AdminOnlyTag()));
+
+            WardBellEnabled = config.Bind(
+                "Gameplay",
+                "WardBellEnabled",
+                true,
+                new ConfigDescription(
+                    "If true, spawns a central Dvergr Ward Recon Bell that Seekers can ring to shiver nearby Hiders while granting affected Hiders bonus Forsaken charge.",
+                    null,
+                    AdminOnlyTag()));
+
+            TacticalRadarEnabled = config.Bind(
+                "Gameplay",
+                "TacticalRadarEnabled",
+                true,
+                new ConfigDescription(
+                    "If true, replaces the small Valheim minimap with a live role-filtered 128x128 tactical radar during active matches.",
+                    null,
+                    AdminOnlyTag()));
+
+            MusicStingersEnabled = config.Bind(
+                "Gameplay",
+                "MusicStingersEnabled",
+                true,
+                new ConfigDescription(
+                    "If true, enables dynamic Valheim MusicMan tension stingers and indoor sky-arena wind dampening during matches.",
+                    null,
+                    AdminOnlyTag()));
+
             // Sky Arena (Server-Authoritative)
             ArenaCenterX = config.Bind(
                 "Arena",
@@ -1102,6 +1186,7 @@ namespace ValheimPropHunt.Config
 
             PropHuntState.OverdriveWindowSec = EffectiveFinalClimaxPulseSeconds;
             PropHuntState.AutoChainRounds = EffectiveAutoChainRounds;
+            PropHuntBalanceConfig.SetMaxHiderSpeedMultiplierInMemory(EffectiveMaxHiderSpeedMultiplier);
 
             config.SettingChanged += HandleConfigSettingChanged;
         }
@@ -1234,6 +1319,7 @@ namespace ValheimPropHunt.Config
 
             PropHuntState.OverdriveWindowSec = EffectiveFinalClimaxPulseSeconds;
             PropHuntState.AutoChainRounds = EffectiveAutoChainRounds;
+            PropHuntBalanceConfig.SetMaxHiderSpeedMultiplierInMemory(EffectiveMaxHiderSpeedMultiplier);
 
             if (ZNet.instance == null || ZNet.instance.IsServer())
             {
@@ -1343,6 +1429,37 @@ namespace ValheimPropHunt.Config
                 {
                     ArenaPortalsAndMeadEnabled.Value = values.ArenaPortalsAndMeadEnabled;
                 }
+
+                bool hardcore = preset == RulePreset.Hardcore;
+                if (WeatherFootprintsEnabled != null)
+                {
+                    WeatherFootprintsEnabled.Value = true;
+                }
+
+                if (MirageDecoySwapEnabled != null)
+                {
+                    MirageDecoySwapEnabled.Value = !hardcore;
+                }
+
+                if (BeehiveBoobyDecoysEnabled != null)
+                {
+                    BeehiveBoobyDecoysEnabled.Value = !hardcore;
+                }
+
+                if (WardBellEnabled != null)
+                {
+                    WardBellEnabled.Value = true;
+                }
+
+                if (TacticalRadarEnabled != null)
+                {
+                    TacticalRadarEnabled.Value = true;
+                }
+
+                if (MusicStingersEnabled != null)
+                {
+                    MusicStingersEnabled.Value = true;
+                }
             }
             finally
             {
@@ -1360,6 +1477,7 @@ namespace ValheimPropHunt.Config
             ActiveRulePreset = preset;
             PropHuntState.OverdriveWindowSec = EffectiveFinalClimaxPulseSeconds;
             PropHuntState.AutoChainRounds = EffectiveAutoChainRounds;
+            PropHuntBalanceConfig.SetMaxHiderSpeedMultiplierInMemory(EffectiveMaxHiderSpeedMultiplier);
 
             if (ZNet.instance == null || ZNet.instance.IsServer())
             {
@@ -1566,13 +1684,43 @@ namespace ValheimPropHunt.Config
                 case "portalsmead":
                     return TryApplyBoolSetting(ArenaPortalsAndMeadEnabled, "ArenaPortalsAndMeadEnabled", normVal, out feedback);
 
+                case "maxspeed":
                 case "maxhiderspeed":
                 case "maxhiderspeedmultiplier":
-                    return TryApplyFloatSetting(MaxHiderSpeedMultiplier, "MaxHiderSpeedMultiplier", normVal, 1.05f, 2.50f, "x", out feedback);
+                    if (TryApplyFloatSetting(MaxHiderSpeedMultiplier, "MaxHiderSpeedMultiplier", normVal, 1.05f, 2.50f, "x", out feedback))
+                    {
+                        PropHuntBalanceConfig.SetMaxHiderSpeedMultiplierInMemory(EffectiveMaxHiderSpeedMultiplier);
+                        return true;
+                    }
+                    return false;
 
                 case "guesswhonpcs":
                 case "guesswhonpccount":
                     return TryApplyIntSetting(GuessWhoNpcCount, "GuessWhoNpcCount", normVal, 24, 36, string.Empty, out feedback);
+
+                case "weatherfootprints":
+                case "footprints":
+                    return TryApplyBoolSetting(WeatherFootprintsEnabled, "WeatherFootprintsEnabled", normVal, out feedback);
+
+                case "mirageswap":
+                case "miragedecoyswap":
+                    return TryApplyBoolSetting(MirageDecoySwapEnabled, "MirageDecoySwapEnabled", normVal, out feedback);
+
+                case "beehivedecoys":
+                case "beehiveboobydecoys":
+                    return TryApplyBoolSetting(BeehiveBoobyDecoysEnabled, "BeehiveBoobyDecoysEnabled", normVal, out feedback);
+
+                case "wardbell":
+                case "reconbell":
+                    return TryApplyBoolSetting(WardBellEnabled, "WardBellEnabled", normVal, out feedback);
+
+                case "tacticalradar":
+                case "radar":
+                    return TryApplyBoolSetting(TacticalRadarEnabled, "TacticalRadarEnabled", normVal, out feedback);
+
+                case "musicstingers":
+                case "music":
+                    return TryApplyBoolSetting(MusicStingersEnabled, "MusicStingersEnabled", normVal, out feedback);
 
                 case "arenax":
                     return TryApplyFloatSetting(ArenaCenterX, "ArenaCenterX", normVal, -9500f, 9500f, "m", out feedback, marksCustom: false);
@@ -1584,7 +1732,7 @@ namespace ValheimPropHunt.Config
                     return TryApplyFloatSetting(ArenaAltitudeY, "ArenaAltitudeY", normVal, 5500f, 6500f, "m", out feedback, marksCustom: false);
 
                 default:
-                    feedback = $"Unknown setting '{key}'. Supported: mode, weather, seekers, tierfilter, maxswaps, hiderjump, hidersprint, loadoutmode, roulettesec, mimics, autochain, infected, huntsec, prehidesec, roundendsec, autotaunt, forceautotaunt, whiff, airwhiff, smallhp, mediumhp, largehp, seekerdmg, seekerhp, hitheal, killheal, seekerstam, hiderstam, seekerspeed, decoycharges, smokecharges, disguisecd, tauntcd, tauntheal, climaxsec, overdrivetaunt, overdrivespeed, possess, boobydecoys, echocd, bots, hiderbots, anklebiter, anklebitercd, anklebiterstun, stormring, stormstart, stormradius, stormdps, odinravens, muninsec, forsakensurge, surgesec, wisphunt, portalsmead, maxhiderspeed, guesswhonpcs, arenax, arenaz, arenay.";
+                    feedback = $"Unknown setting '{key}'. Supported: mode, weather, seekers, tierfilter, maxswaps, hiderjump, hidersprint, loadoutmode, roulettesec, mimics, autochain, infected, huntsec, prehidesec, roundendsec, autotaunt, forceautotaunt, whiff, airwhiff, smallhp, mediumhp, largehp, seekerdmg, seekerhp, hitheal, killheal, seekerstam, hiderstam, seekerspeed, decoycharges, smokecharges, disguisecd, tauntcd, tauntheal, climaxsec, overdrivetaunt, overdrivespeed, possess, boobydecoys, echocd, bots, hiderbots, anklebiter, anklebitercd, anklebiterstun, stormring, stormstart, stormradius, stormdps, odinravens, muninsec, forsakensurge, surgesec, wisphunt, portalsmead, maxspeed, maxhiderspeed, guesswhonpcs, weatherfootprints, mirageswap, beehivedecoys, wardbell, tacticalradar, musicstingers, arenax, arenaz, arenay.";
                     return false;
             }
         }
@@ -1761,6 +1909,7 @@ namespace ValheimPropHunt.Config
                 MarkCustomRulePreset();
                 PropHuntState.OverdriveWindowSec = EffectiveFinalClimaxPulseSeconds;
                 PropHuntState.AutoChainRounds = EffectiveAutoChainRounds;
+                PropHuntBalanceConfig.SetMaxHiderSpeedMultiplierInMemory(EffectiveMaxHiderSpeedMultiplier);
 
                 if (ZNet.instance == null || ZNet.instance.IsServer())
                 {
@@ -2111,6 +2260,7 @@ namespace ValheimPropHunt.Config
         {
             PropHuntState.OverdriveWindowSec = EffectiveFinalClimaxPulseSeconds;
             PropHuntState.AutoChainRounds = EffectiveAutoChainRounds;
+            PropHuntBalanceConfig.SetMaxHiderSpeedMultiplierInMemory(EffectiveMaxHiderSpeedMultiplier);
 
             if (_suppressSettingChangedEvent)
             {
@@ -2237,6 +2387,45 @@ namespace ValheimPropHunt.Config
             pkg.Write(ArenaPortalsAndMeadEnabled?.Value ?? false);
             pkg.Write(EffectiveMaxHiderSpeedMultiplier);
             pkg.Write(EffectiveGuessWhoNpcCount);
+            pkg.Write(WeatherFootprintsEnabled?.Value ?? true);
+            pkg.Write(MirageDecoySwapEnabled?.Value ?? true);
+            pkg.Write(BeehiveBoobyDecoysEnabled?.Value ?? true);
+            pkg.Write(WardBellEnabled?.Value ?? true);
+            pkg.Write(TacticalRadarEnabled?.Value ?? true);
+            pkg.Write(MusicStingersEnabled?.Value ?? true);
+            pkg.Write(BuildServerProfileNamesCsv());
+        }
+
+        private static string BuildServerProfileNamesCsv()
+        {
+            try
+            {
+                List<string> profiles = PropHuntProfileManager.ListProfiles();
+                if (profiles == null || profiles.Count == 0)
+                {
+                    PropHuntState.SetServerAvailableProfiles(string.Empty);
+                    return string.Empty;
+                }
+
+                var sanitized = new List<string>(Math.Min(profiles.Count, 64));
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < profiles.Count && sanitized.Count < 64; i++)
+                {
+                    string clean = PropHuntProfileManager.SanitizeProfileName(profiles[i]);
+                    if (!string.IsNullOrEmpty(clean) && seen.Add(clean))
+                    {
+                        sanitized.Add(clean);
+                    }
+                }
+
+                string csv = sanitized.Count > 0 ? string.Join(",", sanitized) : string.Empty;
+                PropHuntState.SetServerAvailableProfiles(csv);
+                return csv;
+            }
+            catch
+            {
+                return PropHuntState.GetServerAvailableProfilesCsv();
+            }
         }
 
         public static void ApplySyncedConfig(ZPackage pkg)
@@ -2324,6 +2513,13 @@ namespace ValheimPropHunt.Config
             _syncArenaPortalsAndMeadEnabled = pkg.ReadBool();
             float maxHiderSpeed = pkg.ReadSingle();
             int guessWhoNpcs = pkg.ReadInt();
+            _syncWeatherFootprintsEnabled = pkg.ReadBool();
+            _syncMirageDecoySwapEnabled = pkg.ReadBool();
+            _syncBeehiveBoobyDecoysEnabled = pkg.ReadBool();
+            _syncWardBellEnabled = pkg.ReadBool();
+            _syncTacticalRadarEnabled = pkg.ReadBool();
+            _syncMusicStingersEnabled = pkg.ReadBool();
+            string serverProfilesCsv = pkg.ReadString() ?? string.Empty;
             _syncMaxHiderSpeedMultiplier = Mathf.Clamp(
                 float.IsNaN(maxHiderSpeed) || float.IsInfinity(maxHiderSpeed) ? 1.55f : maxHiderSpeed,
                 1.05f,
@@ -2335,6 +2531,8 @@ namespace ValheimPropHunt.Config
             _hasSyncedOverrides = true;
             PropHuntState.OverdriveWindowSec = EffectiveFinalClimaxPulseSeconds;
             PropHuntState.AutoChainRounds = EffectiveAutoChainRounds;
+            PropHuntState.SetServerAvailableProfiles(serverProfilesCsv);
+            PropHuntBalanceConfig.SetMaxHiderSpeedMultiplierInMemory(_syncMaxHiderSpeedMultiplier);
         }
 
         public static void ClearSyncedOverrides()
@@ -2399,9 +2597,16 @@ namespace ValheimPropHunt.Config
             _syncArenaPortalsAndMeadEnabled = false;
             _syncMaxHiderSpeedMultiplier = 1.55f;
             _syncGuessWhoNpcCount = 30;
+            _syncWeatherFootprintsEnabled = true;
+            _syncMirageDecoySwapEnabled = true;
+            _syncBeehiveBoobyDecoysEnabled = true;
+            _syncWardBellEnabled = true;
+            _syncTacticalRadarEnabled = true;
+            _syncMusicStingersEnabled = true;
             ActiveRulePreset = _localRulePreset;
             PropHuntState.OverdriveWindowSec = EffectiveFinalClimaxPulseSeconds;
             PropHuntState.AutoChainRounds = EffectiveAutoChainRounds;
+            PropHuntBalanceConfig.SetMaxHiderSpeedMultiplierInMemory(EffectiveMaxHiderSpeedMultiplier);
         }
     }
 }

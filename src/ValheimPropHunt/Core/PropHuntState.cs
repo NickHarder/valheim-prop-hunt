@@ -26,8 +26,10 @@ namespace ValheimPropHunt.Core
         public static readonly int HashPropFlags = "ph_propFlags".GetStableHashCode();
         public static readonly int HashDecoyTag = "ph_decoy".GetStableHashCode();
         public static readonly int HashDecoyOwner = "ph_decoyOwner".GetStableHashCode();
+        public static readonly int HashGuessWhoVariant = "ph_gw_variant".GetStableHashCode();
 
         private static readonly Dictionary<long, PlayerRole> SyncedRolesByPlayerId = new Dictionary<long, PlayerRole>();
+        public static readonly Dictionary<long, byte> SyncedGuessWhoHiderVariants = new Dictionary<long, byte>();
 
         public static PropHuntPhase CurrentPhase { get; set; } = PropHuntPhase.Lobby;
         public static MatchMode CurrentMode { get; set; } = MatchMode.Standard;
@@ -57,6 +59,7 @@ namespace ValheimPropHunt.Core
         public static float PropRouletteNextMorphSec { get; set; }
         public static float FreezeRescueProgress01 { get; set; }
         public static IReadOnlyList<string> ServerAvailableArenas { get; set; } = Array.Empty<string>();
+        public static IReadOnlyList<string> ServerAvailableProfiles { get; set; } = Array.Empty<string>();
         public static string LobbySelectedArena { get; set; } = string.Empty;
         public static bool IsLocalSpectatingLateJoin { get; set; }
         public static bool IsStormRingActive { get; set; }
@@ -72,6 +75,164 @@ namespace ValheimPropHunt.Core
         public static int LocalGuessWhoTasksTotal { get; set; }
         public static float LocalGuessWhoSwapCooldownRemaining { get; set; }
         public static int LocalGuessWhoVariantId { get; set; }
+        public static float LocalBeehiveDistractionRemaining { get; set; }
+        public static float LocalMirageSwapCooldownRemaining { get; set; }
+        public static float LocalWardBellCooldownRemaining { get; set; }
+        public static bool LocalHearthDryActive { get; set; }
+
+        public static void SetServerAvailableProfiles(string csv)
+        {
+            if (string.IsNullOrWhiteSpace(csv))
+            {
+                ServerAvailableProfiles = Array.Empty<string>();
+                return;
+            }
+
+            string[] rawParts = csv.Split(',');
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var list = new List<string>(Math.Min(rawParts.Length, 64));
+            for (int i = 0; i < rawParts.Length && list.Count < 64; i++)
+            {
+                string trimmed = rawParts[i]?.Trim();
+                if (!string.IsNullOrEmpty(trimmed) && seen.Add(trimmed))
+                {
+                    list.Add(trimmed);
+                }
+            }
+
+            ServerAvailableProfiles = list.Count == 0
+                ? (IReadOnlyList<string>)Array.Empty<string>()
+                : list.AsReadOnly();
+        }
+
+        public static string GetServerAvailableProfilesCsv()
+        {
+            IReadOnlyList<string> profiles = ServerAvailableProfiles;
+            if (profiles == null || profiles.Count == 0)
+            {
+                return string.Empty;
+            }
+
+            return string.Join(",", profiles);
+        }
+
+        public static void SetGuessWhoVariant(long playerId, byte variantId)
+        {
+            if (playerId == 0L)
+            {
+                return;
+            }
+
+            byte clamped = (byte)Mathf.Clamp(variantId, 0, 5);
+            SyncedGuessWhoHiderVariants[playerId] = clamped;
+
+            Player local = Player.m_localPlayer;
+            if (local != null && local.GetPlayerID() == playerId)
+            {
+                LocalGuessWhoVariantId = clamped;
+                ZDO zdo = GetOwnedZdo(local);
+                if (zdo != null && zdo.GetInt(HashGuessWhoVariant, -1) != clamped)
+                {
+                    zdo.Set(HashGuessWhoVariant, (int)clamped);
+                }
+            }
+        }
+
+        public static void SetGuessWhoVariant(Player player, byte variantId)
+        {
+            if (player == null)
+            {
+                return;
+            }
+
+            byte clamped = (byte)Mathf.Clamp(variantId, 0, 5);
+            long playerId = player.GetPlayerID();
+            if (playerId != 0L)
+            {
+                SyncedGuessWhoHiderVariants[playerId] = clamped;
+            }
+
+            if (player == Player.m_localPlayer)
+            {
+                LocalGuessWhoVariantId = clamped;
+            }
+
+            ZDO zdo = GetOwnedZdo(player);
+            if (zdo != null && zdo.GetInt(HashGuessWhoVariant, -1) != clamped)
+            {
+                zdo.Set(HashGuessWhoVariant, (int)clamped);
+            }
+        }
+
+        public static void SetSyncedGuessWhoVariants(IReadOnlyDictionary<long, byte> map)
+        {
+            SyncedGuessWhoHiderVariants.Clear();
+            if (map == null || map.Count == 0)
+            {
+                return;
+            }
+
+            foreach (KeyValuePair<long, byte> kv in map)
+            {
+                SetGuessWhoVariant(kv.Key, kv.Value);
+            }
+        }
+
+        public static bool TryGetGuessWhoVariant(long playerId, out byte variantId)
+        {
+            if (playerId != 0L && SyncedGuessWhoHiderVariants.TryGetValue(playerId, out variantId))
+            {
+                return true;
+            }
+
+            variantId = 0;
+            return false;
+        }
+
+        public static bool TryGetGuessWhoVariant(Player player, out byte variantId)
+        {
+            variantId = 0;
+            if (player == null)
+            {
+                return false;
+            }
+
+            long playerId = player.GetPlayerID();
+            if (playerId != 0L && SyncedGuessWhoHiderVariants.TryGetValue(playerId, out byte synced))
+            {
+                variantId = (byte)Mathf.Clamp(synced, 0, 5);
+                return true;
+            }
+
+            ZDO zdo = GetValidZdo(player);
+            if (zdo != null)
+            {
+                int raw = zdo.GetInt(HashGuessWhoVariant, -1);
+                if (raw >= 0)
+                {
+                    variantId = (byte)Mathf.Clamp(raw, 0, 5);
+                    return true;
+                }
+            }
+
+            if (player == Player.m_localPlayer)
+            {
+                variantId = (byte)Mathf.Clamp(LocalGuessWhoVariantId, 0, 5);
+                return true;
+            }
+
+            return false;
+        }
+
+        public static byte GetGuessWhoVariant(Player player)
+        {
+            return TryGetGuessWhoVariant(player, out byte variantId) ? variantId : (byte)0;
+        }
+
+        public static void ClearGuessWhoVariants()
+        {
+            SyncedGuessWhoHiderVariants.Clear();
+        }
 
         public static void SetCrossModActiveFlag(bool active)
         {
@@ -390,7 +551,9 @@ namespace ValheimPropHunt.Core
             SeekerSpawnPos = Vector3.zero;
             AutoChainRounds = false;
             ServerAvailableArenas = Array.Empty<string>();
+            ServerAvailableProfiles = Array.Empty<string>();
             LobbySelectedArena = string.Empty;
+            ClearGuessWhoVariants();
             ResetAllState();
         }
 
@@ -430,8 +593,13 @@ namespace ValheimPropHunt.Core
             LocalGuessWhoTasksTotal = 0;
             LocalGuessWhoSwapCooldownRemaining = 0f;
             LocalGuessWhoVariantId = 0;
+            LocalBeehiveDistractionRemaining = 0f;
+            LocalMirageSwapCooldownRemaining = 0f;
+            LocalWardBellCooldownRemaining = 0f;
+            LocalHearthDryActive = false;
             SetCrossModActiveFlag(false);
             SyncedRolesByPlayerId.Clear();
+            ClearGuessWhoVariants();
 
             Player local = Player.m_localPlayer;
             if (local != null)
@@ -446,6 +614,7 @@ namespace ValheimPropHunt.Core
                     zdo.Set(HashHoverText, string.Empty);
                     zdo.Set(HashScaleHint, 1f);
                     zdo.Set(HashPropFlags, 0);
+                    zdo.Set(HashGuessWhoVariant, -1);
                 }
             }
         }

@@ -207,7 +207,7 @@ namespace ValheimPropHunt.Tests
         }
 
         [Fact]
-        public void PropHuntConfig_ConfigSyncProtocolVersion_IsExpectedV150Protocol()
+        public void PropHuntConfig_ConfigSyncProtocolVersion_IsExpectedV160Protocol()
         {
             using var modAssembly = LoadModAssembly();
             TypeDefinition? configType = modAssembly.MainModule.GetType("ValheimPropHunt.Config.PropHuntConfig");
@@ -216,7 +216,7 @@ namespace ValheimPropHunt.Tests
             FieldDefinition? versionField = configType!.Fields.FirstOrDefault(f =>
                 string.Equals(f.Name, "ConfigSyncProtocolVersion", StringComparison.Ordinal) && f.HasConstant);
             Assert.NotNull(versionField);
-            Assert.Equal((byte)9, Convert.ToByte(versionField!.Constant));
+            Assert.Equal((byte)10, Convert.ToByte(versionField!.Constant));
         }
 
         [Fact]
@@ -290,7 +290,7 @@ namespace ValheimPropHunt.Tests
             Assert.NotNull(verField);
             string? compiledPluginVer = verField!.Constant as string;
 
-            const string ExpectedVersion = "1.5.0";
+            const string ExpectedVersion = "1.6.0";
             Assert.Equal(ExpectedVersion, pluginVer);
             Assert.Equal(ExpectedVersion, compiledPluginVer);
             Assert.Equal(ExpectedVersion, csprojVer);

@@ -31,6 +31,16 @@ namespace ValheimPropHunt.Disguise
 
         public static event Action<ZDOID> OnLocalPossessPropRequested;
 
+        public static bool ShouldBlockPropSampling(MatchMode mode, PropHuntPhase phase)
+        {
+            if (mode == MatchMode.GuessWho)
+            {
+                return true;
+            }
+
+            return mode == MatchMode.PropRoulette && phase == PropHuntPhase.ActiveHunt;
+        }
+
         public static void Update()
         {
             if (!PropHuntState.IsInMatch && !DisguiseVisualController.HasActiveDisguises)
@@ -51,6 +61,11 @@ namespace ValheimPropHunt.Disguise
 
                     DisguiseVisualController.SyncDisguiseVisuals(p);
                 }
+            }
+
+            if (PropHuntState.CurrentMode == MatchMode.GuessWho)
+            {
+                return;
             }
 
             Player local = Player.m_localPlayer;
@@ -78,6 +93,11 @@ namespace ValheimPropHunt.Disguise
         {
             entry = default;
             displayName = string.Empty;
+
+            if (PropHuntState.CurrentMode == MatchMode.GuessWho)
+            {
+                return false;
+            }
 
             int hitCount = RaycastSortedHits(local);
             if (hitCount <= 0)
@@ -139,6 +159,11 @@ namespace ValheimPropHunt.Disguise
 
         public static bool TrySampleAndDisguiseLocalPlayer()
         {
+            if (PropHuntState.CurrentMode == MatchMode.GuessWho)
+            {
+                return false;
+            }
+
             Player local = Player.m_localPlayer;
             if (local == null || local.m_nview == null || !local.m_nview.IsValid())
             {
@@ -307,7 +332,8 @@ namespace ValheimPropHunt.Disguise
 
         public static bool TryApplyRandomRouletteDisguise(Player local)
         {
-            if (local == null ||
+            if (PropHuntState.CurrentMode == MatchMode.GuessWho ||
+                local == null ||
                 local.m_nview == null ||
                 !local.m_nview.IsValid() ||
                 !PropHuntState.IsRoundActive ||
@@ -444,7 +470,8 @@ namespace ValheimPropHunt.Disguise
 
         public static bool TryApplyFallbackDisguise(Player local, string preferredPrefab = "piece_chest_barrel")
         {
-            if (local == null || local.m_nview == null || !local.m_nview.IsValid() ||
+            if (PropHuntState.CurrentMode == MatchMode.GuessWho ||
+                local == null || local.m_nview == null || !local.m_nview.IsValid() ||
                 PropHuntState.IsDisguised(local) || !PropHuntState.IsAlive(local) || local.IsDead() ||
                 ZNetScene.instance == null)
             {

@@ -5,6 +5,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using ValheimPropHunt.Config;
 using ValheimPropHunt.Core;
+using ValheimPropHunt.Disguise;
 
 namespace ValheimPropHunt.Match
 {
@@ -34,11 +35,19 @@ namespace ValheimPropHunt.Match
         {
             public byte Id;
             public byte VariantId;
+            public VikingVisualCloneFactory.ClonedVikingVisual VikingVisual;
             public VillagerVisualRig Rig;
             public Vector3 TargetPos;
             public float TargetYaw;
             public GuessWhoNpcAnimState AnimState;
+            public GuessWhoNpcAnimState LastAnimState;
             public float AnimPhase;
+            public float NextEmoteTime;
+            public int EmoteCycle;
+
+            public GameObject Root => VikingVisual != null && VikingVisual.Root != null
+                ? VikingVisual.Root
+                : (Rig != null ? Rig.Root : null);
         }
 
         private sealed class ClientTaskBeacon
@@ -78,10 +87,23 @@ namespace ValheimPropHunt.Match
         private static readonly GuessWhoSimulation ServerSim = new GuessWhoSimulation();
         private static readonly ZPackage _reusableNpcSyncPkg = new ZPackage();
         private static readonly List<GuessWhoVec3> ScratchFloorWaypoints = new List<GuessWhoVec3>(64);
+        private static readonly List<Vector3> ScratchUnitySeekerPositions = new List<Vector3>(16);
+        private static readonly List<GuessWhoVec3> ScratchSimSeekerPositions = new List<GuessWhoVec3>(16);
+        private static readonly List<(long Id, GuessWhoVec3 Pos, float Speed)> ScratchSimHiderCandidates =
+            new List<(long Id, GuessWhoVec3 Pos, float Speed)>(16);
         private static readonly Dictionary<byte, ClientNpcVisual> ClientNpcs = new Dictionary<byte, ClientNpcVisual>(GuessWhoSimulation.MaxNpcCount);
         private static readonly HashSet<byte> ScratchSeenNpcIds = new HashSet<byte>();
         private static readonly List<byte> ScratchRemoveNpcIds = new List<byte>(GuessWhoSimulation.MaxNpcCount);
         private static readonly List<ClientTaskBeacon> ClientTaskBeacons = new List<ClientTaskBeacon>(8);
+
+        private static readonly string[] SocialEmoteNames =
+        {
+            "emote_wave",
+            "emote_toast",
+            "emote_laugh"
+        };
+
+        public static Action<List<Vector3>> PopulateServerSeekerPositions;
 
         private static float _serverSyncAccum;
         private static float _beaconAnimPhase;
@@ -191,13 +213,33 @@ namespace ValheimPropHunt.Match
 
         public static bool TickServer(float dt, float nowTime, out ZPackage snapshotPkg)
         {
+            ScratchUnitySeekerPositions.Clear();
+            PopulateServerSeekerPositions?.Invoke(ScratchUnitySeekerPositions);
+            return TickServer(dt, nowTime, ScratchUnitySeekerPositions, out snapshotPkg);
+        }
+
+        public static bool TickServer(
+            float dt,
+            float nowTime,
+            IReadOnlyList<Vector3> seekerPositions,
+            out ZPackage snapshotPkg)
+        {
             snapshotPkg = null;
             if (!ServerSim.IsInitialized || dt <= 0f)
             {
                 return false;
             }
 
-            ServerSim.Tick(dt, nowTime);
+            ScratchSimSeekerPositions.Clear();
+            if (seekerPositions != null)
+            {
+                for (int i = 0; i < seekerPositions.Count; i++)
+                {
+                    ScratchSimSeekerPositions.Add(ToSimVec(seekerPositions[i]));
+                }
+            }
+
+            ServerSim.Tick(dt, nowTime, ScratchSimSeekerPositions);
             _serverSyncAccum += dt;
             if (_serverSyncAccum < SyncIntervalSec)
             {
@@ -209,6 +251,66 @@ namespace ValheimPropHunt.Match
             WriteNpcSyncPackageServer(_reusableNpcSyncPkg);
             snapshotPkg = _reusableNpcSyncPkg;
             return true;
+        }
+
+        public static bool TryPickAiSeekerGuessWhoTargetServer(
+            Vector3 seekerPos,
+            float visionRange,
+            IReadOnlyList<(long Id, Vector3 Pos, float Speed)> humanHiders,
+            out bool isNpcTarget,
+            out byte npcId,
+            out long hiderId,
+            out Vector3 targetPos)
+        {
+            isNpcTarget = false;
+            npcId = 0;
+            hiderId = 0L;
+            targetPos = Vector3.zero;
+
+            if (!ServerSim.IsInitialized)
+            {
+                return false;
+            }
+
+            ScratchSimHiderCandidates.Clear();
+            if (humanHiders != null)
+            {
+                for (int i = 0; i < humanHiders.Count; i++)
+                {
+                    var entry = humanHiders[i];
+                    ScratchSimHiderCandidates.Add((entry.Id, ToSimVec(entry.Pos), entry.Speed));
+                }
+            }
+
+            bool found = ServerSim.EvaluateSeekerSuspicionTarget(
+                ToSimVec(seekerPos),
+                visionRange,
+                ScratchSimHiderCandidates,
+                Time.realtimeSinceStartup,
+                out isNpcTarget,
+                out npcId,
+                out hiderId,
+                out GuessWhoVec3 simTarget);
+
+            if (found)
+            {
+                targetPos = ToUnityVec(simTarget);
+            }
+
+            return found;
+        }
+
+        public static void MarkNpcClearedForAiSeekerServer(byte npcId, float nowTime, float durationSec = 10.0f)
+        {
+            if (ServerSim.IsInitialized && npcId != 0)
+            {
+                ServerSim.MarkNpcClearedForAiSeeker(npcId, nowTime, durationSec);
+            }
+        }
+
+        public static void CopyServerHiderVariants(Dictionary<long, byte> destination)
+        {
+            ServerSim.CopyHiderVariants(destination);
         }
 
         public static ZPackage BuildNpcSyncPackageServer()
@@ -436,19 +538,34 @@ namespace ValheimPropHunt.Match
 
                 ScratchSeenNpcIds.Add(id);
 
-                if (!ClientNpcs.TryGetValue(id, out ClientNpcVisual vis) || vis == null || vis.Rig == null || vis.Rig.Root == null)
+                if (!ClientNpcs.TryGetValue(id, out ClientNpcVisual vis) || vis == null || vis.Root == null)
                 {
-                    VillagerVisualRig rig = CreateVillagerVisualRig($"PH_GuessWhoNpc_{id}", variantId, null);
-                    rig.Root.transform.SetPositionAndRotation(pos, Quaternion.Euler(0f, yawDeg, 0f));
+                    VikingVisualCloneFactory.ClonedVikingVisual vikingVisual =
+                        VikingVisualCloneFactory.CreateVillagerClone(variantId, null);
+                    VillagerVisualRig fallbackRig = null;
+                    if (vikingVisual == null || vikingVisual.Root == null)
+                    {
+                        fallbackRig = CreateVillagerVisualRig($"PH_GuessWhoNpc_{id}", variantId, null);
+                    }
+
+                    GameObject rootObj = vikingVisual != null && vikingVisual.Root != null
+                        ? vikingVisual.Root
+                        : fallbackRig.Root;
+                    rootObj.transform.SetPositionAndRotation(pos, Quaternion.Euler(0f, yawDeg, 0f));
+
                     vis = new ClientNpcVisual
                     {
                         Id = id,
                         VariantId = variantId,
-                        Rig = rig,
+                        VikingVisual = vikingVisual,
+                        Rig = fallbackRig,
                         TargetPos = pos,
                         TargetYaw = yawDeg,
                         AnimState = animState,
-                        AnimPhase = (id * 0.73f) % (Mathf.PI * 2f)
+                        LastAnimState = animState,
+                        AnimPhase = (id * 0.73f) % (Mathf.PI * 2f),
+                        NextEmoteTime = 0f,
+                        EmoteCycle = id % SocialEmoteNames.Length
                     };
                     ClientNpcs[id] = vis;
                 }
@@ -457,13 +574,20 @@ namespace ValheimPropHunt.Match
                     if (vis.VariantId != variantId)
                     {
                         vis.VariantId = variantId;
-                        ApplyVariantColorsToRig(vis.Rig, variantId);
+                        if (vis.VikingVisual != null && vis.VikingVisual.Root != null)
+                        {
+                            VikingVisualCloneFactory.ApplyVillagerVariant(vis.VikingVisual, variantId);
+                        }
+                        else if (vis.Rig != null)
+                        {
+                            ApplyVariantColorsToRig(vis.Rig, variantId);
+                        }
                     }
 
                     // Snap immediately on Body-Swap teleports instead of interpolating across the arena.
-                    if ((vis.Rig.Root.transform.position - pos).sqrMagnitude >= TeleportSnapDistSq)
+                    if ((vis.Root.transform.position - pos).sqrMagnitude >= TeleportSnapDistSq)
                     {
-                        vis.Rig.Root.transform.SetPositionAndRotation(pos, Quaternion.Euler(0f, yawDeg, 0f));
+                        vis.Root.transform.SetPositionAndRotation(pos, Quaternion.Euler(0f, yawDeg, 0f));
                     }
 
                     vis.TargetPos = pos;
@@ -484,9 +608,9 @@ namespace ValheimPropHunt.Match
             for (int i = 0; i < ScratchRemoveNpcIds.Count; i++)
             {
                 byte removeId = ScratchRemoveNpcIds[i];
-                if (ClientNpcs.TryGetValue(removeId, out ClientNpcVisual vis) && vis?.Rig?.Root != null)
+                if (ClientNpcs.TryGetValue(removeId, out ClientNpcVisual vis) && vis?.Root != null)
                 {
-                    UnityEngine.Object.Destroy(vis.Rig.Root);
+                    UnityEngine.Object.Destroy(vis.Root);
                 }
 
                 ClientNpcs.Remove(removeId);
@@ -637,24 +761,79 @@ namespace ValheimPropHunt.Match
             {
                 float posLerp = Mathf.Clamp01(safeDt * 13f);
                 float yawLerp = Mathf.Clamp01(safeDt * 15f);
+                float nowUnscaled = Time.unscaledTime;
 
                 foreach (ClientNpcVisual vis in ClientNpcs.Values)
                 {
-                    if (vis == null || vis.Rig == null || vis.Rig.Root == null)
+                    GameObject rootObj = vis != null ? vis.Root : null;
+                    if (vis == null || rootObj == null)
                     {
                         continue;
                     }
 
-                    Transform rootTf = vis.Rig.Root.transform;
+                    Transform rootTf = rootObj.transform;
                     Vector3 prevPos = rootTf.position;
+                    float prevYaw = rootTf.eulerAngles.y;
+
                     Vector3 nextPos = Vector3.Lerp(prevPos, vis.TargetPos, posLerp);
                     rootTf.position = nextPos;
 
-                    float nextYaw = Mathf.LerpAngle(rootTf.eulerAngles.y, vis.TargetYaw, yawLerp);
+                    float nextYaw = Mathf.LerpAngle(prevYaw, vis.TargetYaw, yawLerp);
                     rootTf.rotation = Quaternion.Euler(0f, nextYaw, 0f);
 
                     float horizSpeed = new Vector3(nextPos.x - prevPos.x, 0f, nextPos.z - prevPos.z).magnitude / Mathf.Max(0.001f, safeDt);
-                    AnimateVillagerRig(vis.Rig, vis.AnimState, horizSpeed, safeDt, ref vis.AnimPhase);
+                    float turnSpeed = Mathf.DeltaAngle(prevYaw, nextYaw) * Mathf.Deg2Rad / Mathf.Max(0.001f, safeDt);
+
+                    bool stateEntered = vis.AnimState != vis.LastAnimState;
+                    vis.LastAnimState = vis.AnimState;
+
+                    string emoteTrigger = null;
+                    if (vis.AnimState == GuessWhoNpcAnimState.InspectTask)
+                    {
+                        if (stateEntered || nowUnscaled >= vis.NextEmoteTime)
+                        {
+                            emoteTrigger = "emote_point";
+                            vis.NextEmoteTime = nowUnscaled + 2.4f;
+                        }
+                    }
+                    else if (vis.AnimState == GuessWhoNpcAnimState.SocialChat)
+                    {
+                        if (stateEntered || nowUnscaled >= vis.NextEmoteTime)
+                        {
+                            emoteTrigger = SocialEmoteNames[vis.EmoteCycle % SocialEmoteNames.Length];
+                            vis.EmoteCycle++;
+                            vis.NextEmoteTime = nowUnscaled + 2.2f + (vis.Id % 3) * 0.45f;
+                        }
+                    }
+                    else if (vis.AnimState == GuessWhoNpcAnimState.Emote)
+                    {
+                        if (stateEntered || nowUnscaled >= vis.NextEmoteTime)
+                        {
+                            emoteTrigger = SocialEmoteNames[(vis.Id + vis.EmoteCycle) % SocialEmoteNames.Length];
+                            vis.EmoteCycle++;
+                            vis.NextEmoteTime = nowUnscaled + 2.6f;
+                        }
+                    }
+                    else
+                    {
+                        vis.NextEmoteTime = 0f;
+                    }
+
+                    bool isGrounded = vis.AnimState != GuessWhoNpcAnimState.Hop;
+                    if (vis.VikingVisual != null && vis.VikingVisual.Root != null)
+                    {
+                        VikingVisualCloneFactory.UpdateLocomotion(
+                            vis.VikingVisual,
+                            horizSpeed,
+                            turnSpeed,
+                            isGrounded,
+                            isAttacking: false,
+                            emoteTrigger: emoteTrigger);
+                    }
+                    else if (vis.Rig != null)
+                    {
+                        AnimateVillagerRig(vis.Rig, vis.AnimState, horizSpeed, safeDt, ref vis.AnimPhase);
+                    }
                 }
             }
 
@@ -709,12 +888,13 @@ namespace ValheimPropHunt.Match
 
             foreach (ClientNpcVisual vis in ClientNpcs.Values)
             {
-                if (vis == null || vis.Rig == null || vis.Rig.Root == null)
+                GameObject rootObj = vis != null ? vis.Root : null;
+                if (rootObj == null)
                 {
                     continue;
                 }
 
-                Vector3 pos = vis.Rig.Root.transform.position;
+                Vector3 pos = rootObj.transform.position;
                 if (Mathf.Abs(hitPos.y - pos.y) > maxVertDiff)
                 {
                     continue;
@@ -902,8 +1082,12 @@ namespace ValheimPropHunt.Match
                 return;
             }
 
-            bool isScattering = animState == GuessWhoNpcAnimState.Scatter;
-            bool isWalking = isScattering || animState == GuessWhoNpcAnimState.Walk || horizSpeed > 0.30f;
+            bool isScattering = animState == GuessWhoNpcAnimState.Scatter || animState == GuessWhoNpcAnimState.JogBurst;
+            bool isHop = animState == GuessWhoNpcAnimState.Hop;
+            bool isEmoting = animState == GuessWhoNpcAnimState.Emote ||
+                             animState == GuessWhoNpcAnimState.SocialChat ||
+                             animState == GuessWhoNpcAnimState.InspectTask;
+            bool isWalking = isScattering || isHop || animState == GuessWhoNpcAnimState.Walk || horizSpeed > 0.30f;
 
             if (isScattering)
             {
@@ -913,7 +1097,7 @@ namespace ValheimPropHunt.Match
             {
                 animPhase += dt * Mathf.Clamp(horizSpeed * 2.8f, 4.5f, 11.5f);
             }
-            else if (animState == GuessWhoNpcAnimState.Emote)
+            else if (isEmoting)
             {
                 animPhase += dt * 6.5f;
             }
@@ -966,7 +1150,7 @@ namespace ValheimPropHunt.Match
             {
                 float legSwing = Mathf.Sin(animPhase) * 26f;
                 float armSwing = Mathf.Sin(animPhase) * 20f;
-                float bobY = Mathf.Abs(Mathf.Sin(animPhase)) * 0.045f;
+                float bobY = Mathf.Abs(Mathf.Sin(animPhase)) * (isHop ? 0.24f : 0.045f);
                 if (rig.BodyPivot != null)
                 {
                     rig.BodyPivot.localPosition = new Vector3(0f, bobY, 0f);
@@ -998,7 +1182,7 @@ namespace ValheimPropHunt.Match
                     rig.RightArmPivot.localRotation = Quaternion.Euler(armSwing, 0f, 0f);
                 }
             }
-            else if (animState == GuessWhoNpcAnimState.Emote)
+            else if (isEmoting)
             {
                 // Tavern wave / friendly gesture animation
                 if (rig.BodyPivot != null)
@@ -1145,9 +1329,9 @@ namespace ValheimPropHunt.Match
         {
             foreach (ClientNpcVisual vis in ClientNpcs.Values)
             {
-                if (vis?.Rig?.Root != null)
+                if (vis?.Root != null)
                 {
-                    UnityEngine.Object.Destroy(vis.Rig.Root);
+                    UnityEngine.Object.Destroy(vis.Root);
                 }
             }
 

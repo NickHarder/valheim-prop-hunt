@@ -43,6 +43,9 @@ namespace ValheimPropHunt.Combat
         private static Coroutine s_infectedCoroutine;
         private static bool s_exitingSpectator;
         private static long s_lastSeekerAttackerId;
+        private static bool s_awaitingServerTagSwapRespawn;
+        private static float s_awaitingServerTagSwapEnteredTime;
+        private static float s_awaitingServerTagSwapUntil;
 
         private static string s_botSpectateLabel = string.Empty;
         private static int s_botSpectateIndex = -1;
@@ -95,6 +98,7 @@ namespace ValheimPropHunt.Combat
         }
 
         private const float InfectedRespawnDelaySec = 3f;
+        private const float TagSwapServerConfirmTimeoutSec = 8f;
 
         private static void SuppressSpectatorVisuals(Player player, bool force = false)
         {
@@ -310,8 +314,36 @@ namespace ValheimPropHunt.Combat
                 }
                 else if (s_spectators.Contains(p) && !IsInfectedConverting(p))
                 {
-                    ExitSpectatorMode(p);
+                    if (p == Player.m_localPlayer &&
+                        s_awaitingServerTagSwapRespawn &&
+                        PropHuntState.CurrentMode == MatchMode.TagSwap &&
+                        PropHuntState.IsActiveHunt &&
+                        PropHuntState.GetRole(p) == PlayerRole.Seeker)
+                    {
+                        s_awaitingServerTagSwapRespawn = false;
+                        s_awaitingServerTagSwapUntil = 0f;
+                        float elapsed = Time.unscaledTime - s_awaitingServerTagSwapEnteredTime;
+                        float remainingDelay = Mathf.Max(0f, InfectedRespawnDelaySec - elapsed);
+                        if (remainingDelay <= 0.05f)
+                        {
+                            ApplyLocalConvertedSeekerState(p);
+                        }
+                        else
+                        {
+                            s_infectedCoroutine = p.StartCoroutine(InfectedConversionRoutine(p, remainingDelay));
+                        }
+                    }
+                    else
+                    {
+                        ExitSpectatorMode(p);
+                    }
                 }
+            }
+
+            if (s_awaitingServerTagSwapRespawn && Time.unscaledTime >= s_awaitingServerTagSwapUntil)
+            {
+                s_awaitingServerTagSwapRespawn = false;
+                s_awaitingServerTagSwapUntil = 0f;
             }
         }
 
@@ -378,10 +410,16 @@ namespace ValheimPropHunt.Combat
                 return;
             }
 
-            if (cancelInfected && player == Player.m_localPlayer && s_infectedCoroutine != null)
+            if (cancelInfected && player == Player.m_localPlayer)
             {
-                player.StopCoroutine(s_infectedCoroutine);
-                s_infectedCoroutine = null;
+                if (s_infectedCoroutine != null)
+                {
+                    player.StopCoroutine(s_infectedCoroutine);
+                    s_infectedCoroutine = null;
+                }
+
+                s_awaitingServerTagSwapRespawn = false;
+                s_awaitingServerTagSwapUntil = 0f;
             }
 
             s_spectators.Remove(player);
@@ -425,6 +463,8 @@ namespace ValheimPropHunt.Combat
         public static void ExitAllSpectators()
         {
             s_lastSeekerAttackerId = 0L;
+            s_awaitingServerTagSwapRespawn = false;
+            s_awaitingServerTagSwapUntil = 0f;
             ResetBotSpectateTarget();
 
             if (s_infectedCoroutine != null && Player.m_localPlayer != null)
@@ -450,9 +490,13 @@ namespace ValheimPropHunt.Combat
             s_suppressedVisuals.Clear();
         }
 
-        private static IEnumerator InfectedConversionRoutine(Player player)
+        private static IEnumerator InfectedConversionRoutine(Player player, float delaySeconds = InfectedRespawnDelaySec)
         {
-            yield return new WaitForSeconds(InfectedRespawnDelaySec);
+            if (delaySeconds > 0f)
+            {
+                yield return new WaitForSeconds(delaySeconds);
+            }
+
             s_infectedCoroutine = null;
 
             if (player == null || player != Player.m_localPlayer)
@@ -465,11 +509,26 @@ namespace ValheimPropHunt.Combat
                 yield break;
             }
 
+            ApplyLocalConvertedSeekerState(player);
+        }
+
+        private static void ApplyLocalConvertedSeekerState(Player player)
+        {
+            if (player == null || player != Player.m_localPlayer || !PropHuntState.IsActiveHunt)
+            {
+                return;
+            }
+
+            s_awaitingServerTagSwapRespawn = false;
+            s_awaitingServerTagSwapUntil = 0f;
+
             PropHuntState.SetRole(player, PlayerRole.Seeker);
             PropHuntState.SetAlive(player, true);
             PropHuntState.SetPlayerPetrified(player, false);
             ResetLocalTwistState();
             ExitSpectatorMode(player, cancelInfected: false);
+            ResetBotSpectateTarget();
+            PropOrbitCameraPatches.ResetOrbit();
 
             float seekerHp = PropHuntConfig.EffectiveSeekerBaseHp;
             player.SetMaxHealth(seekerHp);
@@ -616,13 +675,45 @@ namespace ValheimPropHunt.Combat
                 PropHuntState.SetAlive(__instance, false);
                 MatchStateMachine.NotifyPlayerEliminated(__instance.GetPlayerID(), __instance.GetPlayerName(), killerId, disguiseLabel);
 
+                bool serverAlreadyConvertedToSeeker =
+                    mode == MatchMode.TagSwap &&
+                    PropHuntState.IsActiveHunt &&
+                    PropHuntState.GetRole(__instance) == PlayerRole.Seeker;
+
+                bool waitForAuthoritativeTagSwap =
+                    PropHuntState.IsActiveHunt &&
+                    mode == MatchMode.TagSwap &&
+                    killerId == 0L &&
+                    !serverAlreadyConvertedToSeeker;
+
                 bool convertToSeeker = PropHuntState.IsActiveHunt &&
-                                       (mode == MatchMode.TagSwap ||
+                                       ((mode == MatchMode.TagSwap && (killerId != 0L || serverAlreadyConvertedToSeeker)) ||
                                         mode == MatchMode.Infected ||
                                         PropHuntConfig.EffectiveInfectedMode);
-                if (convertToSeeker)
+                if (waitForAuthoritativeTagSwap)
                 {
                     EnterSpectatorMode(__instance);
+                    if (s_infectedCoroutine != null)
+                    {
+                        __instance.StopCoroutine(s_infectedCoroutine);
+                        s_infectedCoroutine = null;
+                    }
+
+                    s_awaitingServerTagSwapRespawn = true;
+                    s_awaitingServerTagSwapEnteredTime = Time.unscaledTime;
+                    s_awaitingServerTagSwapUntil = Time.unscaledTime + TagSwapServerConfirmTimeoutSec;
+                    __instance.Message(
+                        MessageHud.MessageType.Center,
+                        "Tagged! Waiting for server role swap...",
+                        0,
+                        null,
+                        true);
+                }
+                else if (convertToSeeker)
+                {
+                    EnterSpectatorMode(__instance);
+                    s_awaitingServerTagSwapRespawn = false;
+                    s_awaitingServerTagSwapUntil = 0f;
                     if (s_infectedCoroutine != null)
                     {
                         __instance.StopCoroutine(s_infectedCoroutine);
@@ -751,7 +842,17 @@ namespace ValheimPropHunt.Combat
         [HarmonyPriority(Priority.Low)]
         private static void GameCamera_UpdateCamera_BotSpectateFallback_Postfix(GameCamera __instance, float dt)
         {
-            if (__instance == null || !PropHuntState.IsInMatch || !PropHuntState.IsLocalSpectator)
+            Player local = Player.m_localPlayer;
+            bool blockedByTagSwapState = PropHuntState.CurrentMode == MatchMode.TagSwap &&
+                                         local != null &&
+                                         (PropHuntState.IsAlive(local) ||
+                                          IsInfectedConverting(local) ||
+                                          s_awaitingServerTagSwapRespawn);
+
+            if (__instance == null ||
+                !PropHuntState.IsInMatch ||
+                !PropHuntState.IsLocalSpectator ||
+                blockedByTagSwapState)
             {
                 if (IsFollowingBotSpectateTarget || s_botSpectateAnglesInit)
                 {
@@ -761,7 +862,6 @@ namespace ValheimPropHunt.Combat
                 return;
             }
 
-            Player local = Player.m_localPlayer;
             if (local == null)
             {
                 ResetBotSpectateTarget();

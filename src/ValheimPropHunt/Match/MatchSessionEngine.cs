@@ -605,6 +605,79 @@ namespace ValheimPropHunt.Match
             }
         }
 
+        public static bool ShouldUseCoopSeekerVsBotHiders(
+            MatchMode mode,
+            int configuredHiderBots,
+            int humanCount,
+            bool hiderBotsSupportedForMode)
+        {
+            return mode.IsCompetitive() &&
+                   configuredHiderBots > 0 &&
+                   hiderBotsSupportedForMode &&
+                   humanCount >= 1;
+        }
+
+        public static bool ShouldUseCoopSeekerVsBotHiders(
+            MatchMode mode,
+            int configuredHiderBots,
+            int configuredSeekerBots,
+            int humanCount,
+            bool hiderBotsSupportedForMode = true)
+        {
+            return configuredSeekerBots == 0 &&
+                   ShouldUseCoopSeekerVsBotHiders(mode, configuredHiderBots, humanCount, hiderBotsSupportedForMode);
+        }
+
+        public bool PromoteFallbackHiderFromSeekers(Random rng)
+        {
+            if (HidersAlive > 0 || _participants.Count == 0)
+            {
+                return false;
+            }
+
+            var aliveSeekers = new List<MatchParticipant>();
+            for (int i = 0; i < _participants.Count; i++)
+            {
+                MatchParticipant p = _participants[i];
+                if (!p.IsDisconnected && p.Alive && p.Role == PlayerRole.Seeker)
+                {
+                    aliveSeekers.Add(p);
+                }
+            }
+
+            if (aliveSeekers.Count == 0)
+            {
+                return false;
+            }
+
+            int pickIdx = rng != null ? rng.Next(0, aliveSeekers.Count) : 0;
+            MatchParticipant chosen = aliveSeekers[pickIdx];
+            chosen.Role = PlayerRole.Hider;
+            chosen.Alive = true;
+            chosen.IsFrozen = false;
+            return true;
+        }
+
+        public bool TryTagSwapSeekerOntoBotHider(long attackerPlayerId)
+        {
+            if (attackerPlayerId == 0L)
+            {
+                return false;
+            }
+
+            MatchParticipant attacker = FindParticipant(attackerPlayerId);
+            if (attacker == null || attacker.IsDisconnected || !attacker.Alive || attacker.Role != PlayerRole.Seeker)
+            {
+                return false;
+            }
+
+            RecordBotElimination(attackerPlayerId);
+            attacker.Role = PlayerRole.Hider;
+            attacker.Alive = true;
+            attacker.IsFrozen = false;
+            return true;
+        }
+
         public bool RecordBotElimination(long killerPlayerId)
         {
             if (killerPlayerId == 0L)

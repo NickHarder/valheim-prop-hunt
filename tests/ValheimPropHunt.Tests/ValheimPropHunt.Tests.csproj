@@ -27,6 +27,7 @@
     <Compile Include="../../src/ValheimPropHunt/Combat/SeekerWeaponCatalog.cs" Link="Linked/SeekerWeaponCatalog.cs" />
     <Compile Include="../../src/ValheimPropHunt/Combat/SwingWrongHitDebouncer.cs" Link="Linked/SwingWrongHitDebouncer.cs" />
     <Compile Include="../../src/ValheimPropHunt/Core/MatchEnums.cs" Link="Linked/MatchEnums.cs" />
+    <Compile Include="../../src/ValheimPropHunt/Core/PartyHubBridge.cs" Link="Linked/PartyHubBridge.cs" />
     <Compile Include="../../src/ValheimPropHunt/Config/PropCatalog.cs" Link="Linked/PropCatalog.cs" />
     <Compile Include="../../src/ValheimPropHunt/Config/PropHuntBalanceConfig.cs" Link="Linked/PropHuntBalanceConfig.cs" />
     <Compile Include="../../src/ValheimPropHunt/Config/PropHuntProfileManager.cs" Link="Linked/PropHuntProfileManager.cs" />

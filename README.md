@@ -1,6 +1,6 @@
-# Valheim Prop Hunt (`v1.5.0`)
+# Valheim Prop Hunt (`v1.6.0`)
 
-A crash-safe, Valheim 1.0 multiplayer **Prop Hunt** minigame mod designed for PC Steam friend groups (1–10 players, listen-server and dedicated-server compatible) featuring **10 competitive game modes + 2 solo practice modes (12 total, including *Guess Who* crowd stealth)**, **8 built-in sky arenas**, **Live Balance Studio (`PropHuntBalance.json` + `/ph profile`)**, **AI Seeker & AI Hider Bots** (for solo or co-op play), **4 authentic Valheim-themed twists** (**Hugin & Munin** ravens, **`[U]` Forsaken Altar Surges**, **Mistlands Wisplight & Shroud Hunt**, and **Bifrost Portal Pairs & Mead Hall Fermenter Taps**), **Hunter Revenge** (`[K]` Small-prop Ankle-Biter Tackle), **Odin's Storm** shrinking storm ring, a **3-tab `[F4]` Valheim woodpanel with `[-]`/`[+]` steppers & Profile Bar**, **Seeker `[R]` Echo Recon Pulse**, **Booby-Trap Decoys**, **Possess Prop** swap-in-place mutator, **4 Seeker weapon archetypes + tactical utilities**, **6 sky-arena weather presets**, **1-click rule presets**, and **crash-safe inventory + character snapshots**.
+A crash-safe, Valheim 1.0 multiplayer **Prop Hunt** minigame mod designed for PC Steam friend groups (1–10 players, listen-server and dedicated-server compatible) featuring **10 competitive game modes + 2 solo practice modes (12 total, including *Guess Who* crowd stealth)**, **AI 2.0 (`VisEquipment` Vikings, `Y = 5600m` Sky NavMesh, realistic *Guess Who* crowds & mode-aware bots)**, **8 built-in sky arenas**, **Live Balance Studio (`PropHuntBalance.json` + `/ph profile`)**, **dynamic `MusicMan` atmosphere & live `128×128` Tactical Minimap Radar**, **8 authentic Valheim 1.0 signature twists** (**Hugin & Munin** ravens, **`[U]` Forsaken Altar Surges**, **Mistlands Wisplight & Shroud Hunt**, **Bifrost Portal Pairs & Mead Hall Fermenter Taps**, **Weather Footprints & Hearth Drying**, **`[Alt+X]` Loki's Mirage Swap**, **Beehive Booby-Decoys**, and **Dvergr Ward Recon Bell**), **Hunter Revenge** (`[K]` Small-prop Ankle-Biter Tackle), **Odin's Storm** shrinking storm ring, a **3-tab `[F4]` Valheim woodpanel with `[-]`/`[+]` steppers & server-synced Profile Bar**, **Seeker `[R]` Echo Recon Pulse**, **Possess Prop** swap-in-place mutator, **4 Seeker weapon archetypes + tactical utilities**, **6 sky-arena weather presets**, **1-click rule presets**, **`ValheimPartyHub` `[F2]` playlist provider integration**, and **crash-safe inventory + character snapshots**.
 
 ## Documentation & Engineering Specs
 - **[PLAN.md](PLAN.md)** — Full architecture, `.csproj` & CI setup, network ZDO/RPC protocol, 45-prop whitelist, Valheim 1.0 Harmony signatures, sky arena blueprint spec, and playtest checklist.
@@ -10,14 +10,31 @@ A crash-safe, Valheim 1.0 multiplayer **Prop Hunt** minigame mod designed for PC
 
 ---
 
-## Dual-Mod Coexistence with ValheimTTT
+## 5-Mod Party Suite Coexistence & `ValheimPartyHub` Integration
 
-`ValheimPropHunt v1.4.0` and `ValheimTTT v3.1.0` can be installed side-by-side in the **same r2modman/Gale profile or dedicated server** with zero DLL swapping:
-- **Disjoint Sky Arenas**: Prop Hunt builds at **`(4096, 5600, 4096)`** while ValheimTTT builds at **`(-4096, 5600, -4096)`**.
-- **Zero Hotkey Collisions (12 Prop Hunt Defaults)**: Prop Hunt uses **`F4`** (Menu), **`F3`** (Scoreboard), **`G`/`Q`/`E`/`F`/`T`/`X`/`C`/`R`/`K`/`U`** (`TackleKey = K` and `ForsakenSurgeKey = U` stay completely clear of ValheimTTT); ValheimTTT uses **`F6`** (Host Wizard), **`F1`** (Role Guide), **`M`** (Buy Menu), **`Y`** (Radio), **`Z`** (Callouts), **`V`/`B`/`H`/`J`/`I`**.
-- **Cross-Mod Session Guard**: Prop Hunt stays completely dormant until started via **`[F4]`** or `/ph start`, refuses to launch if a TTT session is currently active, and leaves non-participating survival players 100% untouched.
+`ValheimPropHunt v1.6.0` coexists cleanly side-by-side with `ValheimTTT`, `ValheimFlood`, `ValheimDeathrun`, and **`ValheimPartyHub` (`[F2]`)** in the **same r2modman/Gale profile or dedicated server** with zero DLL swapping:
+- **Disjoint Sky Arenas**: Prop Hunt builds in the NE quadrant at **`(4096, 5600, 4096)`** (`>= 8,192m` 2D separation from TTT SW, Flood NW, and Deathrun SE).
+- **Zero Hotkey Collisions (12 Prop Hunt Defaults)**: Prop Hunt uses **`F4`** (Menu), **`F3`** (Scoreboard), **`G`/`Q`/`E`/`F`/`T`/`X`/`C`/`R`/`K`/`U`** (`[Alt+X]` Loki's Mirage Swap reuses `X`, keeping zero overlap with TTT, Flood, Deathrun, or PartyHub's `[F2]`).
+- **Pure-BCL `AppDomain` Party Hub Bridge**: Registers `"PropHunt"` into `"ValheimPartyMods.Providers"` and emits normalized round summaries to `"ValheimPartyMods.OnRoundCompleted"` so `ValheimPartyHub` can rotate Prop Hunt legs cleanly across a party night with a `10s` snapshot-restore barrier — while remaining 100% standalone when installed alone.
+- **Cross-Mod Session Guard**: Prop Hunt stays dormant until started via **`[F4]`**, **`[F2]`**, or `/ph start`, checks `"ValheimPartyMods.ActiveGamemode"`, blocks `Minimap.UpdateExplore` during matches, and leaves non-participating survival players untouched.
 
 ---
+
+## What's New in `v1.6.0`
+
+- **AI 2.0 (`VisEquipment` Vikings, `Y = 5600m` Sky NavMesh & Mode-Aware Brains)**:
+  - Replaced primitive bot mannequins with zero-ZDO skinned Valheim 1.0 `VisEquipment` + `Animator` Vikings (`VikingVisualCloneFactory`) for AI Seekers and *Guess Who* villager crowds, plus 1-to-1 client `VisEquipment` villager overrides for human *Guess Who* Hiders.
+  - Added guarded `SkyArenaPathfindingPatches` unlocking Recast NavMesh baking at `Y = 5600m` strictly inside the active NE sky-arena quadrant.
+  - Upgraded **`GuessWhoSimulation` v2** with fake Rune-Touch `InspectTask` channeling, `SocialChat` emote clusters, Seeker proximity reactive gaze & step-aside, `JogBurst`/redirect/`Hop` cadence, and non-omniscient `EvaluateSeekerSuspicionTarget` scoring both NPCs and Hiders equally.
+  - Added mode-aware bot vision scaling (`WispHuntBotVisionRange`, `FogBotVisionRange`) + wall LOS, `FreezeTag` bot petrification & ally rescues, `HunterRevenge` / Overdrive Ankle-Biter tackles, Bifrost Portal / Fermenter Mead usage, and AI Seekers hunting AI Hiders.
+- **Audio Polish & Live `128×128` Tactical Minimap Radar**: Dynamic `MusicMan` tension cues during Overdrive/Storm climax, `AudioMan.SetIndoor(true)` sky-wind suppression, and a zero-GC `4 Hz` Tactical Minimap Radar with strict Seeker anti-leak privacy filtering.
+- **4 New Authentic Valheim 1.0 Signature Twists (Toggleable in `PropHuntBalance.json` & `[F4]`)**:
+  - **Weather-Reactive Footprint Trails + Hearth Drying** (`FootprintLifetimeSec`, `HearthDryRadiusMeters`, fire-prop immunity).
+  - **Loki's Mirage Swap (`[Alt+X]`)** (`MirageSwapCooldownSec`) swapping positions with your active Decoy Clone in dual `vfx_odin_despawn` puffs.
+  - **"The Bees Are NOT Happy!" Beehive Booby-Decoys** (`BeehiveDistractionDurationSec`) unleashing buzzing bee swarms on unsuspecting Seekers.
+  - **Dvergr Ward Recon Bell (`DvergrWardBellInteractable`)** (`WardBellCooldownSec`) shivering nearby Hiders while granting affected Hiders bonus Forsaken Surge charge.
+- **Multiplayer Hardening Sweep (PH-1..PH-5)**: Synced remote *Guess Who* Hider villager disguises across all peers & late-joiners, resolved `[G]` key collision in *Guess Who*, added AI Hider Villager Impostor Bots + zero-Hider start failsafe, fixed `TagSwap` AI bot role-swap & spectator camera resets, unified `MaxHiderSpeedMultiplier` caps, synced server profile lists to remote `[F4]` admins, and upgraded `PH_ConfigSync` to protocol v10.
+- **`ValheimPartyHub` Provider Bridge**: Pure-BCL `AppDomain` registration (`PartyHubBridge`) enabling zero-dependency integration with `[F2]` Party Night variety playlists.
 
 ## What's New in `v1.5.0`
 
@@ -52,12 +69,12 @@ Recommended for Windows friend groups (PowerShell 5.1+ or PowerShell 7):
 
 # Or target a specific profile / local release archive:
 .\scripts\install-windows.ps1 -ProfilePath "$env:APPDATA\r2modmanPlus-local\Valheim\profiles\PropHunt"
-.\scripts\install-windows.ps1 -ZipPath ".\dist\ValheimPropHunt-1.4.0.zip" -DryRun
+.\scripts\install-windows.ps1 -ZipPath ".\dist\ValheimPropHunt-1.6.0.zip" -DryRun
 ```
 
 **Sharing a local/GitHub mod setup with friends in r2modman / Gale:**
 1. Create a fresh Valheim profile with dependencies `denikson-BepInExPack_Valheim` (`5.4.2360+`) and `ValheimModding-Jotunn` (`2.30.3+`).
-2. Import `dist/ValheimPropHunt-1.4.0.zip` (**Settings -> Import local mod**) or run `scripts/install-windows.ps1`.
+2. Import `dist/ValheimPropHunt-1.6.0.zip` (**Settings -> Import local mod**) or run `scripts/install-windows.ps1`.
 3. **Important:** Thunderstore profile codes do **not** include locally imported zips! Export a **`.r2z` profile file** (**Settings -> Export profile as a file**) and have friends import that `.r2z` file in 1 click — OR have everyone run `scripts/install-windows.ps1` so everyone stays on the exact same minor version (`EveryoneMustHaveMod`).
 
 ### 2. macOS Non-Destructive Modded Launch Harness
@@ -108,7 +125,8 @@ Switch modes in **`F4` -> `[1] Play & Loadout`** or via `/ph mode <name>`:
 7. **Hunter Revenge (`HunterRevenge`)** — Small-prop Hiders unlock **`[K]` Ankle-Biter Tackle** (`14s` default CD, `1.5s` stun) to lunge into Seekers, inflicting a `0.20x` slow stun + knockback and earning the *Ankle Breaker* end-of-round accolade. Also available as a synced mutator (`AnkleBiterEnabled`) across any mode.
 8. **Odin's Storm (`StormRoyale`)** — A visible closing storm boundary contracts across the sky arena during the late hunt (`90s` start, `7.5m` min radius, `6 DPS` outside safe ring) with live HUD ring distance/radius indicators, forcing Hiders and Seekers inward. Also available as a synced mutator (`OdinStormRingEnabled`) across any mode.
 9. **Mistlands Wisplight & Shroud (`WispHunt`)** — Dense Mistlands fog blankets the arena while Seekers carry orbiting cyan **Dvergr Wisplights** (`8.5m` clearing sphere) and sprinting Hiders shed faint cyan wisp sparks. Also available as a synced mutator (`WisplightHuntEnabled`) across any mode.
-10. **Solo Practice (`PracticeHider` & `PracticeSeeker`)**:
+10. **Guess Who (`GuessWho`)** — Social-blend crowd stealth! Blend into `24–36` zero-ZDO `VisEquipment` AI villagers featuring fake task inspections, tavern chat clusters, reactive Seeker gaze, and jog bursts. Hiders wear matching villager outfits, press `[G]` within `5m` to Body-Swap (`4s` CD), and complete 3 Rune-Touch objectives (`[E]`), while Seekers striking innocent villagers suffer a `1.5x` whiff penalty and panic scatter.
+11. **Solo Practice (`PracticeHider` & `PracticeSeeker`)**:
    - `/ph practice hider` — Sandbox prop testing (disguises, rotation, locking, escapes).
    - `/ph practice seeker` — **Arcade Target Hunt** against fleeing mimic decoys with live accuracy/time tracking and **`S` / `A` / `B` / `C` rank grading**!
 
@@ -165,9 +183,9 @@ Apply via **`F4`** or `/ph preset <name>` (exact values from `PropCatalog.cs`):
 - `/ph capture [radius] <ArenaName> [--save-only]` — Captures a nearby player base into a sky-safe `.blueprint`.
 - `/ph vote <1-4>`, `/ph stop`, `/ph arenas`, `/ph status`, `/ph taunt`, `/ph audit`.
 
-**Controls (12 Default Hotkeys — Zero ValheimTTT Overlap):**
-- **Hiders**: **`G`** copy/possess prop (`8m`), **`Q`/`E`** rotate `±15°` (`Shift` smooth), **`F`** lock position, **`T`** 3D taunt (`+8 HP` & `+15%` burst; double-tap **`[T]`** sends **Hugin** to bait an active decoy when Odin's Ravens are enabled), **`X`** Booby-Trap Decoy Clone, **`C`** Smoke Puff, **`K`** Ankle-Biter Tackle (Small props in `HunterRevenge` or when `AnkleBiterEnabled`), **`U`** Forsaken Surge (**Eikthyr's Bolt** at 100% meter), **`F3`** scoreboard (`Pts` & stats), **`F4`** menu.
-- **Seekers**: **`1`–`4`** hot-swap weapon kit during `PreHide` blindfold, **`LMB`/`MMB`** melee & utility attacks, **`R`** Echo Recon Pulse, **`U`** Forsaken Surge (**Bonemass's Resolve** at 100% meter), **`F3`** scoreboard, **`F4`** menu.
+**Controls (12 Default Hotkeys — Zero Suite Overlap):**
+- **Hiders**: **`G`** copy/possess prop (`8m`) or Body-Swap in *Guess Who* (`5m`), **`Q`/`E`** rotate `±15°` (`Shift` smooth; `[E]` completes Rune-Touch tasks in *Guess Who*), **`F`** lock position, **`T`** 3D taunt (`+8 HP` & `+15%` burst; double-tap **`[T]`** sends **Hugin** to bait an active decoy when Odin's Ravens are enabled), **`X`** Booby-Trap / Beehive Decoy Clone (**`[Alt+X]`** Loki's Mirage Swap with active decoy), **`C`** Smoke Puff, **`K`** Ankle-Biter Tackle (Small props in `HunterRevenge` or when `AnkleBiterEnabled`), **`U`** Forsaken Surge (**Eikthyr's Bolt** at 100% meter), **`F3`** scoreboard (`Pts` & stats), **`F4`** menu.
+- **Seekers**: **`1`–`4`** hot-swap weapon kit during `PreHide` blindfold, **`LMB`/`MMB`** melee & utility attacks, **`E`** ring the arena Dvergr Ward Recon Bell (when enabled), **`R`** Echo Recon Pulse, **`U`** Forsaken Surge (**Bonemass's Resolve** at 100% meter), **`F3`** scoreboard, **`F4`** menu.
 - **Spectators**: **`LMB`/`RMB`** cycle third-person follow-cam, **`WASD` + `Space`/`Ctrl`/`Shift`** free-fly.
 
 ---

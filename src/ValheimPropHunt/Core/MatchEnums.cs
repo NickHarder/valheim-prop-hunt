@@ -59,6 +59,63 @@ namespace ValheimPropHunt.Core
             return !mode.IsPractice();
         }
 
+        public static bool ShouldBlockPropSampling(this MatchMode mode, PropHuntPhase phase)
+        {
+            if (mode == MatchMode.GuessWho)
+            {
+                return true;
+            }
+
+            return mode == MatchMode.PropRoulette && phase == PropHuntPhase.ActiveHunt;
+        }
+
+        public static bool SupportsPropSampling(this MatchMode mode)
+        {
+            return mode != MatchMode.GuessWho;
+        }
+
+        public static bool UsesVillagerDisguise(this MatchMode mode)
+        {
+            return mode == MatchMode.GuessWho;
+        }
+
+        public static bool SupportsHiderBots(this MatchMode mode)
+        {
+            return mode.IsCompetitive();
+        }
+
+        public static bool SupportsFreezeRescue(this MatchMode mode)
+        {
+            return mode == MatchMode.FreezeTag;
+        }
+
+        public static bool IsTagSwapMode(this MatchMode mode)
+        {
+            return mode == MatchMode.TagSwap;
+        }
+
+        public static bool UsesWisplightShroud(this MatchMode mode)
+        {
+            return mode == MatchMode.WispHunt;
+        }
+
+        public static string[] GetPartyHubSubModes()
+        {
+            return new[]
+            {
+                "Standard",
+                "GuessWho",
+                "Infected",
+                "PropRoulette",
+                "Doppelganger",
+                "TagSwap",
+                "FreezeTag",
+                "HunterRevenge",
+                "StormRoyale",
+                "WispHunt"
+            };
+        }
+
         public static string ToDisplayName(this MatchMode mode)
         {
             switch (mode)

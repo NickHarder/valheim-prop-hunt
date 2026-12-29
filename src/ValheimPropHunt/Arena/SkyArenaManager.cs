@@ -159,10 +159,98 @@ namespace ValheimPropHunt.Arena
         private static Material _muninFeatherMaterial;
 
         private static GameObject _gadgetVisualsRoot;
+        private static GameObject _wardBellVisualRoot;
         private static Material _portalFallbackMaterial;
         private static Material _fermenterFallbackMaterial;
+        private static Material _wardBellFallbackMaterial;
+
+        public static event Action OnLocalRingWardBell;
 
         public static int ActiveArenaInstanceId => _activeArenaInstanceId;
+
+        public static Vector3 ArenaOrigin =>
+            PropHuntState.ArenaOrigin.sqrMagnitude > 1f
+                ? PropHuntState.ArenaOrigin
+                : GetConfiguredArenaOrigin();
+
+        internal static void RaiseLocalRingWardBell()
+        {
+            OnLocalRingWardBell?.Invoke();
+        }
+
+        public sealed class DvergrWardBellInteractable : MonoBehaviour, Hoverable, Interactable
+        {
+            public string GetHoverText()
+            {
+                if (!PropHuntState.IsActiveHunt || !PropHuntConfig.EffectiveWardBellEnabled)
+                {
+                    return "Dvergr Ward Bell";
+                }
+
+                Player local = Player.m_localPlayer;
+                if (local == null || PropHuntState.GetRole(local) != PlayerRole.Seeker || !PropHuntState.IsAlive(local))
+                {
+                    return "Dvergr Ward Bell\n<color=yellow>Seekers can ring to rattle nearby props (+35% Surge to hit Hiders)</color>";
+                }
+
+                float cd = PropHuntState.LocalWardBellCooldownRemaining;
+                if (cd > 0.1f)
+                {
+                    return $"Dvergr Ward Bell\n<color=orange>Recharging ({cd:0}s)</color>";
+                }
+
+                return "Dvergr Ward Bell\n[<color=yellow><b>E</b></color>] Ring Ward Bell (shivers props within 11m)";
+            }
+
+            public string GetHoverName()
+            {
+                return "Dvergr Ward Bell";
+            }
+
+            public float GetHoverOffset() => 0.7f;
+
+            public bool Interact(Humanoid user, bool hold, bool alt)
+            {
+                if (hold || alt)
+                {
+                    return false;
+                }
+
+                if (!PropHuntState.IsActiveHunt || !PropHuntConfig.EffectiveWardBellEnabled)
+                {
+                    return false;
+                }
+
+                Player player = user as Player ?? Player.m_localPlayer;
+                if (player == null ||
+                    player != Player.m_localPlayer ||
+                    player.IsDead() ||
+                    PropHuntState.GetRole(player) != PlayerRole.Seeker ||
+                    !PropHuntState.IsAlive(player))
+                {
+                    return false;
+                }
+
+                if (PropHuntState.LocalWardBellCooldownRemaining > 0.1f)
+                {
+                    player.Message(
+                        MessageHud.MessageType.TopLeft,
+                        $"Dvergr Ward Bell recharging ({PropHuntState.LocalWardBellCooldownRemaining:0}s)...",
+                        0,
+                        null,
+                        false);
+                    return true;
+                }
+
+                RaiseLocalRingWardBell();
+                return true;
+            }
+
+            public bool UseItem(Humanoid user, ItemDrop.ItemData item)
+            {
+                return false;
+            }
+        }
 
         public static string CustomArenasDirectory =>
             Path.Combine(BepInEx.Paths.ConfigPath, "ValheimPropHunt", "Arenas");
@@ -507,6 +595,17 @@ namespace ValheimPropHunt.Arena
                 : (string.IsNullOrWhiteSpace(arenaName) ? DefaultArenaName : arenaName.Trim());
             PropHuntState.HiderSpawnPos = hiderSpawn;
             PropHuntState.SeekerSpawnPos = seekerSpawn;
+
+            // Trigger Valheim 1.0 Recast NavMesh tile baking at Y = 5600m (unlocked by SkyArenaPathfindingPatches).
+            if (Pathfinding.instance != null)
+            {
+                Vector3 navOrigin = ArenaOrigin;
+                Pathfinding.instance.PokeArea(navOrigin, Pathfinding.AgentType.Humanoid);
+                Pathfinding.instance.PokeArea(navOrigin + new Vector3(24f, 0f, 24f), Pathfinding.AgentType.Humanoid);
+                Pathfinding.instance.PokeArea(navOrigin + new Vector3(-24f, 0f, 24f), Pathfinding.AgentType.Humanoid);
+                Pathfinding.instance.PokeArea(navOrigin + new Vector3(24f, 0f, -24f), Pathfinding.AgentType.Humanoid);
+                Pathfinding.instance.PokeArea(navOrigin + new Vector3(-24f, 0f, -24f), Pathfinding.AgentType.Humanoid);
+            }
 
             Jotunn.Logger.LogInfo(
                 $"[SkyArenaManager] Built arena '{PropHuntState.ActiveArenaName}' (tag={_activeArenaInstanceId}, pieces={spawnedCount}) at {origin}.");
@@ -1665,6 +1764,174 @@ namespace ValheimPropHunt.Arena
             }
         }
 
+        public static void SyncWardBellVisual(bool active, Vector3 arenaOrigin)
+        {
+            ClearWardBellVisualOnly();
+
+            if (!active || !PropHuntConfig.EffectiveWardBellEnabled || GUIManager.IsHeadless())
+            {
+                return;
+            }
+
+            Vector3 bellPos = IsFiniteVector(arenaOrigin) && arenaOrigin.sqrMagnitude > 1f
+                ? arenaOrigin
+                : ArenaOrigin;
+            bellPos = SnapWardBellToFloor(bellPos);
+
+            var root = new GameObject("PH_DvergrWardBell");
+            root.SetActive(false);
+            root.transform.position = bellPos;
+            root.transform.rotation = Quaternion.identity;
+
+            bool spawnedClone = false;
+            if (ZNetScene.instance != null)
+            {
+                GameObject prefab = ZNetScene.instance.GetPrefab("piece_dvergr_lantern")
+                                    ?? ZNetScene.instance.GetPrefab("piece_brazierfloor01");
+                if (prefab != null)
+                {
+                    GameObject clone = SpawnZeroZdoVisualClone(prefab, root.transform);
+                    if (clone != null)
+                    {
+                        clone.transform.localPosition = Vector3.zero;
+                        clone.transform.localRotation = Quaternion.identity;
+                        StripVisualCloneComponents(clone);
+                        EnableVisualRenderers(clone);
+                        spawnedClone = true;
+                    }
+                }
+            }
+
+            if (!spawnedClone)
+            {
+                BuildFallbackWardBellVisual(root.transform);
+            }
+
+            var lightObj = new GameObject("WardBellGlowLight");
+            lightObj.transform.SetParent(root.transform, false);
+            lightObj.transform.localPosition = new Vector3(0f, 1.15f, 0f);
+            Light glow = lightObj.AddComponent<Light>();
+            glow.type = LightType.Point;
+            glow.color = new Color(1.0f, 0.84f, 0.32f, 1f);
+            glow.range = 7.0f;
+            glow.intensity = 1.9f;
+            glow.shadows = LightShadows.None;
+
+            // Lightweight interact collider so Valheim crosshair raycast hits DvergrWardBellInteractable.
+            SphereCollider interactCol = root.AddComponent<SphereCollider>();
+            interactCol.center = new Vector3(0f, 0.85f, 0f);
+            interactCol.radius = 0.85f;
+            interactCol.isTrigger = true;
+
+            root.AddComponent<DvergrWardBellInteractable>();
+            root.SetActive(true);
+            _wardBellVisualRoot = root;
+        }
+
+        private static void ClearWardBellVisualOnly()
+        {
+            if (_wardBellVisualRoot != null)
+            {
+                UnityEngine.Object.Destroy(_wardBellVisualRoot);
+                _wardBellVisualRoot = null;
+            }
+
+            if (_wardBellFallbackMaterial != null)
+            {
+                UnityEngine.Object.Destroy(_wardBellFallbackMaterial);
+                _wardBellFallbackMaterial = null;
+            }
+        }
+
+        private static Vector3 SnapWardBellToFloor(Vector3 pos)
+        {
+            int mask = ~((1 << 9) | (1 << 26));
+            if (Physics.Raycast(pos + Vector3.up * 3.0f, Vector3.down, out RaycastHit hit, 8.0f, mask))
+            {
+                if (hit.point.y >= pos.y - 3.0f)
+                {
+                    return new Vector3(pos.x, hit.point.y, pos.z);
+                }
+            }
+
+            return pos;
+        }
+
+        private static void BuildFallbackWardBellVisual(Transform parent)
+        {
+            if (_wardBellFallbackMaterial == null)
+            {
+                Shader shader = Shader.Find("Standard")
+                                ?? Shader.Find("Sprites/Default")
+                                ?? Shader.Find("Unlit/Color")
+                                ?? Shader.Find("Hidden/Internal-Colored");
+                if (shader != null)
+                {
+                    _wardBellFallbackMaterial = new Material(shader);
+                    _wardBellFallbackMaterial.color = new Color(0.92f, 0.74f, 0.22f, 1f);
+                    if (_wardBellFallbackMaterial.HasProperty("_EmissionColor"))
+                    {
+                        _wardBellFallbackMaterial.EnableKeyword("_EMISSION");
+                        _wardBellFallbackMaterial.SetColor("_EmissionColor", new Color(0.75f, 0.54f, 0.14f, 1f));
+                    }
+                }
+            }
+
+            GameObject pedestal = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            pedestal.name = "WardBellPedestal";
+            pedestal.transform.SetParent(parent, false);
+            pedestal.transform.localPosition = new Vector3(0f, 0.45f, 0f);
+            pedestal.transform.localScale = new Vector3(0.42f, 0.45f, 0.42f);
+            PrepareFallbackPrimitive(pedestal, _wardBellFallbackMaterial);
+
+            GameObject bell = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            bell.name = "WardBellDome";
+            bell.transform.SetParent(parent, false);
+            bell.transform.localPosition = new Vector3(0f, 1.05f, 0f);
+            bell.transform.localScale = new Vector3(0.55f, 0.48f, 0.55f);
+            PrepareFallbackPrimitive(bell, _wardBellFallbackMaterial);
+        }
+
+        public static void PlayWardBellGongEffect(Vector3 pos)
+        {
+            if (GUIManager.IsHeadless() || ZNetScene.instance == null || !IsFiniteVector(pos))
+            {
+                return;
+            }
+
+            SpawnOneShotVisualPrefab("sfx_dvergr_horn", "sfx_GP_Activation", "sfx_raid_start", pos, 4.0f);
+            SpawnOneShotVisualPrefab("vfx_odin_despawn", "vfx_SawDust", null, pos + Vector3.up * 0.9f, 3.0f);
+        }
+
+        public static void PlayWardBellShiverEffect(Vector3 pos)
+        {
+            if (GUIManager.IsHeadless() || ZNetScene.instance == null || !IsFiniteVector(pos))
+            {
+                return;
+            }
+
+            SpawnOneShotVisualPrefab("vfx_SawDust", "vfx_odin_despawn", null, pos + Vector3.up * 0.45f, 2.5f);
+        }
+
+        public static void PlayMirageSwapEffect(Vector3 posA, Vector3 posB)
+        {
+            if (GUIManager.IsHeadless() || ZNetScene.instance == null)
+            {
+                return;
+            }
+
+            if (IsFiniteVector(posA))
+            {
+                SpawnOneShotVisualPrefab("vfx_odin_despawn", "vfx_SawDust", null, posA + Vector3.up * 0.4f, 2.5f);
+                SpawnOneShotVisualPrefab("sfx_portal_pass", "sfx_GP_Activation", null, posA, 3.0f);
+            }
+
+            if (IsFiniteVector(posB))
+            {
+                SpawnOneShotVisualPrefab("vfx_odin_despawn", "vfx_SawDust", null, posB + Vector3.up * 0.4f, 2.5f);
+            }
+        }
+
         public static void ClearArenaGadgetVisuals()
         {
             if (_gadgetVisualsRoot != null)
@@ -1684,6 +1951,8 @@ namespace ValheimPropHunt.Arena
                 UnityEngine.Object.Destroy(_fermenterFallbackMaterial);
                 _fermenterFallbackMaterial = null;
             }
+
+            ClearWardBellVisualOnly();
         }
 
         public static void PlayPortalWarpEffect(Vector3 pos)
@@ -3067,7 +3336,7 @@ namespace ValheimPropHunt.Arena
                         ClearOdinRavenVisuals();
                     }
 
-                    if (_gadgetVisualsRoot != null)
+                    if (_gadgetVisualsRoot != null || _wardBellVisualRoot != null)
                     {
                         ClearArenaGadgetVisuals();
                     }

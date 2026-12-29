@@ -4,6 +4,32 @@ All notable changes to **Valheim Prop Hunt** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.0]
+
+### Added
+- **AI 2.0 — Zero-ZDO `VisEquipment` Vikings & `Y = 5600m` Sky NavMesh**:
+  - Upgraded AI Seekers and *Guess Who* crowd villagers from primitive mannequins to authentic skinned Valheim 1.0 `VisEquipment` + `Animator` clones (`VikingVisualCloneFactory`, zero ZDOs, `animator.fireEvents = false`), with 1-to-1 client-side villager `VisEquipment` overrides for human *Guess Who* Hiders.
+  - Added guarded `SkyArenaPathfindingPatches` (`Pathfinding.GetTilePos` & `Pathfinding.IsUnderTerrain`) shifting Recast NavMesh baking to `[0m, +6000m]` strictly within the active NE sky-arena quadrant while leaving survival world pathfinding untouched.
+  - Upgraded **`GuessWhoSimulation` v2 Crowd Realism**: fake Rune-Touch `InspectTask` channeling near task beacons, `SocialChat` conversation clusters with staggered Valheim emotes, Seeker proximity reactive gaze & step-aside maneuvers, human-like `JogBurst` / redirect / `Hop` cadence variation, and non-omniscient `EvaluateSeekerSuspicionTarget` scoring both NPCs and Hiders equally by observable behavior.
+  - Upgraded **Mode-Aware AI Bots**: `WispHunt` / fog / blizzard vision scaling (`WispHuntBotVisionRange`, `FogBotVisionRange`) with wall line-of-sight checks, `FreezeTag` AI bot petrification and ally thawing, `HunterRevenge` / Overdrive Ankle-Biter tackles, Bifrost Portal & Fermenter Mead usage, and AI Seekers actively hunting AI Hiders for complete mixed or spectator/demo matches.
+- **Audio Atmosphere & Live `128×128` Tactical Minimap Radar**:
+  - Added dynamic `MusicMan` tension cues during Final-30s Overdrive and Storm climax plus `AudioMan.SetIndoor(true)` high-altitude sky wind suppression (restoring prior audio/music state cleanly on exit).
+  - Added a zero-GC `4 Hz` `128×128` Tactical Minimap Radar (`Minimap.m_mapImageSmall` swap with `Minimap.UpdateExplore` survival fog-of-war blocking and strict Seeker privacy filtering — Seekers see Storm Ring, allies, Taunt/Echo pings, and Ward Bell pulses, never hidden Hider positions).
+- **4 Authentic Valheim 1.0 Signature Twists (Toggleable in `PropHuntBalance.json` & `[F4]`)**:
+  - **Weather-Reactive Footprint Trails + Hearth Drying**: Stormy/wet/snowy weather leaves fading zero-ZDO footprints (`FootprintLifetimeSec`); Hiders dry off near burning hearths (`HearthDryRadiusMeters`) or gain permanent immunity when disguised as lit fire-source props.
+  - **Loki's Mirage Swap (`[Alt+X]`)**: Reuses existing `[X]` hotkey (`0` new suite hotkeys) to atomically swap positions with an active Decoy Clone (`MirageSwapCooldownSec`), emitting simultaneous `vfx_odin_despawn` smoke puffs at both spots.
+  - **"The Bees Are NOT Happy!" Beehive Booby-Decoys**: Armed decoy clones and beehives unleash a buzzing bee swarm distraction (`BeehiveDistractionDurationSec`) and Valheim toast when struck by a Seeker.
+  - **Dvergr Ward Recon Bell (`DvergrWardBellInteractable`)**: Arena-center Valheim 1.0 3-method `Hoverable` + `Interactable` bell (`WardBellCooldownSec`) that shivers nearby Hiders while granting affected Hiders bonus Forsaken Surge charge for fair counterplay.
+- **`ValheimPartyHub` Provider Bridge (`PartyHubBridge`)**: Added a zero-dependency pure-BCL `AppDomain` bridge registering `"PropHunt"` in `"ValheimPartyMods.Providers"` and publishing normalized round-completion summaries to `"ValheimPartyMods.OnRoundCompleted"` for `[F2]` Party Night playlist rotation.
+- **Protocol v10 & Expanded Regression Suite**: Upgraded `PH_ConfigSync` to protocol v10 (syncing server balance profiles and v1.6 settings) and added `ExpansionsV16Tests` covering AI 2.0 crowd/suspicion logic, v1.6 balance JSON/clamping, `PartyHubBridge` round-trips, and `Mono.Cecil 0.11.6` Valheim 1.0 static audits (3-method `Hoverable`, `SkyArenaPathfindingPatches`, `PropSampler` GuessWho guard, zero `Time.set_timeScale`, zero `ZNet.IsDedicated`).
+
+### Fixed & Hardened
+- **`GuessWho` Remote Villager Disguise Sync (PH-1)**: Replicated per-Hider villager `VariantId` via `ph_gw_variant` ZDO + `ModeEventGuessWhoHiderVariants` broadcast (including late-join `SendFullSyncToPeer` and `[G]` body swaps) so Seekers and spectators render remote Hiders as villagers instead of armored Vikings.
+- **`GuessWho` `[G]` Key Collision (PH-2)**: Guarded `PropSampler` (`ShouldBlockPropSampling`) and `HiderAbilityController` against `MatchMode.GuessWho` so pressing `[G]` cleanly executes Guess Who Body-Swap without triggering prop sampling or bogus cooldown toasts.
+- **`GuessWho` + AI Hider Bots Instant Auto-Win (PH-3)**: Enabled AI Hider Villager Impostor Bots in `GuessWho` and added a post-assignment zero-Hider failsafe (`PromoteFallbackHiderFromSeekers`) so matches never launch with `0` Hiders.
+- **`TagSwap` + AI Bot Role-Swap Parity & Camera Reset (PH-4)**: Fixed split-brain role counts when AI Seeker or AI Hider Bots score/suffer tags in `TagSwap`, and reset `SpectatorDeathPatches` bot-spectate camera latches whenever a TagSwap player revives into a swapped role.
+- **Unified `MaxHiderSpeedMultiplier` & Remote `[F4]` Server Profile List (PH-5)**: Removed dual-cap `Mathf.Min` shadowing between `PropHuntConfig` and `PropHuntBalanceConfig` and synced server profile names in `PH_ConfigSync` so remote `[F4]` admins browse and save server profiles instead of local client disk.
+
 ## [1.5.0]
 
 ### Added

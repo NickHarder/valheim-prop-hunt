@@ -12,8 +12,8 @@ using BepInEx;
 namespace ValheimPropHunt.Config
 {
     /// <summary>
-    /// Live-editable gameplay balance parameters for ValheimPropHunt v1.5.0.
-    /// Defaults preserve existing v1.4 gameplay values and add Guess Who crowd parameters.
+    /// Live-editable gameplay balance parameters for ValheimPropHunt v1.6.0.
+    /// Defaults preserve existing v1.5 gameplay values and add v1.6 twist and AI 2.0 parameters.
     /// </summary>
     public sealed class PropHuntBalanceData
     {
@@ -61,6 +61,8 @@ namespace ValheimPropHunt.Config
         public float BotHiderScurrySpeed { get; set; } = 5.2f;
         public float BotHiderFleeSpeed { get; set; } = 6.6f;
         public float BotHiderSmokeFleeCooldownSec { get; set; } = 10.0f;
+        public float WispHuntBotVisionRange { get; set; } = 5.5f;
+        public float FogBotVisionRange { get; set; } = 6.5f;
 
         // Guess Who Mode
         public int GuessWhoDefaultNpcCount { get; set; } = 30;
@@ -71,6 +73,18 @@ namespace ValheimPropHunt.Config
         public float GuessWhoScatterDurationSec { get; set; } = 3.5f;
         public int GuessWhoTaskCount { get; set; } = 3;
         public float GuessWhoTaskScoreBonus { get; set; } = 30f;
+        public float GuessWhoNpcJogChance { get; set; } = 0.14f;
+        public float GuessWhoNpcSocialClusterChance { get; set; } = 0.25f;
+        public float GuessWhoNpcFakeTaskChance { get; set; } = 0.22f;
+
+        // Valheim 1.0 Signature Twists (v1.6.0)
+        public float FootprintLifetimeSec { get; set; } = 3.5f;
+        public float HearthDryRadiusMeters { get; set; } = 4.0f;
+        public float MirageSwapCooldownSec { get; set; } = 18.0f;
+        public float BeehiveDistractionDurationSec { get; set; } = 2.5f;
+        public float WardBellCooldownSec { get; set; } = 35.0f;
+        public float WardBellRadiusMeters { get; set; } = 11.0f;
+        public float WardBellForsakenGrant { get; set; } = 35.0f;
 
         public PropHuntBalanceData Clone()
         {
@@ -108,6 +122,8 @@ namespace ValheimPropHunt.Config
                 BotHiderScurrySpeed = BotHiderScurrySpeed,
                 BotHiderFleeSpeed = BotHiderFleeSpeed,
                 BotHiderSmokeFleeCooldownSec = BotHiderSmokeFleeCooldownSec,
+                WispHuntBotVisionRange = WispHuntBotVisionRange,
+                FogBotVisionRange = FogBotVisionRange,
                 GuessWhoDefaultNpcCount = GuessWhoDefaultNpcCount,
                 GuessWhoBodySwapRangeMeters = GuessWhoBodySwapRangeMeters,
                 GuessWhoBodySwapCooldownSec = GuessWhoBodySwapCooldownSec,
@@ -115,7 +131,17 @@ namespace ValheimPropHunt.Config
                 GuessWhoScatterRadiusMeters = GuessWhoScatterRadiusMeters,
                 GuessWhoScatterDurationSec = GuessWhoScatterDurationSec,
                 GuessWhoTaskCount = GuessWhoTaskCount,
-                GuessWhoTaskScoreBonus = GuessWhoTaskScoreBonus
+                GuessWhoTaskScoreBonus = GuessWhoTaskScoreBonus,
+                GuessWhoNpcJogChance = GuessWhoNpcJogChance,
+                GuessWhoNpcSocialClusterChance = GuessWhoNpcSocialClusterChance,
+                GuessWhoNpcFakeTaskChance = GuessWhoNpcFakeTaskChance,
+                FootprintLifetimeSec = FootprintLifetimeSec,
+                HearthDryRadiusMeters = HearthDryRadiusMeters,
+                MirageSwapCooldownSec = MirageSwapCooldownSec,
+                BeehiveDistractionDurationSec = BeehiveDistractionDurationSec,
+                WardBellCooldownSec = WardBellCooldownSec,
+                WardBellRadiusMeters = WardBellRadiusMeters,
+                WardBellForsakenGrant = WardBellForsakenGrant
             };
         }
     }
@@ -317,6 +343,25 @@ namespace ValheimPropHunt.Config
             return true;
         }
 
+        public static void SetMaxHiderSpeedMultiplierInMemory(float value)
+        {
+            float clamped = ClampFloat(value, 1.05f, 2.50f, 1.55f);
+            PropHuntBalanceData updated;
+            lock (SyncLock)
+            {
+                if (Math.Abs(_current.MaxHiderSpeedMultiplier - clamped) < 0.0001f)
+                {
+                    return;
+                }
+
+                updated = _current.Clone();
+                updated.MaxHiderSpeedMultiplier = clamped;
+                _current = updated;
+            }
+
+            OnBalanceChanged?.Invoke(updated);
+        }
+
         public static bool ApplyData(PropHuntBalanceData data, bool saveToDisk, out string status, string configRoot = null)
         {
             if (data == null)
@@ -495,7 +540,7 @@ namespace ValheimPropHunt.Config
             sb.Append("{\n");
             if (includeComments)
             {
-                sb.Append(indent1).Append("\"_comment\": \"ValheimPropHunt v1.5.0 Live Balance Config. Edit values and save to hot-reload live; NaN/Infinity and out-of-range values are clamped safely.\",\n");
+                sb.Append(indent1).Append("\"_comment\": \"ValheimPropHunt v1.6.0 Live Balance Config. Edit values and save to hot-reload live; NaN/Infinity and out-of-range values are clamped safely.\",\n");
             }
 
             sb.Append(indent1).Append("\"SchemaVersion\": ").Append(s.SchemaVersion.ToString(CultureInfo.InvariantCulture)).Append(",\n");
@@ -546,7 +591,9 @@ namespace ValheimPropHunt.Config
             WriteFloatField(sb, indent2, "BotSeekerSwingCooldownSec", s.BotSeekerSwingCooldownSec, trailingComma: true);
             WriteFloatField(sb, indent2, "BotHiderScurrySpeed", s.BotHiderScurrySpeed, trailingComma: true);
             WriteFloatField(sb, indent2, "BotHiderFleeSpeed", s.BotHiderFleeSpeed, trailingComma: true);
-            WriteFloatField(sb, indent2, "BotHiderSmokeFleeCooldownSec", s.BotHiderSmokeFleeCooldownSec, trailingComma: false);
+            WriteFloatField(sb, indent2, "BotHiderSmokeFleeCooldownSec", s.BotHiderSmokeFleeCooldownSec, trailingComma: true);
+            WriteFloatField(sb, indent2, "WispHuntBotVisionRange", s.WispHuntBotVisionRange, trailingComma: true);
+            WriteFloatField(sb, indent2, "FogBotVisionRange", s.FogBotVisionRange, trailingComma: false);
             sb.Append(indent1).Append("},\n");
 
             sb.Append(indent1).Append("\"GuessWho\": {\n");
@@ -557,7 +604,20 @@ namespace ValheimPropHunt.Config
             WriteFloatField(sb, indent2, "GuessWhoScatterRadiusMeters", s.GuessWhoScatterRadiusMeters, trailingComma: true);
             WriteFloatField(sb, indent2, "GuessWhoScatterDurationSec", s.GuessWhoScatterDurationSec, trailingComma: true);
             WriteIntField(sb, indent2, "GuessWhoTaskCount", s.GuessWhoTaskCount, trailingComma: true);
-            WriteFloatField(sb, indent2, "GuessWhoTaskScoreBonus", s.GuessWhoTaskScoreBonus, trailingComma: false);
+            WriteFloatField(sb, indent2, "GuessWhoTaskScoreBonus", s.GuessWhoTaskScoreBonus, trailingComma: true);
+            WriteFloatField(sb, indent2, "GuessWhoNpcJogChance", s.GuessWhoNpcJogChance, trailingComma: true);
+            WriteFloatField(sb, indent2, "GuessWhoNpcSocialClusterChance", s.GuessWhoNpcSocialClusterChance, trailingComma: true);
+            WriteFloatField(sb, indent2, "GuessWhoNpcFakeTaskChance", s.GuessWhoNpcFakeTaskChance, trailingComma: false);
+            sb.Append(indent1).Append("},\n");
+
+            sb.Append(indent1).Append("\"Twists\": {\n");
+            WriteFloatField(sb, indent2, "FootprintLifetimeSec", s.FootprintLifetimeSec, trailingComma: true);
+            WriteFloatField(sb, indent2, "HearthDryRadiusMeters", s.HearthDryRadiusMeters, trailingComma: true);
+            WriteFloatField(sb, indent2, "MirageSwapCooldownSec", s.MirageSwapCooldownSec, trailingComma: true);
+            WriteFloatField(sb, indent2, "BeehiveDistractionDurationSec", s.BeehiveDistractionDurationSec, trailingComma: true);
+            WriteFloatField(sb, indent2, "WardBellCooldownSec", s.WardBellCooldownSec, trailingComma: true);
+            WriteFloatField(sb, indent2, "WardBellRadiusMeters", s.WardBellRadiusMeters, trailingComma: true);
+            WriteFloatField(sb, indent2, "WardBellForsakenGrant", s.WardBellForsakenGrant, trailingComma: false);
             sb.Append(indent1).Append("}\n");
 
             sb.Append(indent0).Append('}');
@@ -587,7 +647,8 @@ namespace ValheimPropHunt.Config
                 "PortalsAndMead",
                 "FreezeTagAndSpeed",
                 "Bots",
-                "GuessWho"
+                "GuessWho",
+                "Twists"
             };
 
             for (int i = 0; i < sections.Length; i++)
@@ -645,6 +706,8 @@ namespace ValheimPropHunt.Config
             if (TryGetFloat(source, "BotHiderScurrySpeed", out float botScurry)) data.BotHiderScurrySpeed = botScurry;
             if (TryGetFloat(source, "BotHiderFleeSpeed", out float botFlee)) data.BotHiderFleeSpeed = botFlee;
             if (TryGetFloat(source, "BotHiderSmokeFleeCooldownSec", out float botSmokeCd)) data.BotHiderSmokeFleeCooldownSec = botSmokeCd;
+            if (TryGetFloat(source, "WispHuntBotVisionRange", out float wispBotVision)) data.WispHuntBotVisionRange = wispBotVision;
+            if (TryGetFloat(source, "FogBotVisionRange", out float fogBotVision)) data.FogBotVisionRange = fogBotVision;
 
             // Guess Who
             if (TryGetInt(source, "GuessWhoDefaultNpcCount", out int gwNpcCount)) data.GuessWhoDefaultNpcCount = gwNpcCount;
@@ -655,6 +718,18 @@ namespace ValheimPropHunt.Config
             if (TryGetFloat(source, "GuessWhoScatterDurationSec", out float gwScatterDur)) data.GuessWhoScatterDurationSec = gwScatterDur;
             if (TryGetInt(source, "GuessWhoTaskCount", out int gwTaskCount)) data.GuessWhoTaskCount = gwTaskCount;
             if (TryGetFloat(source, "GuessWhoTaskScoreBonus", out float gwTaskBonus)) data.GuessWhoTaskScoreBonus = gwTaskBonus;
+            if (TryGetFloat(source, "GuessWhoNpcJogChance", out float gwNpcJog)) data.GuessWhoNpcJogChance = gwNpcJog;
+            if (TryGetFloat(source, "GuessWhoNpcSocialClusterChance", out float gwNpcSocial)) data.GuessWhoNpcSocialClusterChance = gwNpcSocial;
+            if (TryGetFloat(source, "GuessWhoNpcFakeTaskChance", out float gwNpcFakeTask)) data.GuessWhoNpcFakeTaskChance = gwNpcFakeTask;
+
+            // Twists
+            if (TryGetFloat(source, "FootprintLifetimeSec", out float footprintLife)) data.FootprintLifetimeSec = footprintLife;
+            if (TryGetFloat(source, "HearthDryRadiusMeters", out float hearthDryRadius)) data.HearthDryRadiusMeters = hearthDryRadius;
+            if (TryGetFloat(source, "MirageSwapCooldownSec", out float mirageCd)) data.MirageSwapCooldownSec = mirageCd;
+            if (TryGetFloat(source, "BeehiveDistractionDurationSec", out float beehiveDur)) data.BeehiveDistractionDurationSec = beehiveDur;
+            if (TryGetFloat(source, "WardBellCooldownSec", out float bellCd)) data.WardBellCooldownSec = bellCd;
+            if (TryGetFloat(source, "WardBellRadiusMeters", out float bellRadius)) data.WardBellRadiusMeters = bellRadius;
+            if (TryGetFloat(source, "WardBellForsakenGrant", out float bellGrant)) data.WardBellForsakenGrant = bellGrant;
         }
 
         public static PropHuntBalanceData Sanitize(PropHuntBalanceData raw)
@@ -706,6 +781,8 @@ namespace ValheimPropHunt.Config
                 BotHiderScurrySpeed = ClampFloat(src.BotHiderScurrySpeed, 1.0f, 20f, 5.2f),
                 BotHiderFleeSpeed = ClampFloat(src.BotHiderFleeSpeed, 1.0f, 20f, 6.6f),
                 BotHiderSmokeFleeCooldownSec = ClampFloat(src.BotHiderSmokeFleeCooldownSec, 1.0f, 120f, 10.0f),
+                WispHuntBotVisionRange = ClampFloat(src.WispHuntBotVisionRange, 2.0f, 25f, 5.5f),
+                FogBotVisionRange = ClampFloat(src.FogBotVisionRange, 2.0f, 25f, 6.5f),
 
                 // Guess Who
                 GuessWhoDefaultNpcCount = ClampInt(src.GuessWhoDefaultNpcCount, 24, 36),
@@ -715,7 +792,19 @@ namespace ValheimPropHunt.Config
                 GuessWhoScatterRadiusMeters = ClampFloat(src.GuessWhoScatterRadiusMeters, 2.0f, 40f, 10.0f),
                 GuessWhoScatterDurationSec = ClampFloat(src.GuessWhoScatterDurationSec, 0.5f, 20f, 3.5f),
                 GuessWhoTaskCount = ClampInt(src.GuessWhoTaskCount, 1, 10),
-                GuessWhoTaskScoreBonus = ClampFloat(src.GuessWhoTaskScoreBonus, 0f, 500f, 30f)
+                GuessWhoTaskScoreBonus = ClampFloat(src.GuessWhoTaskScoreBonus, 0f, 500f, 30f),
+                GuessWhoNpcJogChance = ClampFloat(src.GuessWhoNpcJogChance, 0.0f, 0.75f, 0.14f),
+                GuessWhoNpcSocialClusterChance = ClampFloat(src.GuessWhoNpcSocialClusterChance, 0.0f, 0.85f, 0.25f),
+                GuessWhoNpcFakeTaskChance = ClampFloat(src.GuessWhoNpcFakeTaskChance, 0.0f, 0.85f, 0.22f),
+
+                // Twists
+                FootprintLifetimeSec = ClampFloat(src.FootprintLifetimeSec, 0.5f, 15.0f, 3.5f),
+                HearthDryRadiusMeters = ClampFloat(src.HearthDryRadiusMeters, 1.0f, 15.0f, 4.0f),
+                MirageSwapCooldownSec = ClampFloat(src.MirageSwapCooldownSec, 2.0f, 90.0f, 18.0f),
+                BeehiveDistractionDurationSec = ClampFloat(src.BeehiveDistractionDurationSec, 0.5f, 10.0f, 2.5f),
+                WardBellCooldownSec = ClampFloat(src.WardBellCooldownSec, 5.0f, 180.0f, 35.0f),
+                WardBellRadiusMeters = ClampFloat(src.WardBellRadiusMeters, 3.0f, 35.0f, 11.0f),
+                WardBellForsakenGrant = ClampFloat(src.WardBellForsakenGrant, 0.0f, 100.0f, 35.0f)
             };
         }
 

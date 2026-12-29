@@ -31,6 +31,9 @@ namespace ValheimPropHunt.Combat
         private const float EchoNearbyDistance = 18f;
         private const float BonemassWhiffPenaltyMultiplier = 0.40f;
         private const float EchoVfxLifetimeSeconds = 4.0f;
+        private const float BeehiveVfxLifetimeSeconds = 2.8f;
+        private const float DefaultBeehiveDistractionDurationSec = 2.5f;
+        private const float BeehiveTriggerDebounceSeconds = 0.25f;
 
         private static readonly int s_hashSfxDvergerHealStart = "sfx_dverger_heal_start".GetStableHashCode();
         private static readonly int s_hashVfxDvergerHealStart = "vfx_dverger_heal_start".GetStableHashCode();
@@ -40,6 +43,10 @@ namespace ValheimPropHunt.Combat
         private static readonly int s_hashSfxBoarHit = "sfx_boar_hit".GetStableHashCode();
         private static readonly int s_hashSfxHit = "sfx_hit".GetStableHashCode();
         private static readonly int s_hashVfxIceHit = "vfx_ice_hit".GetStableHashCode();
+        private static readonly int s_hashSfxBeehiveHit = "sfx_beehive_hit".GetStableHashCode();
+        private static readonly int s_hashSfxWoodHit = "sfx_wood_hit".GetStableHashCode();
+        private static readonly int s_hashVfxBeehiveHit = "vfx_beehive_hit".GetStableHashCode();
+        private static readonly int s_hashPieceBeehive = "piece_beehive".GetStableHashCode();
 
         private static bool s_bypassSetPvpGuard;
         private static bool s_lockedPvpToggle;
@@ -47,6 +54,7 @@ namespace ValheimPropHunt.Combat
         private static float s_lastKillHealTime = -10f;
         private static float s_localSeekerEchoCooldownUntil;
         private static float _localTripSlowUntil;
+        private static float s_lastBeehiveDistractionTime = -10f;
 
         public static event Action<Vector3> OnLocalSeekerEchoPulse;
         public static Func<Vector3, float, float, bool> TryDamageAiHiderBotAt;
@@ -109,6 +117,47 @@ namespace ValheimPropHunt.Combat
             s_localSeekerEchoCooldownUntil = 0f;
             LocalDecoySlowUntil = 0f;
             _localTripSlowUntil = 0f;
+            s_lastBeehiveDistractionTime = -10f;
+            PropHuntState.LocalBeehiveDistractionRemaining = 0f;
+        }
+
+        public static void TriggerLocalBeehiveDistraction(Vector3 worldPos, string customToast = null)
+        {
+            if (GUIManager.IsHeadless() || !PropHuntConfig.EffectiveBeehiveBoobyDecoysEnabled)
+            {
+                return;
+            }
+
+            float now = Time.unscaledTime;
+            if (now - s_lastBeehiveDistractionTime < BeehiveTriggerDebounceSeconds)
+            {
+                return;
+            }
+
+            s_lastBeehiveDistractionTime = now;
+
+            PlayGuardedLocalSfx(worldPos, s_hashSfxBeehiveHit, s_hashSfxWoodHit);
+            SpawnGuardedLocalVfx(worldPos + Vector3.up * 0.4f, s_hashVfxBeehiveHit, BeehiveVfxLifetimeSeconds);
+
+            PropHuntBalanceData balance = PropHuntBalanceConfig.Current;
+            float distractionSec = balance != null && balance.BeehiveDistractionDurationSec > 0f
+                ? balance.BeehiveDistractionDurationSec
+                : DefaultBeehiveDistractionDurationSec;
+
+            PropHuntState.LocalBeehiveDistractionRemaining = Mathf.Max(
+                PropHuntState.LocalBeehiveDistractionRemaining,
+                distractionSec);
+
+            Player local = Player.m_localPlayer;
+            if (local != null)
+            {
+                local.Message(
+                    MessageHud.MessageType.Center,
+                    string.IsNullOrEmpty(customToast) ? "The bees are NOT happy!" : customToast,
+                    0,
+                    null,
+                    false);
+            }
         }
 
         public static void ApplyLocalAnkleBiterTrip(Vector3 pushDir, float stunSeconds)
@@ -188,13 +237,22 @@ namespace ValheimPropHunt.Combat
             Player local = Player.m_localPlayer;
             if (local != null)
             {
-                PlayGuardedLocalSfx(local.transform.position, s_hashSfxBoarAlert, s_hashSfxGreydwarfAlert);
-                local.Message(
-                    MessageHud.MessageType.Center,
-                    "BOOBY-TRAPPED DECOY! Slowed!",
-                    0,
-                    null,
-                    false);
+                if (PropHuntConfig.EffectiveBeehiveBoobyDecoysEnabled)
+                {
+                    TriggerLocalBeehiveDistraction(
+                        local.transform.position,
+                        "BOOBY-TRAPPED DECOY! The bees are NOT happy!");
+                }
+                else
+                {
+                    PlayGuardedLocalSfx(local.transform.position, s_hashSfxBoarAlert, s_hashSfxGreydwarfAlert);
+                    local.Message(
+                        MessageHud.MessageType.Center,
+                        "BOOBY-TRAPPED DECOY! Slowed!",
+                        0,
+                        null,
+                        false);
+                }
             }
         }
 
@@ -1113,6 +1171,50 @@ namespace ValheimPropHunt.Combat
                     null,
                     false);
             }
+        }
+
+        // -----------------------------------------------------------------
+        // Beehive Prop Whiff Distraction ("The Bees Are NOT Happy!")
+        // -----------------------------------------------------------------
+
+        [HarmonyPatch(typeof(WearNTear), nameof(WearNTear.Damage), new[] { typeof(HitData) })]
+        [HarmonyPrefix]
+        [HarmonyPriority(Priority.High)]
+        private static void WearNTear_Damage_BeehiveWhiff_Prefix(WearNTear __instance, HitData hit)
+        {
+            if (__instance == null ||
+                hit == null ||
+                GUIManager.IsHeadless() ||
+                !PropHuntState.IsActiveHunt ||
+                !PropHuntConfig.EffectiveBeehiveBoobyDecoysEnabled)
+            {
+                return;
+            }
+
+            Player local = Player.m_localPlayer;
+            if (local == null ||
+                hit.GetAttacker() != local ||
+                PropHuntState.GetRole(local) != PlayerRole.Seeker ||
+                !PropHuntState.IsAlive(local))
+            {
+                return;
+            }
+
+            ZNetView nv = __instance.GetComponentInParent<ZNetView>();
+            ZDO zdo = nv != null && nv.IsValid() ? nv.GetZDO() : null;
+            if (zdo != null && zdo.GetInt(PropHuntState.HashDecoyTag, 0) == PropHuntState.DecoyTagPractice)
+            {
+                return;
+            }
+
+            bool isBeehive = (zdo != null && zdo.GetPrefab() == s_hashPieceBeehive) ||
+                             __instance.GetComponentInParent<Beehive>() != null;
+            if (!isBeehive)
+            {
+                return;
+            }
+
+            TriggerLocalBeehiveDistraction(__instance.transform.position, "The bees are NOT happy!");
         }
 
         // -----------------------------------------------------------------

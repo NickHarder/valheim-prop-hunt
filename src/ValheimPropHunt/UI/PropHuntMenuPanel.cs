@@ -20,6 +20,14 @@ namespace ValheimPropHunt.UI
         private const int KitCount = 4;
         private const string DefaultCustomProfileName = "PartyCustom";
 
+        private static readonly string[] DefaultProfileSlots =
+        {
+            "PartyCustom",
+            "Tournament",
+            "ChaosNight",
+            "StealthPro"
+        };
+
         private static readonly SeekerLoadoutClass[] AllLoadoutClasses =
         {
             SeekerLoadoutClass.ScoutBlade,
@@ -193,6 +201,7 @@ namespace ValheimPropHunt.UI
         // Tab 1 — Profile Bar & Admin Rules / Live Balance Studio
         private static StepperControl _profileStepper;
         private static readonly List<string> DiscoveredProfiles = new List<string>(16);
+        private static IReadOnlyList<string> _lastObservedServerProfilesRef;
         private static int _selectedProfileIndex;
         private static int _profileListVersion;
 
@@ -230,6 +239,12 @@ namespace ValheimPropHunt.UI
         private static LabelRef _odinRavensRuleText;
         private static LabelRef _forsakenSurgesRuleText;
         private static LabelRef _portalsMeadRuleText;
+        private static LabelRef _weatherFootprintsRuleText;
+        private static LabelRef _mirageDecoySwapRuleText;
+        private static LabelRef _beehiveBoobyDecoysRuleText;
+        private static LabelRef _wardBellRuleText;
+        private static LabelRef _tacticalRadarRuleText;
+        private static LabelRef _musicStingersRuleText;
 
         // Tab 2 — Guide & Live Controls
         private static LabelRef _guideControlsBodyText;
@@ -306,6 +321,12 @@ namespace ValheimPropHunt.UI
         private static bool _lastRenderedOdinRavens;
         private static bool _lastRenderedForsakenSurges;
         private static bool _lastRenderedPortalsMead;
+        private static bool _lastRenderedWeatherFootprints;
+        private static bool _lastRenderedMirageDecoySwap;
+        private static bool _lastRenderedBeehiveBoobyDecoys;
+        private static bool _lastRenderedWardBell;
+        private static bool _lastRenderedTacticalRadar;
+        private static bool _lastRenderedMusicStingers;
 
         private static bool _hasRenderedGuide;
         private static KeyCode _lastGuideMenuKey = KeyCode.None;
@@ -331,7 +352,7 @@ namespace ValheimPropHunt.UI
 
         public static void Initialize()
         {
-            if (_initialized)
+            if (_initialized || GUIManager.IsHeadless())
             {
                 return;
             }
@@ -372,6 +393,7 @@ namespace ValheimPropHunt.UI
             _lastObservedPhase = PropHuntPhase.Lobby;
 
             DiscoveredProfiles.Clear();
+            _lastObservedServerProfilesRef = null;
             _selectedProfileIndex = 0;
             _profileListVersion++;
 
@@ -769,6 +791,11 @@ namespace ValheimPropHunt.UI
 
         private static void BuildGui()
         {
+            if (GUIManager.IsHeadless())
+            {
+                return;
+            }
+
             CloseMenu();
             DestroyGui();
 
@@ -1209,7 +1236,7 @@ namespace ValheimPropHunt.UI
 
             CreateAdminButton(
                 "ProfileSaveButton",
-                "Save Custom",
+                "Save Slot",
                 root,
                 new Vector2(63f, 176f),
                 122f,
@@ -1758,6 +1785,86 @@ namespace ValheimPropHunt.UI
             _portalsMeadRuleText = ExtractLabelRef(portalsMeadBtn != null ? portalsMeadBtn.gameObject : null);
             y += 34f;
 
+            Button weatherFootprintsBtn = CreateAdminButton(
+                "RuleWeatherFootprintsButton",
+                "Weather Footprints: ON",
+                content,
+                new Vector2(-222f, -y),
+                216f,
+                28f,
+                12,
+                () => RequestHostCommand("set weatherfootprints toggle", closeAfter: false),
+                trackStaticLabel: false,
+                anchor: topAnchor);
+            _weatherFootprintsRuleText = ExtractLabelRef(weatherFootprintsBtn != null ? weatherFootprintsBtn.gameObject : null);
+
+            Button mirageSwapBtn = CreateAdminButton(
+                "RuleMirageDecoySwapButton",
+                "Mirage Swap [Alt+X]: ON",
+                content,
+                new Vector2(0f, -y),
+                216f,
+                28f,
+                12,
+                () => RequestHostCommand("set mirageswap toggle", closeAfter: false),
+                trackStaticLabel: false,
+                anchor: topAnchor);
+            _mirageDecoySwapRuleText = ExtractLabelRef(mirageSwapBtn != null ? mirageSwapBtn.gameObject : null);
+
+            Button beehiveDecoysBtn = CreateAdminButton(
+                "RuleBeehiveBoobyDecoysButton",
+                "Beehive Decoys: ON",
+                content,
+                new Vector2(222f, -y),
+                216f,
+                28f,
+                12,
+                () => RequestHostCommand("set beehivedecoys toggle", closeAfter: false),
+                trackStaticLabel: false,
+                anchor: topAnchor);
+            _beehiveBoobyDecoysRuleText = ExtractLabelRef(beehiveDecoysBtn != null ? beehiveDecoysBtn.gameObject : null);
+            y += 34f;
+
+            Button wardBellBtn = CreateAdminButton(
+                "RuleWardBellButton",
+                "Dvergr Ward Bell: ON",
+                content,
+                new Vector2(-222f, -y),
+                216f,
+                28f,
+                12,
+                () => RequestHostCommand("set wardbell toggle", closeAfter: false),
+                trackStaticLabel: false,
+                anchor: topAnchor);
+            _wardBellRuleText = ExtractLabelRef(wardBellBtn != null ? wardBellBtn.gameObject : null);
+
+            Button tacticalRadarBtn = CreateAdminButton(
+                "RuleTacticalRadarButton",
+                "Tactical Radar: ON",
+                content,
+                new Vector2(0f, -y),
+                216f,
+                28f,
+                12,
+                () => RequestHostCommand("set tacticalradar toggle", closeAfter: false),
+                trackStaticLabel: false,
+                anchor: topAnchor);
+            _tacticalRadarRuleText = ExtractLabelRef(tacticalRadarBtn != null ? tacticalRadarBtn.gameObject : null);
+
+            Button musicStingersBtn = CreateAdminButton(
+                "RuleMusicStingersButton",
+                "Music & Audio: ON",
+                content,
+                new Vector2(222f, -y),
+                216f,
+                28f,
+                12,
+                () => RequestHostCommand("set musicstingers toggle", closeAfter: false),
+                trackStaticLabel: false,
+                anchor: topAnchor);
+            _musicStingersRuleText = ExtractLabelRef(musicStingersBtn != null ? musicStingersBtn.gameObject : null);
+            y += 34f;
+
             contentRt.sizeDelta = new Vector2(680f, y + 10f);
             scrollRect.verticalNormalizedPosition = 1f;
         }
@@ -2077,6 +2184,12 @@ namespace ValheimPropHunt.UI
             _odinRavensRuleText = default;
             _forsakenSurgesRuleText = default;
             _portalsMeadRuleText = default;
+            _weatherFootprintsRuleText = default;
+            _mirageDecoySwapRuleText = default;
+            _beehiveBoobyDecoysRuleText = default;
+            _wardBellRuleText = default;
+            _tacticalRadarRuleText = default;
+            _musicStingersRuleText = default;
             _guideControlsBodyText = default;
 
             ResetDirtyCaches();
@@ -2259,24 +2372,54 @@ namespace ValheimPropHunt.UI
                 : GetSelectedProfileName();
 
             DiscoveredProfiles.Clear();
-            try
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            bool isServerOrListenHost = ZNet.instance == null || ZNet.instance.IsServer();
+            IReadOnlyList<string> serverProfiles = PropHuntState.ServerAvailableProfiles;
+            _lastObservedServerProfilesRef = serverProfiles;
+
+            if (serverProfiles != null && serverProfiles.Count > 0)
             {
-                IReadOnlyList<string> found = PropHuntProfileManager.ListProfiles();
-                if (found != null)
+                for (int i = 0; i < serverProfiles.Count; i++)
                 {
-                    for (int i = 0; i < found.Count; i++)
+                    string name = serverProfiles[i]?.Trim();
+                    if (!string.IsNullOrEmpty(name) && seen.Add(name))
                     {
-                        string name = found[i];
-                        if (!string.IsNullOrWhiteSpace(name))
-                        {
-                            DiscoveredProfiles.Add(name.Trim());
-                        }
+                        DiscoveredProfiles.Add(name);
                     }
                 }
             }
-            catch (Exception ex)
+            else if (isServerOrListenHost)
             {
-                Jotunn.Logger.LogDebug($"[PropHuntMenuPanel] Could not list profiles: {ex.Message}");
+                try
+                {
+                    IReadOnlyList<string> localFound = PropHuntProfileManager.ListProfiles();
+                    if (localFound != null)
+                    {
+                        for (int i = 0; i < localFound.Count; i++)
+                        {
+                            string name = localFound[i]?.Trim();
+                            if (!string.IsNullOrEmpty(name) && seen.Add(name))
+                            {
+                                DiscoveredProfiles.Add(name);
+                            }
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Jotunn.Logger.LogDebug($"[PropHuntMenuPanel] Could not list local profiles: {ex.Message}");
+                }
+            }
+
+            // Always include canonical saveable slots so remote admins can save/load named server profiles cleanly.
+            for (int i = 0; i < DefaultProfileSlots.Length; i++)
+            {
+                string slot = DefaultProfileSlots[i];
+                if (seen.Add(slot))
+                {
+                    DiscoveredProfiles.Add(slot);
+                }
             }
 
             if (DiscoveredProfiles.Count == 0)
@@ -2346,8 +2489,14 @@ namespace ValheimPropHunt.UI
 
         private static void OnSaveProfileClicked()
         {
-            RequestHostCommand($"profile save {DefaultCustomProfileName}", closeAfter: false);
-            RefreshDiscoveredProfiles(DefaultCustomProfileName);
+            string targetSlot = GetSelectedProfileName();
+            if (string.IsNullOrWhiteSpace(targetSlot))
+            {
+                targetSlot = DefaultCustomProfileName;
+            }
+
+            RequestHostCommand($"profile save {targetSlot}", closeAfter: false);
+            RefreshDiscoveredProfiles(targetSlot);
         }
 
         private static void OnResetProfileClicked()
@@ -3141,6 +3290,11 @@ namespace ValheimPropHunt.UI
 
         private static void RefreshTab1RuleButtons(bool isAdmin)
         {
+            if (!ReferenceEquals(_lastObservedServerProfilesRef, PropHuntState.ServerAvailableProfiles))
+            {
+                RefreshDiscoveredProfiles();
+            }
+
             if (!_hasRenderedRules ||
                 _lastRenderedProfileVersion != _profileListVersion ||
                 _lastRenderedProfileIndex != _selectedProfileIndex)
@@ -3192,6 +3346,12 @@ namespace ValheimPropHunt.UI
             bool odinRavens = PropHuntConfig.EffectiveOdinRavensEnabled;
             bool forsakenSurges = PropHuntConfig.EffectiveForsakenSurgesEnabled;
             bool portalsMead = PropHuntConfig.EffectiveArenaPortalsAndMeadEnabled;
+            bool weatherFootprints = PropHuntConfig.EffectiveWeatherFootprintsEnabled;
+            bool mirageDecoySwap = PropHuntConfig.EffectiveMirageDecoySwapEnabled;
+            bool beehiveBoobyDecoys = PropHuntConfig.EffectiveBeehiveBoobyDecoysEnabled;
+            bool wardBell = PropHuntConfig.EffectiveWardBellEnabled;
+            bool tacticalRadar = PropHuntConfig.EffectiveTacticalRadarEnabled;
+            bool musicStingers = PropHuntConfig.EffectiveMusicStingersEnabled;
 
             if (!_hasRenderedRules || _lastRenderedWeather != weather)
             {
@@ -3678,6 +3838,78 @@ namespace ValheimPropHunt.UI
                 }
             }
 
+            if (!_hasRenderedRules || _lastRenderedWeatherFootprints != weatherFootprints)
+            {
+                _lastRenderedWeatherFootprints = weatherFootprints;
+                if (_weatherFootprintsRuleText.IsValid)
+                {
+                    _weatherFootprintsRuleText.SetText(weatherFootprints ? "Weather Footprints: ON" : "Weather Footprints: OFF");
+                    _weatherFootprintsRuleText.SetColor(!isAdmin
+                        ? DisabledButtonTextColor
+                        : (weatherFootprints ? EnabledToggleTextColor : DefaultButtonTextColor));
+                }
+            }
+
+            if (!_hasRenderedRules || _lastRenderedMirageDecoySwap != mirageDecoySwap)
+            {
+                _lastRenderedMirageDecoySwap = mirageDecoySwap;
+                if (_mirageDecoySwapRuleText.IsValid)
+                {
+                    _mirageDecoySwapRuleText.SetText(mirageDecoySwap ? "Mirage Swap [Alt+X]: ON" : "Mirage Swap [Alt+X]: OFF");
+                    _mirageDecoySwapRuleText.SetColor(!isAdmin
+                        ? DisabledButtonTextColor
+                        : (mirageDecoySwap ? EnabledToggleTextColor : DefaultButtonTextColor));
+                }
+            }
+
+            if (!_hasRenderedRules || _lastRenderedBeehiveBoobyDecoys != beehiveBoobyDecoys)
+            {
+                _lastRenderedBeehiveBoobyDecoys = beehiveBoobyDecoys;
+                if (_beehiveBoobyDecoysRuleText.IsValid)
+                {
+                    _beehiveBoobyDecoysRuleText.SetText(beehiveBoobyDecoys ? "Beehive Decoys: ON" : "Beehive Decoys: OFF");
+                    _beehiveBoobyDecoysRuleText.SetColor(!isAdmin
+                        ? DisabledButtonTextColor
+                        : (beehiveBoobyDecoys ? EnabledToggleTextColor : DefaultButtonTextColor));
+                }
+            }
+
+            if (!_hasRenderedRules || _lastRenderedWardBell != wardBell)
+            {
+                _lastRenderedWardBell = wardBell;
+                if (_wardBellRuleText.IsValid)
+                {
+                    _wardBellRuleText.SetText(wardBell ? "Dvergr Ward Bell: ON" : "Dvergr Ward Bell: OFF");
+                    _wardBellRuleText.SetColor(!isAdmin
+                        ? DisabledButtonTextColor
+                        : (wardBell ? EnabledToggleTextColor : DefaultButtonTextColor));
+                }
+            }
+
+            if (!_hasRenderedRules || _lastRenderedTacticalRadar != tacticalRadar)
+            {
+                _lastRenderedTacticalRadar = tacticalRadar;
+                if (_tacticalRadarRuleText.IsValid)
+                {
+                    _tacticalRadarRuleText.SetText(tacticalRadar ? "Tactical Radar: ON" : "Tactical Radar: OFF");
+                    _tacticalRadarRuleText.SetColor(!isAdmin
+                        ? DisabledButtonTextColor
+                        : (tacticalRadar ? EnabledToggleTextColor : DefaultButtonTextColor));
+                }
+            }
+
+            if (!_hasRenderedRules || _lastRenderedMusicStingers != musicStingers)
+            {
+                _lastRenderedMusicStingers = musicStingers;
+                if (_musicStingersRuleText.IsValid)
+                {
+                    _musicStingersRuleText.SetText(musicStingers ? "Music & Audio: ON" : "Music & Audio: OFF");
+                    _musicStingersRuleText.SetColor(!isAdmin
+                        ? DisabledButtonTextColor
+                        : (musicStingers ? EnabledToggleTextColor : DefaultButtonTextColor));
+                }
+            }
+
             _hasRenderedRules = true;
         }
 
@@ -3757,17 +3989,19 @@ namespace ValheimPropHunt.UI
             GuideSb.Append(tauntKey);
             GuideSb.Append("] Taunt  |  [");
             GuideSb.Append(decoyKey);
-            GuideSb.Append("] Decoy  |  [");
+            GuideSb.Append("] Decoy ([Alt+");
+            GuideSb.Append(decoyKey);
+            GuideSb.Append("] Mirage Swap)  |  [");
             GuideSb.Append(smokeKey);
             GuideSb.Append("] Smoke  |  [");
             GuideSb.Append(tackleKey);
             GuideSb.Append("] Tackle  |  [");
             GuideSb.Append(forsakenKey);
-            GuideSb.AppendLine("] Forsaken Surge (Eikthyr / Bonemass)");
+            GuideSb.AppendLine("] Forsaken Surge");
 
             GuideSb.Append("Seekers:  [1] Melee ([MMB] Special)  |  [2] Utility Gadget  |  [3] Lantern  |  [");
             GuideSb.Append(reconKey);
-            GuideSb.AppendLine("] Echo Pulse Recon");
+            GuideSb.AppendLine("] Echo Pulse  |  [E] Dvergr Ward Bell");
 
             GuideSb.AppendLine("Profiles & Studio:  /ph profile save|load|list|reset  |  [2] Live Balance Studio ([-]/[+])");
 
@@ -3825,6 +4059,12 @@ namespace ValheimPropHunt.UI
             _lastRenderedOdinRavens = false;
             _lastRenderedForsakenSurges = false;
             _lastRenderedPortalsMead = false;
+            _lastRenderedWeatherFootprints = false;
+            _lastRenderedMirageDecoySwap = false;
+            _lastRenderedBeehiveBoobyDecoys = false;
+            _lastRenderedWardBell = false;
+            _lastRenderedTacticalRadar = false;
+            _lastRenderedMusicStingers = false;
 
             _hasRenderedGuide = false;
             _lastGuideMenuKey = KeyCode.None;

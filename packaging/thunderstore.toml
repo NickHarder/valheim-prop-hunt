@@ -4,7 +4,7 @@ schemaVersion = "0.0.1"
 [package]
 namespace = "nharder"
 name = "ValheimPropHunt"
-versionNumber = "1.5.0"
+versionNumber = "1.6.0"
 description = "Crash-safe Valheim 1.0 Prop Hunt with 12 modes (incl. Guess Who, Wisplight Hunt, Odin's Storm, Hunter Revenge), Live Balance Studio JSON/profiles, Odin Ravens, Forsaken Surges, AI bots, and 8 sky arenas."
 websiteUrl = "https://github.com/NickHarder/valheim-prop-hunt"
 containsNsfwContent = false

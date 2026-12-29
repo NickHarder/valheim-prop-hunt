@@ -74,6 +74,8 @@ namespace ValheimPropHunt.Match
         private const int ClientGuessWhoBodySwapOpCode = 14;
         private const int ClientGuessWhoTaskCompleteOpCode = 15;
         private const int ClientGuessWhoNpcHitOpCode = 16;
+        private const int ClientMirageSwapOpCode = 17;
+        private const int ClientWardBellRingOpCode = 18;
         private const int AdminClientReplyOpCode = 1;
         private const int AdminClientArenaListOpCode = 2;
         private const int ModeEventRouletteMorph = 1;
@@ -99,6 +101,11 @@ namespace ValheimPropHunt.Match
         private const int ModeEventGuessWhoHiderTasks = 21;
         private const int ModeEventGuessWhoBodySwapGrant = 22;
         private const int ModeEventGuessWhoTaskReward = 23;
+        private const int ModeEventGuessWhoHiderVariants = 24;
+        private const int ModeEventWardBellRing = 25;
+        private const int ModeEventMirageSwap = 26;
+        private const float MirageSwapMaxRangeMeters = 35f;
+        private const float WardBellInteractMaxRangeSq = 6.5f * 6.5f;
 
         private sealed class MuninCampState
         {
@@ -140,7 +147,15 @@ namespace ValheimPropHunt.Match
         private static readonly Dictionary<long, float> ServerLastMeadSipTimeByPeer = new Dictionary<long, float>();
         private static readonly Dictionary<long, bool> ServerNextMeadLightfootByPlayerId = new Dictionary<long, bool>();
         private static readonly Dictionary<long, int> ServerBonusSmokeChargesByPlayerId = new Dictionary<long, int>();
+        private static readonly Dictionary<long, float> ServerLastMirageSwapTimeByPlayerId = new Dictionary<long, float>();
+        private static readonly Dictionary<long, byte> ScratchGuessWhoVariantMap = new Dictionary<long, byte>(16);
+        private static readonly List<Vector3> ScratchWardBellShiverPositions = new List<Vector3>(16);
         private static readonly List<Vector3> ActiveFermenterPositions = new List<Vector3>(4);
+        private static float _serverWardBellReadyTime;
+        private static bool _partyHubLegActive;
+        private static int _partyHubLegTargetRounds = 1;
+        private static int _partyHubLegCompletedRounds;
+        private static string _partyHubLegArenaOverride = string.Empty;
 
         private static CustomRPC _rpcMatchState;
         private static CustomRPC _rpcRoundEnd;
@@ -227,6 +242,8 @@ namespace ValheimPropHunt.Match
             HiderAbilityController.OnLocalAnkleBiterTackle += HandleLocalAnkleBiterTackle;
             HiderAbilityController.OnLocalRequestHuginBait += HandleLocalRequestHuginBait;
             HiderAbilityController.OnLocalRequestForsakenSurge += HandleLocalRequestForsakenSurge;
+            HiderAbilityController.OnLocalRequestMirageSwap += HandleLocalRequestMirageSwap;
+            SkyArenaManager.OnLocalRingWardBell += HandleLocalRingWardBell;
             TauntAudioManager.OnServerTauntAccepted += HandleServerTauntAccepted;
             TauntAudioManager.ValidateAuthoritativeTauntSender = HandleValidateAuthoritativeTauntSender;
             TauntAudioManager.OnServerTauntBroadcast += PropHuntBotController.NotifyBotOfTaunt;
@@ -240,12 +257,19 @@ namespace ValheimPropHunt.Match
             PropHuntMenuPanel.OnLocalUtilitySelected += HandleLocalUtilitySelected;
 
             PropHuntBotController.OnPopulateBotTargets = PopulateBotTargetsServer;
+            PropHuntBotController.OnPopulateFrozenHumanHiderPositions = PopulateFrozenHumanHiderPositionsServer;
             PropHuntBotController.OnBotMeleeHitHider = HandleBotMeleeHitHiderServer;
+            PropHuntBotController.OnBotMeleeHitHiderBot = HandleBotMeleeHitHiderBotServer;
+            PropHuntBotController.OnBotMeleeHitGuessWhoNpc = HandleBotMeleeHitGuessWhoNpcServer;
             PropHuntBotController.OnBotMeleeHitDecoy = HandleBotMeleeHitDecoyServer;
             PropHuntBotController.OnHiderBotTaunt = HandleHiderBotTauntServer;
             PropHuntBotController.OnHiderBotSmokePuff = BroadcastSmokePuffVfxServer;
+            PropHuntBotController.OnHiderBotAnkleBiterTackle = HandleHiderBotAnkleBiterTackleServer;
+            PropHuntBotController.OnBotPortalWarp = HandleBotPortalWarpServer;
+            PropHuntBotController.OnHiderBotThawed = HandleHiderBotThawedServer;
             PropHuntBotController.OnClientUtilityHitHiderBot = HandleLocalUtilityHitHiderBot;
 
+            GuessWhoNpcController.PopulateServerSeekerPositions = CollectSeekerPositionsServer;
             GuessWhoNpcController.OnLocalRequestGuessWhoSwap += HandleLocalRequestGuessWhoSwap;
             GuessWhoNpcController.OnLocalRequestGuessWhoTask += HandleLocalRequestGuessWhoTask;
             GuessWhoNpcController.OnLocalHitGuessWhoNpc += HandleLocalHitGuessWhoNpc;
@@ -291,6 +315,8 @@ namespace ValheimPropHunt.Match
             ServerLastMeadSipTimeByPeer.Clear();
             ServerNextMeadLightfootByPlayerId.Clear();
             ServerBonusSmokeChargesByPlayerId.Clear();
+            ServerLastMirageSwapTimeByPlayerId.Clear();
+            _serverWardBellReadyTime = 0f;
             PropHuntBotController.ResetPracticeArcadeTimers();
             PropHuntState.PropRouletteNextMorphSec = 0f;
             PropHuntState.FreezeRescueProgress01 = 0f;
@@ -309,6 +335,9 @@ namespace ValheimPropHunt.Match
             PropHuntState.LocalMeadBuffLabel = string.Empty;
             PropHuntState.LocalMeadIsLightfoot = false;
             PropHuntState.LocalPortalCooldownRemaining = 0f;
+            PropHuntState.LocalMirageSwapCooldownRemaining = 0f;
+            PropHuntState.LocalWardBellCooldownRemaining = 0f;
+            PropHuntState.LocalBeehiveDistractionRemaining = 0f;
             _localMeadCooldownRemaining = 0f;
             _lastLocalForsakenRequestTime = -10f;
             _lastClientHiderHitChargeTime = -10f;
@@ -354,6 +383,7 @@ namespace ValheimPropHunt.Match
             SkyArenaManager.ClearWisplightShroudVisual();
             SkyArenaManager.ClearOdinRavenVisuals();
             SkyArenaManager.ClearArenaGadgetVisuals();
+            PropHuntTacticalRadar.ClearRoundMarkers();
             ForcedPvpPatches.ResetEchoAndTrapTimers();
             HiderAbilityController.ResetAll();
             PropHuntMenuPanel.ResetState();
@@ -399,6 +429,8 @@ namespace ValheimPropHunt.Match
             HiderAbilityController.OnLocalAnkleBiterTackle -= HandleLocalAnkleBiterTackle;
             HiderAbilityController.OnLocalRequestHuginBait -= HandleLocalRequestHuginBait;
             HiderAbilityController.OnLocalRequestForsakenSurge -= HandleLocalRequestForsakenSurge;
+            HiderAbilityController.OnLocalRequestMirageSwap -= HandleLocalRequestMirageSwap;
+            SkyArenaManager.OnLocalRingWardBell -= HandleLocalRingWardBell;
             TauntAudioManager.OnServerTauntAccepted -= HandleServerTauntAccepted;
             TauntAudioManager.ValidateAuthoritativeTauntSender = null;
             TauntAudioManager.OnServerTauntBroadcast -= PropHuntBotController.NotifyBotOfTaunt;
@@ -412,14 +444,25 @@ namespace ValheimPropHunt.Match
             PropHuntMenuPanel.OnLocalUtilitySelected -= HandleLocalUtilitySelected;
 
             PropHuntBotController.OnPopulateBotTargets = null;
+            PropHuntBotController.OnPopulateFrozenHumanHiderPositions = null;
             PropHuntBotController.OnBotMeleeHitHider = null;
+            PropHuntBotController.OnBotMeleeHitHiderBot = null;
+            PropHuntBotController.OnBotMeleeHitGuessWhoNpc = null;
             PropHuntBotController.OnBotMeleeHitDecoy = null;
             PropHuntBotController.OnHiderBotTaunt = null;
             PropHuntBotController.OnHiderBotSmokePuff = null;
+            PropHuntBotController.OnHiderBotAnkleBiterTackle = null;
+            PropHuntBotController.OnBotPortalWarp = null;
+            PropHuntBotController.OnHiderBotThawed = null;
             PropHuntBotController.OnClientUtilityHitHiderBot = null;
+            GuessWhoNpcController.PopulateServerSeekerPositions = null;
             GuessWhoNpcController.OnLocalRequestGuessWhoSwap -= HandleLocalRequestGuessWhoSwap;
             GuessWhoNpcController.OnLocalRequestGuessWhoTask -= HandleLocalRequestGuessWhoTask;
             GuessWhoNpcController.OnLocalHitGuessWhoNpc -= HandleLocalHitGuessWhoNpc;
+            _partyHubLegActive = false;
+            _partyHubLegCompletedRounds = 0;
+            _partyHubLegTargetRounds = 1;
+            _partyHubLegArenaOverride = string.Empty;
             GuessWhoNpcController.ResetServer();
             GuessWhoNpcController.ClearClientVisuals();
             GuessWhoNpcController.DestroyMaterials();
@@ -429,6 +472,7 @@ namespace ValheimPropHunt.Match
             SkyArenaManager.ClearWisplightShroudVisual();
             SkyArenaManager.ClearOdinRavenVisuals();
             SkyArenaManager.ClearArenaGadgetVisuals();
+            PropHuntTacticalRadar.ClearRoundMarkers();
             _rpcsInitialized = false;
 
             CharacterSnapshotService.CancelWarpHold();
@@ -463,6 +507,120 @@ namespace ValheimPropHunt.Match
         {
             MatchMode effectiveMode = mode.IsPractice() ? mode : MatchMode.PracticeHider;
             return BeginMatchInternal(effectiveMode, arenaName);
+        }
+
+        public static bool StartLegFromPartyHub(IDictionary<string, object> spec)
+        {
+            if (ZNet.instance == null || !ZNet.instance.IsServer())
+            {
+                return false;
+            }
+
+            if (PropHuntState.IsOtherPartyModActive(out _))
+            {
+                return false;
+            }
+
+            if (_isStartingMatch || PropHuntState.IsInMatch)
+            {
+                return false;
+            }
+
+            MatchMode resolvedMode = PropHuntConfig.EffectiveSelectedMatchMode;
+            string arenaArg = null;
+            int targetRounds = 1;
+
+            if (spec != null)
+            {
+                if (spec.TryGetValue("TwistPreset", out object twistObj) && twistObj != null)
+                {
+                    string twistName = twistObj.ToString()?.Trim();
+                    if (!string.IsNullOrWhiteSpace(twistName) &&
+                        !string.Equals(twistName, "Standard", StringComparison.OrdinalIgnoreCase))
+                    {
+                        PropHuntConfig.TryApplyRulePreset(twistName, out _);
+                    }
+                }
+
+                if (spec.TryGetValue("SubMode", out object subModeObj) && subModeObj != null)
+                {
+                    string subModeStr = subModeObj.ToString()?.Trim();
+                    if (!string.IsNullOrWhiteSpace(subModeStr) &&
+                        PropCatalog.TryParseCompetitiveMode(subModeStr, out MatchMode parsedMode))
+                    {
+                        resolvedMode = parsedMode;
+                        PropHuntConfig.TryApplyRuntimeSetting("mode", subModeStr, out _);
+                    }
+                }
+
+                if (spec.TryGetValue("Arena", out object arenaObj) && arenaObj != null)
+                {
+                    string requested = arenaObj.ToString()?.Trim();
+                    if (!string.IsNullOrWhiteSpace(requested))
+                    {
+                        arenaArg = requested;
+                    }
+                }
+
+                if (spec.TryGetValue("Rounds", out object roundsObj) && roundsObj != null)
+                {
+                    if (roundsObj is int ri)
+                    {
+                        targetRounds = Mathf.Clamp(ri, 1, 10);
+                    }
+                    else if (int.TryParse(roundsObj.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedRounds))
+                    {
+                        targetRounds = Mathf.Clamp(parsedRounds, 1, 10);
+                    }
+                }
+
+                if (spec.TryGetValue("Bots", out object botsObj) && botsObj != null)
+                {
+                    int parsedBots = 0;
+                    if (botsObj is int bi)
+                    {
+                        parsedBots = Mathf.Clamp(bi, 0, 4);
+                    }
+                    else if (int.TryParse(botsObj.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int pb))
+                    {
+                        parsedBots = Mathf.Clamp(pb, 0, 4);
+                    }
+
+                    if (parsedBots >= 0)
+                    {
+                        PropHuntConfig.TryApplyRuntimeSetting("bots", parsedBots.ToString(CultureInfo.InvariantCulture), out _);
+                    }
+                }
+            }
+
+            PropWhitelist.Initialize();
+            SyncServerConfigToAll();
+
+            _partyHubLegActive = true;
+            _partyHubLegTargetRounds = targetRounds;
+            _partyHubLegCompletedRounds = 0;
+            _partyHubLegArenaOverride = arenaArg ?? string.Empty;
+
+            bool started = StartMatch(arenaArg, resolvedMode);
+            if (!started)
+            {
+                _partyHubLegActive = false;
+                _partyHubLegTargetRounds = 1;
+                _partyHubLegCompletedRounds = 0;
+                _partyHubLegArenaOverride = string.Empty;
+            }
+
+            return started;
+        }
+
+        public static void StopLegFromPartyHub(string reason)
+        {
+            _partyHubLegActive = false;
+            _partyHubLegTargetRounds = 1;
+            _partyHubLegCompletedRounds = 0;
+            _partyHubLegArenaOverride = string.Empty;
+            Jotunn.Logger.LogInfo($"[MatchStateMachine] StopLegFromPartyHub invoked (reason='{reason ?? string.Empty}').");
+            StopMatch();
         }
 
         public static void RequestAdminCommand(string commandArgs)
@@ -1481,12 +1639,52 @@ namespace ValheimPropHunt.Match
 
             if (eliminated)
             {
+                if (PropHuntState.CurrentMode == MatchMode.TagSwap && PropHuntState.IsActiveHunt)
+                {
+                    if (SessionEngine.TryTagSwapSeekerOntoBotHider(attacker.PlayerId))
+                    {
+                        _roleCsvDirty = true;
+                        HiderAbilityController.ResetServerPlayerCharges(attacker.PlayerId);
+                        BroadcastModeEventTagSwapToHider(attacker.PlayerId, PropHuntState.HiderSpawnPos);
+                        PropHuntBotController.SpawnReplacementSeekerBotServer(
+                            PropHuntState.SeekerSpawnPos,
+                            PropHuntState.ArenaOrigin,
+                            _activeArenaBotRadius);
+                        BroadcastBotSyncServer();
+                        BroadcastHiderBotSyncServer();
+                        UpdateAliveCountsFromServerParticipants();
+                        BroadcastKillFeed(
+                            $"{attacker.PlayerName} tagged AI Hider ({propName})! Roles SWAPPED!",
+                            showCenterBanner: false);
+                        BroadcastScoreboard();
+                        EvaluateWinConditionsServer();
+                        if (PropHuntState.CurrentPhase == PropHuntPhase.ActiveHunt)
+                        {
+                            BroadcastMatchState();
+                        }
+                    }
+
+                    return;
+                }
+
                 SessionEngine.RecordBotElimination(attacker.PlayerId);
                 UpdateAliveCountsFromServerParticipants();
                 BroadcastKillFeed(
                     $"{attacker.PlayerName} smashed AI Hider ({propName})! ({PropHuntState.HidersAlive} Hider(s) left)",
                     showCenterBanner: false);
                 BroadcastScoreboard();
+                EvaluateWinConditionsServer();
+                if (PropHuntState.CurrentPhase == PropHuntPhase.ActiveHunt)
+                {
+                    BroadcastMatchState();
+                }
+            }
+            else if (PropHuntState.CurrentMode == MatchMode.FreezeTag &&
+                     PropHuntState.IsActiveHunt &&
+                     PropHuntBotController.TryGetServerHiderBot(botId, out PropHuntBotController.BotHiderAgent maybeFrozen) &&
+                     maybeFrozen.IsPetrified)
+            {
+                BroadcastKillFeed($"{attacker.PlayerName} PETRIFIED AI Hider ({propName})!", showCenterBanner: false);
                 EvaluateWinConditionsServer();
                 if (PropHuntState.CurrentPhase == PropHuntPhase.ActiveHunt)
                 {
@@ -1843,6 +2041,21 @@ namespace ValheimPropHunt.Match
             TickClientWisplightShroud();
             TickClientForsakenSurge(dt);
             TickClientArenaGadgets(dt);
+
+            if (PropHuntState.LocalMirageSwapCooldownRemaining > 0f)
+            {
+                PropHuntState.LocalMirageSwapCooldownRemaining = Mathf.Max(0f, PropHuntState.LocalMirageSwapCooldownRemaining - dt);
+            }
+
+            if (PropHuntState.LocalWardBellCooldownRemaining > 0f)
+            {
+                PropHuntState.LocalWardBellCooldownRemaining = Mathf.Max(0f, PropHuntState.LocalWardBellCooldownRemaining - dt);
+            }
+
+            if (PropHuntState.LocalBeehiveDistractionRemaining > 0f)
+            {
+                PropHuntState.LocalBeehiveDistractionRemaining = Mathf.Max(0f, PropHuntState.LocalBeehiveDistractionRemaining - dt);
+            }
         }
 
         private static void CollectClientSeekerPositions(List<Vector3> output)
@@ -2521,6 +2734,278 @@ namespace ValheimPropHunt.Match
             BroadcastGuessWhoNpcSyncServer();
         }
 
+        private static ZPackage BuildGuessWhoHiderVariantsPackageServer()
+        {
+            var pkg = new ZPackage();
+            pkg.Write(ModeEventGuessWhoHiderVariants);
+
+            ScratchGuessWhoVariantMap.Clear();
+            IReadOnlyList<MatchParticipant> participants = SessionEngine.Participants;
+            for (int i = 0; i < participants.Count && ScratchGuessWhoVariantMap.Count < 64; i++)
+            {
+                MatchParticipant p = participants[i];
+                if (!p.IsDisconnected && p.Alive && p.Role == PlayerRole.Hider && p.PlayerId != 0L)
+                {
+                    ScratchGuessWhoVariantMap[p.PlayerId] = GuessWhoNpcController.GetServerHiderVariant(p.PlayerId);
+                }
+            }
+
+            pkg.Write(ScratchGuessWhoVariantMap.Count);
+            foreach (KeyValuePair<long, byte> kv in ScratchGuessWhoVariantMap)
+            {
+                pkg.Write(kv.Key);
+                pkg.Write(kv.Value);
+            }
+
+            return pkg;
+        }
+
+        private static void BroadcastGuessWhoHiderVariantsServer()
+        {
+            if (_rpcModeEvent == null ||
+                PropHuntState.CurrentMode != MatchMode.GuessWho ||
+                !GuessWhoNpcController.IsServerRoundActive)
+            {
+                return;
+            }
+
+            ZPackage pkg = BuildGuessWhoHiderVariantsPackageServer();
+            BroadcastRpc(_rpcModeEvent, pkg, HandleModeEventClient);
+        }
+
+        private static void HandleLocalRequestMirageSwap()
+        {
+            if (ZNet.instance == null ||
+                !PropHuntState.IsActiveHunt ||
+                !PropHuntConfig.EffectiveMirageDecoySwapEnabled)
+            {
+                return;
+            }
+
+            if (ZNet.instance.IsServer())
+            {
+                HandleMirageSwapServer(0L, isServerLocal: true);
+            }
+            else if (_rpcMatchState != null && ZRoutedRpc.instance != null)
+            {
+                var pkg = new ZPackage();
+                pkg.Write(ClientMirageSwapOpCode);
+                _rpcMatchState.SendPackage(ZRoutedRpc.instance.GetServerPeerID(), pkg);
+            }
+        }
+
+        private static void HandleMirageSwapServer(long senderPeerUid, bool isServerLocal)
+        {
+            if (ZNet.instance == null ||
+                !ZNet.instance.IsServer() ||
+                PropHuntState.CurrentPhase != PropHuntPhase.ActiveHunt ||
+                !PropHuntConfig.EffectiveMirageDecoySwapEnabled ||
+                ZDOMan.instance == null)
+            {
+                return;
+            }
+
+            if (!TryResolveParticipantFromSender(senderPeerUid, isServerLocal, out MatchParticipant hider) ||
+                hider == null ||
+                hider.IsDisconnected ||
+                !hider.Alive ||
+                hider.IsFrozen ||
+                hider.Role != PlayerRole.Hider)
+            {
+                return;
+            }
+
+            if (!TryGetParticipantZdoAndPosition(hider, out ZDO hiderZdo, out Vector3 hiderPos))
+            {
+                return;
+            }
+
+            PropHuntBalanceData balance = PropHuntBalanceConfig.Current;
+            float cooldownSec = balance != null ? balance.MirageSwapCooldownSec : 18.0f;
+            float now = Time.realtimeSinceStartup;
+            if (ServerLastMirageSwapTimeByPlayerId.TryGetValue(hider.PlayerId, out float lastSwap) &&
+                now - lastSwap < cooldownSec * 0.85f)
+            {
+                return;
+            }
+
+            if (!PropHuntBotController.TryGetLatestDecoyInfoForOwner(hider.PlayerId, out ZDOID decoyZdoId, out Vector3 decoyPos) ||
+                decoyZdoId.IsNone())
+            {
+                return;
+            }
+
+            ZDO decoyZdo = ZDOMan.instance.GetZDO(decoyZdoId);
+            if (decoyZdo == null || !decoyZdo.IsValid())
+            {
+                return;
+            }
+
+            decoyPos = decoyZdo.GetPosition();
+            if ((decoyPos - hiderPos).sqrMagnitude > MirageSwapMaxRangeMeters * MirageSwapMaxRangeMeters)
+            {
+                return;
+            }
+
+            float hiderYaw = hiderZdo != null
+                ? hiderZdo.GetFloat(PropHuntState.HashLockedYaw, hiderZdo.GetRotation().eulerAngles.y)
+                : 0f;
+            float decoyYaw = decoyZdo.GetRotation().eulerAngles.y;
+
+            // Atomically relocate decoy clone to Hider's prior spot
+            decoyZdo.SetOwner(ZDOMan.GetSessionID());
+            decoyZdo.SetPosition(hiderPos);
+            decoyZdo.SetRotation(Quaternion.Euler(0f, hiderYaw, 0f));
+            if (ZNetScene.instance != null)
+            {
+                GameObject decoyInst = ZNetScene.instance.FindInstance(decoyZdoId);
+                if (decoyInst != null)
+                {
+                    decoyInst.transform.SetPositionAndRotation(hiderPos, Quaternion.Euler(0f, hiderYaw, 0f));
+                }
+            }
+
+            PropHuntBotController.UpdateTrackedDecoyPosition(decoyZdoId, hiderPos);
+            ServerLastMirageSwapTimeByPlayerId[hider.PlayerId] = now;
+
+            if (_rpcModeEvent == null)
+            {
+                return;
+            }
+
+            var pkg = new ZPackage();
+            pkg.Write(ModeEventMirageSwap);
+            pkg.Write(hider.PlayerId);
+            pkg.Write(decoyPos);
+            pkg.Write(decoyYaw);
+            pkg.Write(hiderPos);
+            pkg.Write(cooldownSec);
+            BroadcastRpc(_rpcModeEvent, pkg, HandleModeEventClient);
+        }
+
+        private static void HandleLocalRingWardBell()
+        {
+            if (ZNet.instance == null ||
+                !PropHuntState.IsActiveHunt ||
+                !PropHuntConfig.EffectiveWardBellEnabled)
+            {
+                return;
+            }
+
+            if (ZNet.instance.IsServer())
+            {
+                HandleWardBellRingServer(0L, isServerLocal: true);
+            }
+            else if (_rpcMatchState != null && ZRoutedRpc.instance != null)
+            {
+                var pkg = new ZPackage();
+                pkg.Write(ClientWardBellRingOpCode);
+                _rpcMatchState.SendPackage(ZRoutedRpc.instance.GetServerPeerID(), pkg);
+            }
+        }
+
+        private static void HandleWardBellRingServer(long senderPeerUid, bool isServerLocal)
+        {
+            if (ZNet.instance == null ||
+                !ZNet.instance.IsServer() ||
+                PropHuntState.CurrentPhase != PropHuntPhase.ActiveHunt ||
+                !PropHuntConfig.EffectiveWardBellEnabled)
+            {
+                return;
+            }
+
+            if (!TryResolveParticipantAndPositionFromSender(senderPeerUid, isServerLocal, out MatchParticipant seeker, out Vector3 seekerPos) ||
+                seeker == null ||
+                seeker.IsDisconnected ||
+                !seeker.Alive ||
+                seeker.Role != PlayerRole.Seeker)
+            {
+                return;
+            }
+
+            Vector3 bellPos = SkyArenaManager.ArenaOrigin;
+            if (HorizontalDistSq(seekerPos, bellPos) > WardBellInteractMaxRangeSq)
+            {
+                return;
+            }
+
+            PropHuntBalanceData balance = PropHuntBalanceConfig.Current;
+            float cooldownSec = balance != null ? balance.WardBellCooldownSec : 35.0f;
+            float radiusMeters = balance != null ? balance.WardBellRadiusMeters : 11.0f;
+            float forsakenGrant = balance != null ? balance.WardBellForsakenGrant : 35.0f;
+            float radiusSq = radiusMeters * radiusMeters;
+
+            float now = Time.realtimeSinceStartup;
+            if (now < _serverWardBellReadyTime)
+            {
+                return;
+            }
+
+            _serverWardBellReadyTime = now + cooldownSec;
+            ScratchWardBellShiverPositions.Clear();
+
+            IReadOnlyList<MatchParticipant> participants = SessionEngine.Participants;
+            for (int i = 0; i < participants.Count; i++)
+            {
+                MatchParticipant p = participants[i];
+                if (p.IsDisconnected || !p.Alive || p.IsFrozen || p.Role != PlayerRole.Hider)
+                {
+                    continue;
+                }
+
+                if (!TryGetParticipantZdoAndPosition(p, out _, out Vector3 hiderPos))
+                {
+                    continue;
+                }
+
+                if (HorizontalDistSq(hiderPos, bellPos) <= radiusSq &&
+                    Mathf.Abs(hiderPos.y - bellPos.y) <= 5.0f)
+                {
+                    ScratchWardBellShiverPositions.Add(hiderPos);
+                    if (forsakenGrant > 0f)
+                    {
+                        SendModeEventForsakenChargeBonus(p, forsakenGrant);
+                    }
+                }
+            }
+
+            IReadOnlyList<PropHuntBotController.BotHiderAgent> hiderBots = PropHuntBotController.ServerHiderAgents;
+            for (int i = 0; i < hiderBots.Count; i++)
+            {
+                PropHuntBotController.BotHiderAgent hbot = hiderBots[i];
+                if (hbot == null || !hbot.Alive || hbot.IsPetrified)
+                {
+                    continue;
+                }
+
+                if (HorizontalDistSq(hbot.Position, bellPos) <= radiusSq &&
+                    Mathf.Abs(hbot.Position.y - bellPos.y) <= 5.0f)
+                {
+                    ScratchWardBellShiverPositions.Add(hbot.Position);
+                }
+            }
+
+            if (_rpcModeEvent != null)
+            {
+                var pkg = new ZPackage();
+                pkg.Write(ModeEventWardBellRing);
+                pkg.Write(bellPos);
+                pkg.Write(cooldownSec);
+                int count = Math.Min(ScratchWardBellShiverPositions.Count, 16);
+                pkg.Write(count);
+                for (int i = 0; i < count; i++)
+                {
+                    pkg.Write(ScratchWardBellShiverPositions[i]);
+                }
+
+                BroadcastRpc(_rpcModeEvent, pkg, HandleModeEventClient);
+            }
+
+            BroadcastKillFeed(
+                $"{seeker.PlayerName} rang the Dvergr Ward Bell! ({ScratchWardBellShiverPositions.Count} prop(s) rattled)",
+                showCenterBanner: false);
+        }
+
         private static void SendGuessWhoHiderTasksServer(MatchParticipant hider)
         {
             if (_rpcModeEvent == null || hider == null || hider.Role != PlayerRole.Hider)
@@ -2698,6 +3183,7 @@ namespace ValheimPropHunt.Match
                 float cooldownSec = balance != null ? balance.GuessWhoBodySwapCooldownSec : 4.0f;
                 SendGuessWhoBodySwapGrantServer(hider, newHiderPos, newVariantId, cooldownSec);
                 BroadcastGuessWhoNpcSyncServer();
+                BroadcastGuessWhoHiderVariantsServer();
             }
         }
 
@@ -2825,6 +3311,7 @@ namespace ValheimPropHunt.Match
             _portalAPos = Vector3.zero;
             _portalBPos = Vector3.zero;
             ActiveFermenterPositions.Clear();
+            PropHuntBotController.SetActiveArenaGadgetsServer(false, Vector3.zero, Vector3.zero, null);
             if (wasActive)
             {
                 BroadcastArenaGadgetsSyncServer(false, Vector3.zero, Vector3.zero, null);
@@ -2832,6 +3319,7 @@ namespace ValheimPropHunt.Match
             else if (!GUIManager.IsHeadless())
             {
                 SkyArenaManager.ClearArenaGadgetVisuals();
+                PropHuntTacticalRadar.ClearRoundMarkers();
             }
         }
 
@@ -3511,6 +3999,25 @@ namespace ValheimPropHunt.Match
             }
         }
 
+        private static void PopulateFrozenHumanHiderPositionsServer(List<Vector3> output)
+        {
+            if (output == null)
+            {
+                return;
+            }
+
+            IReadOnlyList<MatchParticipant> participants = SessionEngine.Participants;
+            for (int i = 0; i < participants.Count; i++)
+            {
+                MatchParticipant p = participants[i];
+                if (!p.IsDisconnected && p.Alive && p.Role == PlayerRole.Hider && p.IsFrozen &&
+                    TryGetParticipantZdoAndPosition(p, out _, out Vector3 pos))
+                {
+                    output.Add(pos);
+                }
+            }
+        }
+
         private static void HandleBotMeleeHitHiderServer(
             PropHuntBotController.BotSeekerAgent bot,
             PropHuntBotController.BotTargetInfo target)
@@ -3521,6 +4028,165 @@ namespace ValheimPropHunt.Match
             }
 
             SendModeEventBotHit(target.PeerUid, target.PlayerId, bot.Position, PropHuntBotController.EffectiveBotMeleeDamage);
+        }
+
+        private static void HandleBotMeleeHitHiderBotServer(
+            PropHuntBotController.BotSeekerAgent bot,
+            int hiderBotId,
+            float damage)
+        {
+            if (bot == null || PropHuntState.CurrentPhase != PropHuntPhase.ActiveHunt || hiderBotId <= 0)
+            {
+                return;
+            }
+
+            if (!PropHuntBotController.TryDamageHiderBotServer(hiderBotId, damage, 0L, out bool eliminated, out string propName, out _))
+            {
+                return;
+            }
+
+            BroadcastHiderBotSyncServer();
+
+            if (eliminated)
+            {
+                if (PropHuntState.CurrentMode == MatchMode.TagSwap && PropHuntState.IsActiveHunt)
+                {
+                    PropHuntBotController.ConvertSeekerBotToHiderBotServer(
+                        bot.BotId,
+                        PropHuntState.HiderSpawnPos,
+                        PropHuntState.ArenaOrigin,
+                        _activeArenaBotRadius,
+                        PropHuntConfig.EffectivePropTierFilter);
+                    PropHuntBotController.SpawnReplacementSeekerBotServer(
+                        PropHuntState.SeekerSpawnPos,
+                        PropHuntState.ArenaOrigin,
+                        _activeArenaBotRadius);
+                    BroadcastBotSyncServer();
+                    BroadcastHiderBotSyncServer();
+                    BroadcastKillFeed($"{bot.DisplayName} tagged AI Hider ({propName})! Roles SWAPPED!", showCenterBanner: false);
+                }
+                else
+                {
+                    UpdateAliveCountsFromServerParticipants();
+                    BroadcastKillFeed(
+                        $"{bot.DisplayName} smashed AI Hider ({propName})! ({PropHuntState.HidersAlive} Hider(s) left)",
+                        showCenterBanner: false);
+                }
+
+                EvaluateWinConditionsServer();
+                if (PropHuntState.CurrentPhase == PropHuntPhase.ActiveHunt)
+                {
+                    BroadcastMatchState();
+                }
+            }
+            else if (PropHuntState.CurrentMode == MatchMode.FreezeTag &&
+                     PropHuntBotController.TryGetServerHiderBot(hiderBotId, out PropHuntBotController.BotHiderAgent maybeFrozen) &&
+                     maybeFrozen.IsPetrified)
+            {
+                BroadcastKillFeed($"{bot.DisplayName} PETRIFIED AI Hider ({propName})!", showCenterBanner: false);
+                EvaluateWinConditionsServer();
+                if (PropHuntState.CurrentPhase == PropHuntPhase.ActiveHunt)
+                {
+                    BroadcastMatchState();
+                }
+            }
+        }
+
+        private static void HandleBotMeleeHitGuessWhoNpcServer(
+            PropHuntBotController.BotSeekerAgent bot,
+            byte npcId,
+            Vector3 npcPos)
+        {
+            _ = npcId;
+            _ = npcPos;
+            if (bot == null || PropHuntState.CurrentPhase != PropHuntPhase.ActiveHunt)
+            {
+                return;
+            }
+
+            BroadcastBotSyncServer();
+            BroadcastGuessWhoNpcSyncServer();
+            BroadcastKillFeed($"{bot.DisplayName} swung at an innocent villager and stumbled!", showCenterBanner: false);
+        }
+
+        private static void HandleHiderBotAnkleBiterTackleServer(
+            PropHuntBotController.BotHiderAgent hiderBot,
+            Vector3 targetSeekerPos)
+        {
+            if (hiderBot == null || PropHuntState.CurrentPhase != PropHuntPhase.ActiveHunt)
+            {
+                return;
+            }
+
+            Vector3 forward = targetSeekerPos - hiderBot.Position;
+            forward.y = 0f;
+            if (forward.sqrMagnitude < 0.001f)
+            {
+                forward = Vector3.forward;
+            }
+            else
+            {
+                forward.Normalize();
+            }
+
+            PropHuntBalanceData balance = PropHuntBalanceConfig.Current;
+            float tackleRadius = balance != null ? balance.TackleHitRadiusMeters : 3.2f;
+            float tackleRadiusSq = tackleRadius * tackleRadius;
+            float stunSec = Mathf.Max(0.4f, PropHuntConfig.EffectiveAnkleBiterStunSeconds);
+
+            IReadOnlyList<MatchParticipant> participants = SessionEngine.Participants;
+            for (int i = 0; i < participants.Count; i++)
+            {
+                MatchParticipant seeker = participants[i];
+                if (!seeker.Alive || seeker.Role != PlayerRole.Seeker)
+                {
+                    continue;
+                }
+
+                if (!TryGetParticipantZdoAndPosition(seeker, out _, out Vector3 seekerPos))
+                {
+                    continue;
+                }
+
+                Vector3 delta = seekerPos - hiderBot.Position;
+                delta.y = 0f;
+                if (delta.sqrMagnitude <= tackleRadiusSq)
+                {
+                    Vector3 knockDir = delta.sqrMagnitude > 0.001f ? delta.normalized : forward;
+                    SendModeEventAnkleBiterTrip(seeker, knockDir, stunSec);
+                }
+            }
+
+            PropHuntBotController.ApplyAnkleBiterTripToSeekerBots(hiderBot.Position, forward, stunSec);
+            BroadcastSmokePuffVfxServer(hiderBot.Position);
+            BroadcastKillFeed($"{hiderBot.DisplayName} ANKLE-BIT a Seeker!", showCenterBanner: false);
+        }
+
+        private static void HandleBotPortalWarpServer(Vector3 entryPos, Vector3 exitPos)
+        {
+            if (_rpcModeEvent == null)
+            {
+                return;
+            }
+
+            var pkg = new ZPackage();
+            pkg.Write(ModeEventPortalWarp);
+            pkg.Write(entryPos);
+            pkg.Write(exitPos);
+            BroadcastRpc(_rpcModeEvent, pkg, HandleModeEventClient);
+        }
+
+        private static void HandleHiderBotThawedServer(PropHuntBotController.BotHiderAgent thawedBot)
+        {
+            if (thawedBot == null)
+            {
+                return;
+            }
+
+            BroadcastSmokePuffVfxServer(thawedBot.Position);
+            BroadcastHiderBotSyncServer();
+            BroadcastKillFeed($"AI Hider ({thawedBot.PropDisplayName}) was THAWED!", showCenterBanner: false);
+            BroadcastMatchState();
         }
 
         private static void HandleBotMeleeHitDecoyServer(
@@ -3695,6 +4361,13 @@ namespace ValheimPropHunt.Match
                 yield break;
             }
 
+            if (_partyHubLegActive && _partyHubLegCompletedRounds < _partyHubLegTargetRounds)
+            {
+                string nextArena = string.IsNullOrWhiteSpace(_partyHubLegArenaOverride) ? null : _partyHubLegArenaOverride;
+                StartMatch(nextArena);
+                yield break;
+            }
+
             StartMatch(null);
         }
 
@@ -3719,9 +4392,12 @@ namespace ValheimPropHunt.Match
                 int configuredSeekerBots = effectiveMode.IsCompetitive()
                     ? Mathf.Clamp(PropHuntConfig.EffectiveBotSeekerCount, 0, 4)
                     : 0;
-                bool coopSeekerVsBotHiders = effectiveMode.IsCompetitive() &&
-                                             configuredHiderBots > 0 &&
-                                             configuredSeekerBots == 0;
+                bool coopSeekerVsBotHiders = MatchSessionEngine.ShouldUseCoopSeekerVsBotHiders(
+                    effectiveMode,
+                    configuredHiderBots,
+                    configuredSeekerBots,
+                    incoming.Count,
+                    hiderBotsSupportedForMode: true);
 
                 _soloBotMatchActive = effectiveMode.IsCompetitive() && incoming.Count == 1 && !coopSeekerVsBotHiders;
                 if (_soloBotMatchActive)
@@ -3868,6 +4544,7 @@ namespace ValheimPropHunt.Match
                         ActiveFermenterPositions.AddRange(fermenters);
                     }
 
+                    PropHuntBotController.SetActiveArenaGadgetsServer(true, _portalAPos, _portalBPos, ActiveFermenterPositions);
                     BroadcastArenaGadgetsSyncServer(true, _portalAPos, _portalBPos, ActiveFermenterPositions);
                 }
                 else
@@ -3875,19 +4552,41 @@ namespace ValheimPropHunt.Match
                     ClearArenaGadgetsServer();
                 }
 
-                if (configuredHiderBots > 0 && effectiveMode != MatchMode.GuessWho)
+                if (configuredHiderBots > 0)
                 {
-                    PropHuntBotController.SpawnHiderBotsServer(
-                        configuredHiderBots,
-                        builtOrigin,
-                        _activeArenaBotRadius,
-                        PropHuntConfig.EffectivePropTierFilter);
+                    if (effectiveMode == MatchMode.GuessWho)
+                    {
+                        PropHuntBotController.SpawnGuessWhoHiderBotsServer(
+                            configuredHiderBots,
+                            builtOrigin,
+                            _activeArenaBotRadius);
+                    }
+                    else
+                    {
+                        PropHuntBotController.SpawnHiderBotsServer(
+                            configuredHiderBots,
+                            builtOrigin,
+                            _activeArenaBotRadius,
+                            PropHuntConfig.EffectivePropTierFilter);
+                    }
+
                     BroadcastHiderBotSyncServer();
                 }
                 else
                 {
                     PropHuntBotController.ClearHiderBotsServer();
                     BroadcastHiderBotSyncServer();
+                }
+
+                // Hard zero-Hider failsafe: never launch a competitive round with 0 Hiders.
+                UpdateAliveCountsFromServerParticipants();
+                if (effectiveMode.IsCompetitive() && PropHuntState.HidersAlive <= 0 && SessionEngine.Participants.Count > 0)
+                {
+                    if (SessionEngine.PromoteFallbackHiderFromSeekers(SessionRng))
+                    {
+                        _roleCsvDirty = true;
+                        UpdateAliveCountsFromServerParticipants();
+                    }
                 }
 
                 if (effectiveMode == MatchMode.GuessWho)
@@ -3927,6 +4626,7 @@ namespace ValheimPropHunt.Match
                 if (effectiveMode == MatchMode.GuessWho && GuessWhoNpcController.IsServerRoundActive)
                 {
                     BroadcastGuessWhoNpcSyncServer();
+                    BroadcastGuessWhoHiderVariantsServer();
                     IReadOnlyList<MatchParticipant> gwParts = SessionEngine.Participants;
                     for (int i = 0; i < gwParts.Count; i++)
                     {
@@ -4102,6 +4802,7 @@ namespace ValheimPropHunt.Match
             if (PropHuntState.CurrentMode == MatchMode.GuessWho && GuessWhoNpcController.IsServerRoundActive)
             {
                 BroadcastGuessWhoNpcSyncServer();
+                BroadcastGuessWhoHiderVariantsServer();
                 IReadOnlyList<MatchParticipant> gwParts = SessionEngine.Participants;
                 for (int i = 0; i < gwParts.Count; i++)
                 {
@@ -4127,6 +4828,10 @@ namespace ValheimPropHunt.Match
 
             UpdateAliveCountsFromServerParticipants();
 
+            int activeBotHidersForWin = PropHuntState.CurrentMode == MatchMode.FreezeTag
+                ? PropHuntBotController.UnfrozenAliveHiderBotCount
+                : PropHuntBotController.AliveHiderBotCount;
+
             if (SessionEngine.EvaluateWinCondition(
                     PropHuntState.CurrentMode,
                     PropHuntState.PhaseRemainingSec,
@@ -4134,7 +4839,7 @@ namespace ValheimPropHunt.Match
                     out WinningTeam winner,
                     out string summary,
                     PropHuntBotController.ActiveBotCount,
-                    PropHuntBotController.AliveHiderBotCount))
+                    activeBotHidersForWin))
             {
                 TransitionToRoundEndServer(winner, summary);
             }
@@ -4182,6 +4887,7 @@ namespace ValheimPropHunt.Match
             PropHuntState.LastRoundSummary = richSummary ?? string.Empty;
 
             SessionEngine.AwardRoundWins(winner, PropHuntState.CurrentMode);
+            PublishPartyHubRoundCompletedServer(winner);
 
             if (PropHuntState.CurrentMode.IsCompetitive())
             {
@@ -4220,11 +4926,174 @@ namespace ValheimPropHunt.Match
             CompleteResetToLobbyServer();
         }
 
+        private static void PublishPartyHubRoundCompletedServer(WinningTeam winner)
+        {
+            if (ZNet.instance == null || !ZNet.instance.IsServer())
+            {
+                return;
+            }
+
+            IReadOnlyList<MatchParticipant> participants = SessionEngine.Participants;
+            var humanList = new List<MatchParticipant>(participants.Count);
+            MatchParticipant mvpParticipant = null;
+            float bestMvpMetric = -1f;
+            string mvpTitle = string.Empty;
+
+            for (int i = 0; i < participants.Count; i++)
+            {
+                MatchParticipant p = participants[i];
+                if (p == null || p.PlayerId == 0L || string.IsNullOrWhiteSpace(p.PlayerName))
+                {
+                    continue;
+                }
+
+                humanList.Add(p);
+
+                float metric = p.RoundEliminations * 60f + p.SurvivalScore + p.GuessWhoTasksCompleted * 35f + p.RoundRescues * 30f;
+                if (metric > bestMvpMetric)
+                {
+                    bestMvpMetric = metric;
+                    mvpParticipant = p;
+                    if (p.RoundEliminations > 0)
+                    {
+                        mvpTitle = "Top Hunter";
+                    }
+                    else if (p.GuessWhoTasksCompleted > 0)
+                    {
+                        mvpTitle = "Crowd Impostor";
+                    }
+                    else if (p.RoundRescues > 0)
+                    {
+                        mvpTitle = "Team Savior";
+                    }
+                    else
+                    {
+                        mvpTitle = "Master Mimic";
+                    }
+                }
+            }
+
+            var playerEntries = new List<IDictionary<string, object>>(humanList.Count);
+            for (int i = 0; i < humanList.Count; i++)
+            {
+                MatchParticipant p = humanList[i];
+                string steamId = ResolveNormalizedSteamIdForParticipant(p);
+                if (string.IsNullOrWhiteSpace(steamId))
+                {
+                    continue;
+                }
+
+                bool wonRound = (winner == WinningTeam.Hiders && p.Role == PlayerRole.Hider) ||
+                                (winner == WinningTeam.Seekers && p.Role == PlayerRole.Seeker);
+                float rawScore = p.SurvivalScore + p.RoundEliminations * 50f + p.GuessWhoTasksCompleted * 30f;
+                bool isMvp = mvpParticipant != null && p == mvpParticipant && bestMvpMetric > 0f;
+                int placement = wonRound ? 1 : 2;
+
+                playerEntries.Add(PartyHubBridge.BuildPlayerEntry(
+                    steamId,
+                    p.PlayerName,
+                    wonRound,
+                    placement,
+                    rawScore,
+                    isMvp,
+                    isMvp ? mvpTitle : string.Empty));
+            }
+
+            int roundIndex;
+            int targetRounds;
+            bool isLegComplete;
+            if (_partyHubLegActive)
+            {
+                _partyHubLegCompletedRounds++;
+                roundIndex = _partyHubLegCompletedRounds;
+                targetRounds = Math.Max(1, _partyHubLegTargetRounds);
+                isLegComplete = roundIndex >= targetRounds;
+            }
+            else
+            {
+                roundIndex = Math.Max(1, PropHuntState.RoundNumber);
+                targetRounds = 1;
+                isLegComplete = true;
+            }
+
+            IDictionary<string, object> payload = PartyHubBridge.BuildRoundCompletedPayload(
+                PropHuntState.CurrentMode.ToString(),
+                PropHuntState.ActiveArenaName,
+                roundIndex,
+                targetRounds,
+                isLegComplete,
+                playerEntries);
+
+            PartyHubBridge.PublishRoundCompleted(payload);
+
+            if (_partyHubLegActive && isLegComplete)
+            {
+                _partyHubLegActive = false;
+                _partyHubLegArenaOverride = string.Empty;
+            }
+        }
+
+        private static string ResolveNormalizedSteamIdForParticipant(MatchParticipant p)
+        {
+            if (p == null)
+            {
+                return string.Empty;
+            }
+
+            string raw = string.Empty;
+            if (p.PeerUid == 0L)
+            {
+                try
+                {
+                    Splatform.IUser localUser = Splatform.PlatformManager.DistributionPlatform?.LocalUser;
+                    if (localUser != null)
+                    {
+                        raw = localUser.PlatformUserID.ToString();
+                    }
+                }
+                catch
+                {
+                    // Fallback below if Splatform local user is unavailable (e.g. headless)
+                }
+
+                if (string.IsNullOrWhiteSpace(raw) && p.PlayerId != 0L)
+                {
+                    raw = "Steam_" + Math.Abs(p.PlayerId).ToString(CultureInfo.InvariantCulture);
+                }
+            }
+            else if (ZNet.instance != null)
+            {
+                ZNetPeer peer = ZNet.instance.GetPeer(p.PeerUid);
+                raw = peer?.m_socket?.GetHostName() ?? string.Empty;
+                if (string.IsNullOrWhiteSpace(raw) && p.PlayerId != 0L)
+                {
+                    raw = "Steam_" + Math.Abs(p.PlayerId).ToString(CultureInfo.InvariantCulture);
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                return string.Empty;
+            }
+
+            string trimmed = raw.Trim();
+            if (trimmed.StartsWith("Steam_", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.StartsWith("PlayFab_", StringComparison.OrdinalIgnoreCase))
+            {
+                return trimmed;
+            }
+
+            return "Steam_" + trimmed;
+        }
+
         private static void CompleteResetToLobbyServer()
         {
             MatchMode previousMode = PropHuntState.CurrentMode;
-            bool shouldAutoChain = PropHuntState.AutoChainRounds &&
-                                   previousMode.IsCompetitive() &&
+            bool partyHubWantsNextRound = _partyHubLegActive &&
+                                          _partyHubLegCompletedRounds < _partyHubLegTargetRounds &&
+                                          !_explicitStopRequested;
+            bool shouldAutoChain = (partyHubWantsNextRound ||
+                                    (!_partyHubLegActive && PropHuntState.AutoChainRounds && previousMode.IsCompetitive())) &&
                                    !_explicitStopRequested;
 
             Vector3 origin = PropHuntState.ArenaOrigin.sqrMagnitude > 1f
@@ -4286,7 +5155,9 @@ namespace ValheimPropHunt.Match
 
             MatchMode activeMode = PropHuntState.CurrentMode;
 
-            // Validate TagSwap killer is an alive Seeker within <= 9.5m before allowing role swap.
+            // Validate TagSwap killer is an alive Seeker (or AI Seeker Bot) within <= 9.5m before allowing role swap.
+            int tagSwapBotId = 0;
+            string tagSwapBotName = string.Empty;
             if (activeMode == MatchMode.TagSwap &&
                 PropHuntState.IsActiveHunt &&
                 victimBefore != null &&
@@ -4307,6 +5178,12 @@ namespace ValheimPropHunt.Match
                         float distMeters = Vector3.Distance(victimPos, killerPos);
                         validTagSwapKiller = MatchSessionEngine.IsTagSwapRangeValid(distMeters);
                     }
+                }
+                else if (PropHuntBotController.HasActiveBots &&
+                         TryGetParticipantZdoAndPosition(victimBefore, out _, out Vector3 victimBotPos) &&
+                         PropHuntBotController.TryFindNearestSeekerBotServer(victimBotPos, 9.5f, out tagSwapBotId, out tagSwapBotName))
+                {
+                    validTagSwapKiller = true;
                 }
 
                 if (!validTagSwapKiller)
@@ -4363,15 +5240,32 @@ namespace ValheimPropHunt.Match
                     }
                     else if (activeMode == MatchMode.TagSwap && PropHuntState.IsActiveHunt)
                     {
-                        string swapMsg = killerName != null
-                            ? $"{killerName} tagged {resolvedVictimName}{propSuffix}! Roles SWAPPED!"
-                            : $"{resolvedVictimName}{propSuffix} was tagged and swapped to Seeker!";
-                        BroadcastKillFeed(swapMsg, showCenterBanner: false);
-
-                        if (killer != null && killer.Role == PlayerRole.Hider && killer.Alive)
+                        if (killerPlayerId == 0L && tagSwapBotId > 0)
                         {
-                            HiderAbilityController.ResetServerPlayerCharges(killer.PlayerId);
-                            BroadcastModeEventTagSwapToHider(killer.PlayerId, PropHuntState.HiderSpawnPos);
+                            PropHuntBotController.ConvertSeekerBotToHiderBotServer(
+                                tagSwapBotId,
+                                PropHuntState.HiderSpawnPos,
+                                PropHuntState.ArenaOrigin,
+                                _activeArenaBotRadius,
+                                PropHuntConfig.EffectivePropTierFilter);
+                            BroadcastBotSyncServer();
+                            BroadcastHiderBotSyncServer();
+                            UpdateAliveCountsFromServerParticipants();
+                            string botLabel = string.IsNullOrEmpty(tagSwapBotName) ? "AI Seeker Bot" : tagSwapBotName;
+                            BroadcastKillFeed($"{botLabel} tagged {resolvedVictimName}{propSuffix}! Roles SWAPPED!", showCenterBanner: false);
+                        }
+                        else
+                        {
+                            string swapMsg = killerName != null
+                                ? $"{killerName} tagged {resolvedVictimName}{propSuffix}! Roles SWAPPED!"
+                                : $"{resolvedVictimName}{propSuffix} was tagged and swapped to Seeker!";
+                            BroadcastKillFeed(swapMsg, showCenterBanner: false);
+
+                            if (killer != null && killer.Role == PlayerRole.Hider && killer.Alive)
+                            {
+                                HiderAbilityController.ResetServerPlayerCharges(killer.PlayerId);
+                                BroadcastModeEventTagSwapToHider(killer.PlayerId, PropHuntState.HiderSpawnPos);
+                            }
                         }
                     }
                     else
@@ -4439,6 +5333,7 @@ namespace ValheimPropHunt.Match
 
                 MatchParticipant closestRescuer = null;
                 float bestDistSq = thawRadiusSq;
+                bool rescuedByBot = false;
 
                 for (int j = 0; j < participants.Count; j++)
                 {
@@ -4461,12 +5356,34 @@ namespace ValheimPropHunt.Match
                     }
                 }
 
-                if (closestRescuer != null)
+                if (closestRescuer == null)
+                {
+                    IReadOnlyList<PropHuntBotController.BotHiderAgent> hiderBots = PropHuntBotController.ServerHiderAgents;
+                    for (int b = 0; b < hiderBots.Count; b++)
+                    {
+                        PropHuntBotController.BotHiderAgent hbot = hiderBots[b];
+                        if (hbot == null || !hbot.Alive || hbot.IsPetrified)
+                        {
+                            continue;
+                        }
+
+                        if ((hbot.Position - victimPos).sqrMagnitude <= thawRadiusSq)
+                        {
+                            rescuedByBot = true;
+                            break;
+                        }
+                    }
+                }
+
+                if (closestRescuer != null || rescuedByBot)
                 {
                     FreezeRescueTimersByVictimId.TryGetValue(victim.PlayerId, out float elapsed);
                     elapsed += dt;
                     FreezeRescueTimersByVictimId[victim.PlayerId] = elapsed;
-                    FreezeLastRescuerByVictimId[victim.PlayerId] = closestRescuer.PlayerId;
+                    if (closestRescuer != null)
+                    {
+                        FreezeLastRescuerByVictimId[victim.PlayerId] = closestRescuer.PlayerId;
+                    }
 
                     float progress01 = Mathf.Clamp01(elapsed / thawDurationSec);
                     if (elapsed >= thawDurationSec)
@@ -4474,23 +5391,36 @@ namespace ValheimPropHunt.Match
                         FreezeRescueTimersByVictimId.Remove(victim.PlayerId);
                         FreezeLastRescuerByVictimId.Remove(victim.PlayerId);
 
-                        if (SessionEngine.TryRescueFrozenHider(closestRescuer.PlayerId, victim.PlayerId))
+                        bool unfreezeOk = closestRescuer != null
+                            ? SessionEngine.TryRescueFrozenHider(closestRescuer.PlayerId, victim.PlayerId)
+                            : UnfreezeHumanByBot(victim);
+
+                        if (unfreezeOk)
                         {
-                            SendModeEventFreezeRescueProgress(closestRescuer, 0f);
+                            string rescuerLabel = closestRescuer != null ? closestRescuer.PlayerName : "AI Teammate";
+                            if (closestRescuer != null)
+                            {
+                                SendModeEventFreezeRescueProgress(closestRescuer, 0f);
+                            }
+
                             SendModeEventFreezeRescueProgress(victim, 0f);
-                            BroadcastModeEventFreezeUnfreeze(victim.PlayerId, closestRescuer.PlayerName, victim.PlayerName);
-                            BroadcastKillFeed($"RESCUED BY {closestRescuer.PlayerName}! {victim.PlayerName} is back in the hunt!", showCenterBanner: false);
+                            BroadcastModeEventFreezeUnfreeze(victim.PlayerId, rescuerLabel, victim.PlayerName);
+                            BroadcastKillFeed($"RESCUED BY {rescuerLabel}! {victim.PlayerName} is back in the hunt!", showCenterBanner: false);
                             BroadcastScoreboard();
                             BroadcastMatchState();
                         }
                     }
                     else
                     {
-                        ScratchFreezeRescuePeers.Add(closestRescuer.PlayerId);
+                        if (closestRescuer != null)
+                        {
+                            ScratchFreezeRescuePeers.Add(closestRescuer.PlayerId);
+                            FreezeActiveProgressTargets.Add(closestRescuer.PlayerId);
+                            SendModeEventFreezeRescueProgress(closestRescuer, progress01);
+                        }
+
                         ScratchFreezeRescuePeers.Add(victim.PlayerId);
-                        FreezeActiveProgressTargets.Add(closestRescuer.PlayerId);
                         FreezeActiveProgressTargets.Add(victim.PlayerId);
-                        SendModeEventFreezeRescueProgress(closestRescuer, progress01);
                         SendModeEventFreezeRescueProgress(victim, progress01);
                     }
                 }
@@ -4498,6 +5428,47 @@ namespace ValheimPropHunt.Match
                 {
                     FreezeRescueTimersByVictimId.Remove(victim.PlayerId);
                     FreezeLastRescuerByVictimId.Remove(victim.PlayerId);
+                }
+            }
+
+            // Allow living unfrozen human Hiders to thaw petrified AI Hider Bots within FreezeTagThawRadiusMeters
+            IReadOnlyList<PropHuntBotController.BotHiderAgent> allBots = PropHuntBotController.ServerHiderAgents;
+            for (int b = 0; b < allBots.Count; b++)
+            {
+                PropHuntBotController.BotHiderAgent frozenBot = allBots[b];
+                if (frozenBot == null || !frozenBot.Alive || !frozenBot.IsPetrified)
+                {
+                    continue;
+                }
+
+                bool humanNear = false;
+                for (int j = 0; j < participants.Count; j++)
+                {
+                    MatchParticipant candidate = participants[j];
+                    if (!candidate.Alive || candidate.Role != PlayerRole.Hider || candidate.IsFrozen)
+                    {
+                        continue;
+                    }
+
+                    if (TryGetParticipantZdoAndPosition(candidate, out _, out Vector3 candPos) &&
+                        (candPos - frozenBot.Position).sqrMagnitude <= thawRadiusSq)
+                    {
+                        humanNear = true;
+                        break;
+                    }
+                }
+
+                if (humanNear)
+                {
+                    frozenBot.FreezeThawProgress += dt;
+                    if (frozenBot.FreezeThawProgress >= thawDurationSec)
+                    {
+                        PropHuntBotController.TryThawHiderBotServer(frozenBot.BotId);
+                    }
+                }
+                else
+                {
+                    frozenBot.FreezeThawProgress = Mathf.Max(0f, frozenBot.FreezeThawProgress - dt * 0.5f);
                 }
             }
 
@@ -4527,6 +5498,17 @@ namespace ValheimPropHunt.Match
             }
 
             ScratchFreezeRescuePeers.Clear();
+        }
+
+        private static bool UnfreezeHumanByBot(MatchParticipant victim)
+        {
+            if (victim == null || !victim.Alive || victim.Role != PlayerRole.Hider || !victim.IsFrozen)
+            {
+                return false;
+            }
+
+            victim.IsFrozen = false;
+            return true;
         }
 
         private static void BroadcastModeEventRouletteMorph()
@@ -5030,6 +6012,8 @@ namespace ValheimPropHunt.Match
                 gwPkg.Write(ModeEventGuessWhoNpcSync);
                 GuessWhoNpcController.WriteNpcSyncPackageServer(gwPkg);
                 _rpcModeEvent.SendPackage(peerUid, gwPkg);
+
+                _rpcModeEvent.SendPackage(peerUid, BuildGuessWhoHiderVariantsPackageServer());
             }
         }
 
@@ -5437,11 +6421,16 @@ namespace ValheimPropHunt.Match
                         }
 
                         Dictionary<string, string> exportedRules = PropHuntConfig.ExportRuleKeyValues();
-                        PropHuntProfileManager.SaveProfile(
+                        bool savedOk = PropHuntProfileManager.SaveProfile(
                             profileName,
                             exportedRules,
                             PropHuntBalanceConfig.Current,
                             out string saveFeedback);
+                        if (savedOk)
+                        {
+                            SyncServerConfigToAll();
+                        }
+
                         SendCommandReply(peer, isServerLocal, "[PropHunt] " + saveFeedback);
                     }
                     else if (action == "load")
@@ -5514,6 +6503,11 @@ namespace ValheimPropHunt.Match
 
                     if (PropHuntConfig.TryApplyRuntimeSetting(key, rawVal, out string feedback))
                     {
+                        if (key == "maxspeed" || key == "maxhiderspeed" || key == "maxhiderspeedmultiplier")
+                        {
+                            PropHuntBalanceConfig.SetMaxHiderSpeedMultiplierInMemory(PropHuntConfig.EffectiveMaxHiderSpeedMultiplier);
+                        }
+
                         PropWhitelist.Initialize();
                         SyncServerConfigToAll();
                         if (key == "autochain")
@@ -5717,6 +6711,14 @@ namespace ValheimPropHunt.Match
                 {
                     byte npcId = pkg.GetPos() < pkg.Size() ? pkg.ReadByte() : (byte)0;
                     HandleGuessWhoNpcHitServer(sender, isServerLocal: false, npcId);
+                }
+                else if (opCode == ClientMirageSwapOpCode)
+                {
+                    HandleMirageSwapServer(sender, isServerLocal: false);
+                }
+                else if (opCode == ClientWardBellRingOpCode)
+                {
+                    HandleWardBellRingServer(sender, isServerLocal: false);
                 }
             }
 
@@ -6023,6 +7025,11 @@ namespace ValheimPropHunt.Match
                 Vector3 pos = pkg.ReadVector3();
                 float duration = pkg.GetPos() < pkg.Size() ? pkg.ReadSingle() : RavenVisitDurationSec;
                 SkyArenaManager.SpawnOdinRavenVisitVisual(isHugin, pos, duration);
+                if (!isHugin)
+                {
+                    PropHuntTacticalRadar.RecordMuninAlertPing(pos, duration);
+                }
+
                 return;
             }
 
@@ -6044,10 +7051,22 @@ namespace ValheimPropHunt.Match
                 if (active)
                 {
                     SkyArenaManager.SyncArenaGadgetVisuals(true, _portalAPos, _portalBPos, ActiveFermenterPositions);
+                    PropHuntTacticalRadar.SetPortalsAndFermenters(_portalAPos, _portalBPos, ActiveFermenterPositions);
+                    if (PropHuntConfig.EffectiveWardBellEnabled && PropHuntState.IsRoundActive)
+                    {
+                        SkyArenaManager.SyncWardBellVisual(true, SkyArenaManager.ArenaOrigin);
+                        PropHuntTacticalRadar.SetWardBellPosition(true, SkyArenaManager.ArenaOrigin);
+                    }
                 }
                 else
                 {
                     SkyArenaManager.ClearArenaGadgetVisuals();
+                    PropHuntTacticalRadar.SetPortalsAndFermenters(Vector3.zero, Vector3.zero, null);
+                    if (PropHuntConfig.EffectiveWardBellEnabled && PropHuntState.IsRoundActive)
+                    {
+                        SkyArenaManager.SyncWardBellVisual(true, SkyArenaManager.ArenaOrigin);
+                        PropHuntTacticalRadar.SetWardBellPosition(true, SkyArenaManager.ArenaOrigin);
+                    }
                 }
 
                 return;
@@ -6108,7 +7127,106 @@ namespace ValheimPropHunt.Match
                     PropHuntState.GetRole(taskLocal) == PlayerRole.Hider &&
                     PropHuntState.IsAlive(taskLocal))
                 {
-                    DisguiseVisualController.ApplyGuessWhoVariantVisual(taskLocal, (byte)PropHuntState.LocalGuessWhoVariantId);
+                    byte variant = (byte)PropHuntState.LocalGuessWhoVariantId;
+                    PropHuntState.SetGuessWhoVariant(taskLocal, variant);
+                    DisguiseVisualController.ApplyGuessWhoVariantVisual(taskLocal, variant);
+                }
+
+                return;
+            }
+
+            if (opCode == ModeEventGuessWhoHiderVariants)
+            {
+                int count = Mathf.Clamp(pkg.ReadInt(), 0, 64);
+                var map = new Dictionary<long, byte>(count);
+                for (int i = 0; i < count; i++)
+                {
+                    if (pkg.GetPos() + 9 > pkg.Size())
+                    {
+                        break;
+                    }
+
+                    long pid = pkg.ReadLong();
+                    byte vid = pkg.ReadByte();
+                    if (pid != 0L)
+                    {
+                        map[pid] = vid;
+                    }
+                }
+
+                PropHuntState.SetSyncedGuessWhoVariants(map);
+
+                if (!GUIManager.IsHeadless())
+                {
+                    List<Player> allPlayers = Player.GetAllPlayers();
+                    if (allPlayers != null)
+                    {
+                        for (int i = 0; i < allPlayers.Count; i++)
+                        {
+                            if (allPlayers[i] != null)
+                            {
+                                DisguiseVisualController.SyncDisguiseVisuals(allPlayers[i]);
+                            }
+                        }
+                    }
+                }
+
+                return;
+            }
+
+            if (opCode == ModeEventWardBellRing)
+            {
+                Vector3 bellPos = pkg.ReadVector3();
+                float cooldownSec = pkg.ReadSingle();
+                int count = Mathf.Clamp(pkg.ReadInt(), 0, 16);
+
+                PropHuntState.LocalWardBellCooldownRemaining = Mathf.Max(0f, cooldownSec);
+                SkyArenaManager.PlayWardBellGongEffect(bellPos);
+                PropHuntTacticalRadar.RecordWardBellPulse(bellPos, 3.5f);
+
+                for (int i = 0; i < count; i++)
+                {
+                    if (pkg.GetPos() >= pkg.Size())
+                    {
+                        break;
+                    }
+
+                    Vector3 shiverPos = pkg.ReadVector3();
+                    SkyArenaManager.PlayWardBellShiverEffect(shiverPos);
+                }
+
+                return;
+            }
+
+            if (opCode == ModeEventMirageSwap)
+            {
+                long targetPlayerId = pkg.ReadLong();
+                Vector3 newPlayerPos = pkg.ReadVector3();
+                float newPlayerYaw = pkg.ReadSingle();
+                Vector3 oldPlayerPos = pkg.ReadVector3();
+                float cooldownSec = pkg.GetPos() < pkg.Size() ? pkg.ReadSingle() : 18.0f;
+
+                SkyArenaManager.PlayMirageSwapEffect(oldPlayerPos, newPlayerPos);
+
+                Player mirageLocal = Player.m_localPlayer;
+                if (mirageLocal != null &&
+                    mirageLocal.GetPlayerID() == targetPlayerId &&
+                    PropHuntState.IsActiveHunt &&
+                    PropHuntState.GetRole(mirageLocal) == PlayerRole.Hider &&
+                    PropHuntState.IsAlive(mirageLocal))
+                {
+                    PropHuntState.LocalMirageSwapCooldownRemaining = Mathf.Max(0f, cooldownSec);
+                    PropOrbitCameraPatches.ForceUnlockPositionForPull(mirageLocal);
+                    CharacterSnapshotService.WarpPlayerImmediate(
+                        mirageLocal,
+                        newPlayerPos + Vector3.up * 0.12f,
+                        Quaternion.Euler(0f, newPlayerYaw, 0f));
+                    mirageLocal.Message(
+                        MessageHud.MessageType.TopLeft,
+                        $"Loki's Mirage Swap! ({cooldownSec:0}s cooldown)",
+                        0,
+                        null,
+                        false);
                 }
 
                 return;
@@ -6137,6 +7255,7 @@ namespace ValheimPropHunt.Match
                     }
 
                     PropHuntState.LocalGuessWhoVariantId = newVariantId;
+                    PropHuntState.SetGuessWhoVariant(local, newVariantId);
                     PropHuntState.LocalGuessWhoSwapCooldownRemaining = Mathf.Max(0f, cooldownSec);
                     PropOrbitCameraPatches.ForceUnlockPositionForPull(local);
                     CharacterSnapshotService.WarpPlayerImmediate(local, newPos + Vector3.up * 0.1f, local.transform.rotation);
@@ -6209,6 +7328,7 @@ namespace ValheimPropHunt.Match
                     }
 
                     SpectatorDeathPatches.ExitSpectatorMode(local, cancelInfected: true);
+                    SpectatorDeathPatches.ResetBotSpectateTarget();
                     SeekerLoadoutService.StripTemporaryKitItems(local);
                     ForcedPvpPatches.ResetFrostSlow();
                     ForcedPvpPatches.ResetEchoAndTrapTimers();
@@ -6738,6 +7858,12 @@ namespace ValheimPropHunt.Match
                         ForcedPvpPatches.EnsureLocalPvp(nextMode.IsCompetitive());
                         StealthLeakPatches.PurgeHiderEnemyHuds();
 
+                        if (PropHuntConfig.EffectiveWardBellEnabled && !GUIManager.IsHeadless())
+                        {
+                            SkyArenaManager.SyncWardBellVisual(true, SkyArenaManager.ArenaOrigin);
+                            PropHuntTacticalRadar.SetWardBellPosition(true, SkyArenaManager.ArenaOrigin);
+                        }
+
                         PlayerRole currentRole = PropHuntState.GetRole(local);
                         if (currentRole == PlayerRole.Seeker)
                         {
@@ -6851,6 +7977,7 @@ namespace ValheimPropHunt.Match
             SkyArenaManager.ClearWisplightShroudVisual();
             SkyArenaManager.ClearOdinRavenVisuals();
             SkyArenaManager.ClearArenaGadgetVisuals();
+            PropHuntTacticalRadar.ClearRoundMarkers();
             _wisplightVisualActive = false;
             _arenaGadgetsActive = false;
             ActiveFermenterPositions.Clear();
@@ -6927,6 +8054,7 @@ namespace ValheimPropHunt.Match
             SkyArenaManager.ClearWisplightShroudVisual();
             SkyArenaManager.ClearOdinRavenVisuals();
             SkyArenaManager.ClearArenaGadgetVisuals();
+            PropHuntTacticalRadar.ClearRoundMarkers();
             _wisplightVisualActive = false;
             _arenaGadgetsActive = false;
             ActiveFermenterPositions.Clear();
