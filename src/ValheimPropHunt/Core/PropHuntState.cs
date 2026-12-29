@@ -58,6 +58,9 @@ namespace ValheimPropHunt.Core
         public static IReadOnlyList<string> ServerAvailableArenas { get; set; } = Array.Empty<string>();
         public static string LobbySelectedArena { get; set; } = string.Empty;
         public static bool IsLocalSpectatingLateJoin { get; set; }
+        public static bool IsStormRingActive { get; set; }
+        public static Vector3 StormRingCenter { get; set; } = Vector3.zero;
+        public static float StormRingRadius { get; set; }
 
         public static void SetCrossModActiveFlag(bool active)
         {
@@ -403,6 +406,9 @@ namespace ValheimPropHunt.Core
             LastWinningTeam = WinningTeam.Draw;
             LastRoundSummary = string.Empty;
             IsLocalSpectatingLateJoin = false;
+            IsStormRingActive = false;
+            StormRingCenter = Vector3.zero;
+            StormRingRadius = 0f;
             SetCrossModActiveFlag(false);
             SyncedRolesByPlayerId.Clear();
 

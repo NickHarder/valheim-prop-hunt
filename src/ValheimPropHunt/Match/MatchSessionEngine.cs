@@ -23,6 +23,7 @@ namespace ValheimPropHunt.Match
         public float DisguiseHoldSeconds { get; set; }
         public bool IsFrozen { get; set; }
         public int RoundRescues { get; set; }
+        public int AnkleBiterTackles { get; set; }
     }
 
     /// <summary>
@@ -259,7 +260,8 @@ namespace ValheimPropHunt.Match
                 TinySurvivalSeconds = 0f,
                 DisguiseHoldSeconds = 0f,
                 IsFrozen = false,
-                RoundRescues = 0
+                RoundRescues = 0,
+                AnkleBiterTackles = 0
             });
 
             return true;
@@ -400,7 +402,8 @@ namespace ValheimPropHunt.Match
                     TinySurvivalSeconds = 0f,
                     DisguiseHoldSeconds = 0f,
                     IsFrozen = false,
-                    RoundRescues = 0
+                    RoundRescues = 0,
+                    AnkleBiterTackles = 0
                 });
             }
 
@@ -471,6 +474,149 @@ namespace ValheimPropHunt.Match
 
                 p.Alive = true;
             }
+        }
+
+        public void AssignAllHumansAsSeekers(IReadOnlyList<MatchParticipant> incoming)
+        {
+            _participants.Clear();
+            LastEliminationBonusSeconds = 0f;
+            if (incoming == null || incoming.Count == 0)
+            {
+                return;
+            }
+
+            for (int i = 0; i < incoming.Count; i++)
+            {
+                MatchParticipant src = incoming[i];
+                if (src == null)
+                {
+                    continue;
+                }
+
+                string name = src.PlayerName ?? string.Empty;
+                bool hasIdentity = src.PlayerId != 0L || src.PeerUid != 0L;
+                bool duplicate = false;
+                for (int j = 0; j < _participants.Count; j++)
+                {
+                    MatchParticipant existing = _participants[j];
+                    if (hasIdentity)
+                    {
+                        if ((src.PlayerId != 0L && existing.PlayerId == src.PlayerId) ||
+                            (src.PeerUid != 0L && existing.PeerUid == src.PeerUid))
+                        {
+                            duplicate = true;
+                            break;
+                        }
+                    }
+                    else if (existing.PlayerId == 0L && existing.PeerUid == 0L &&
+                             !string.IsNullOrEmpty(name) &&
+                             string.Equals(existing.PlayerName, name, StringComparison.OrdinalIgnoreCase))
+                    {
+                        duplicate = true;
+                        break;
+                    }
+                }
+
+                if (duplicate)
+                {
+                    continue;
+                }
+
+                int wins;
+                int elims;
+                if (src.PlayerId != 0L)
+                {
+                    wins = Math.Max(src.Wins, GetLifetimeWins(src.PlayerId));
+                    elims = Math.Max(src.Eliminations, GetLifetimeEliminations(src.PlayerId));
+                    _lifetimeWinsByPlayerId[src.PlayerId] = wins;
+                    _lifetimeElimsByPlayerId[src.PlayerId] = elims;
+                    if (!string.IsNullOrEmpty(name))
+                    {
+                        _latestNameByPlayerId[src.PlayerId] = name;
+                    }
+                }
+                else
+                {
+                    wins = Math.Max(src.Wins, GetLifetimeWins(name));
+                    elims = Math.Max(src.Eliminations, GetLifetimeEliminations(name));
+                    if (!string.IsNullOrEmpty(name))
+                    {
+                        _legacyWinsByName[name] = wins;
+                        _legacyElimsByName[name] = elims;
+                    }
+                }
+
+                _participants.Add(new MatchParticipant
+                {
+                    PeerUid = src.PeerUid,
+                    PlayerId = src.PlayerId,
+                    PlayerName = name,
+                    Role = PlayerRole.Seeker,
+                    Alive = true,
+                    Wins = wins,
+                    Eliminations = elims,
+                    RoundEliminations = 0,
+                    PlainSightSeconds = 0f,
+                    RoundTaunts = 0,
+                    RoundWhiffs = 0,
+                    RoundDecoysBaited = 0,
+                    SurvivalScore = 0f,
+                    TinySurvivalSeconds = 0f,
+                    DisguiseHoldSeconds = 0f,
+                    IsFrozen = false,
+                    RoundRescues = 0,
+                    AnkleBiterTackles = 0
+                });
+            }
+        }
+
+        public bool RecordBotElimination(long killerPlayerId)
+        {
+            if (killerPlayerId == 0L)
+            {
+                return false;
+            }
+
+            MatchParticipant killer = FindParticipant(killerPlayerId);
+            if (killer == null || !killer.Alive || killer.Role != PlayerRole.Seeker)
+            {
+                return false;
+            }
+
+            killer.Eliminations++;
+            killer.RoundEliminations++;
+            if (killer.PlayerId != 0L)
+            {
+                _lifetimeElimsByPlayerId[killer.PlayerId] = killer.Eliminations;
+                if (!string.IsNullOrEmpty(killer.PlayerName))
+                {
+                    _latestNameByPlayerId[killer.PlayerId] = killer.PlayerName;
+                }
+            }
+            else if (!string.IsNullOrEmpty(killer.PlayerName))
+            {
+                _legacyElimsByName[killer.PlayerName] = killer.Eliminations;
+            }
+
+            return true;
+        }
+
+        public bool RecordAnkleBiterTackle(long playerId)
+        {
+            if (playerId == 0L)
+            {
+                return false;
+            }
+
+            MatchParticipant participant = FindParticipant(playerId);
+            if (participant == null || !participant.Alive || participant.Role != PlayerRole.Hider || participant.IsFrozen)
+            {
+                return false;
+            }
+
+            participant.AnkleBiterTackles++;
+            participant.SurvivalScore += 10f;
+            return true;
         }
 
         public bool TryEliminateParticipant(
@@ -647,7 +793,7 @@ namespace ValheimPropHunt.Match
             out WinningTeam winner,
             out string summary)
         {
-            return EvaluateWinCondition(mode, remainingSec, decoysRemaining, out winner, out summary, 0);
+            return EvaluateWinCondition(mode, remainingSec, decoysRemaining, out winner, out summary, 0, 0);
         }
 
         public bool EvaluateWinCondition(
@@ -657,6 +803,18 @@ namespace ValheimPropHunt.Match
             out WinningTeam winner,
             out string summary,
             int activeBotSeekers)
+        {
+            return EvaluateWinCondition(mode, remainingSec, decoysRemaining, out winner, out summary, activeBotSeekers, 0);
+        }
+
+        public bool EvaluateWinCondition(
+            MatchMode mode,
+            float remainingSec,
+            int decoysRemaining,
+            out WinningTeam winner,
+            out string summary,
+            int activeBotSeekers,
+            int activeBotHiders)
         {
             winner = WinningTeam.Draw;
             summary = string.Empty;
@@ -699,7 +857,8 @@ namespace ValheimPropHunt.Match
                 return false;
             }
 
-            int hiders = HidersAlive;
+            int botHiders = Math.Max(0, activeBotHiders);
+            int hiders = HidersAlive + botHiders;
             int seekers = SeekersAlive + Math.Max(0, activeBotSeekers);
 
             if (mode == MatchMode.TagSwap)
@@ -747,7 +906,7 @@ namespace ValheimPropHunt.Match
 
             if (mode == MatchMode.FreezeTag)
             {
-                int unfrozenHiders = UnfrozenHidersAlive;
+                int unfrozenHiders = UnfrozenHidersAlive + botHiders;
                 if (unfrozenHiders <= 0)
                 {
                     winner = WinningTeam.Seekers;
@@ -1025,6 +1184,7 @@ namespace ValheimPropHunt.Match
             MatchParticipant bestSavior = null;
             MatchParticipant bestDaredevil = null;
             MatchParticipant bestEscapist = null;
+            MatchParticipant bestAnkleBreaker = null;
 
             for (int i = 0; i < _participants.Count; i++)
             {
@@ -1077,6 +1237,12 @@ namespace ValheimPropHunt.Match
                 {
                     bestEscapist = p;
                 }
+
+                if (p.AnkleBiterTackles >= 1 &&
+                    (bestAnkleBreaker == null || p.AnkleBiterTackles > bestAnkleBreaker.AnkleBiterTackles))
+                {
+                    bestAnkleBreaker = p;
+                }
             }
 
             if (bestPlainSight != null)
@@ -1119,6 +1285,12 @@ namespace ValheimPropHunt.Match
             {
                 int holdSec = (int)Math.Round(bestEscapist.DisguiseHoldSeconds, MidpointRounding.AwayFromZero);
                 awards.Add($"Master Escapist: {bestEscapist.PlayerName} ({holdSec}s disguised)");
+            }
+
+            if (bestAnkleBreaker != null)
+            {
+                string tackleWord = bestAnkleBreaker.AnkleBiterTackles == 1 ? "tackle" : "tackles";
+                awards.Add($"Ankle Breaker: {bestAnkleBreaker.PlayerName} ({bestAnkleBreaker.AnkleBiterTackles} {tackleWord})");
             }
 
             return awards;

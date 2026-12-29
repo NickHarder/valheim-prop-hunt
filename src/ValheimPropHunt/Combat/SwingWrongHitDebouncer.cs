@@ -72,6 +72,11 @@ namespace ValheimPropHunt.Combat
             }
         }
 
+        public bool HasValidHiderHit(int swingId)
+        {
+            return _activeSwings.TryGetValue(swingId, out SwingRecord record) && record.HitValidHider;
+        }
+
         public float ResolveSwingPenalty(int swingId, float penaltyHp, bool penalizeAirSwings = false)
         {
             if (!_activeSwings.TryGetValue(swingId, out SwingRecord record))
@@ -130,11 +135,22 @@ namespace ValheimPropHunt.Combat
         {
             public readonly int SwingId;
             public readonly float ScaledWhiffPenaltyHp;
+            public readonly float SwingDamage;
+            public readonly float AttackRange;
+            public readonly bool IsAreaAttack;
 
-            public SwingState(int swingId, float scaledWhiffPenaltyHp)
+            public SwingState(
+                int swingId,
+                float scaledWhiffPenaltyHp,
+                float swingDamage,
+                float attackRange,
+                bool isAreaAttack)
             {
                 SwingId = swingId;
                 ScaledWhiffPenaltyHp = scaledWhiffPenaltyHp;
+                SwingDamage = swingDamage;
+                AttackRange = attackRange;
+                IsAreaAttack = isAreaAttack;
             }
         }
 
@@ -192,7 +208,7 @@ namespace ValheimPropHunt.Combat
             }
         }
 
-        private static void BeginLocalSeekerSwing(Attack attack, out SwingState swingState)
+        private static void BeginLocalSeekerSwing(Attack attack, bool isAreaAttack, out SwingState swingState)
         {
             swingState = default;
             if (attack == null || !PropHuntState.IsActiveHunt || s_activeLocalSwingId != 0)
@@ -224,6 +240,11 @@ namespace ValheimPropHunt.Combat
             bool isSecondary = local.m_currentAttackIsSecondary || ForcedPvpPatches.LastAttackWasSecondary;
             float baseClassWhiff = isSecondary ? stats.SecondaryWhiffPenaltyHp : stats.BaseWhiffPenaltyHp;
             float scaledWhiff = SeekerWeaponCatalog.ScaleWhiffPenalty(baseClassWhiff, PropHuntConfig.EffectiveWrongHitPenaltyHp);
+            float classDamage = isSecondary ? stats.SecondaryDamage : stats.PrimaryDamage;
+            float scaledDamage = SeekerWeaponCatalog.ScaleDamage(classDamage, PropHuntConfig.EffectiveSeekerMeleeDamage);
+            float effectiveRange = Mathf.Max(
+                attack.m_attackRange,
+                stats.MinMeleeRange > 0f ? stats.MinMeleeRange : 2.25f);
 
             s_nextSwingId++;
             if (s_nextSwingId <= 0)
@@ -232,7 +253,7 @@ namespace ValheimPropHunt.Combat
             }
 
             s_activeLocalSwingId = s_nextSwingId;
-            swingState = new SwingState(s_activeLocalSwingId, scaledWhiff);
+            swingState = new SwingState(s_activeLocalSwingId, scaledWhiff, scaledDamage, effectiveRange, isAreaAttack);
             Tracker.BeginSwing(s_activeLocalSwingId);
         }
 
@@ -247,6 +268,46 @@ namespace ValheimPropHunt.Combat
             if (s_activeLocalSwingId == state.SwingId)
             {
                 s_activeLocalSwingId = 0;
+            }
+
+            if (exception == null &&
+                PropHuntState.IsActiveHunt &&
+                !Tracker.HasValidHiderHit(state.SwingId) &&
+                ForcedPvpPatches.TryDamageAiHiderBotAt != null)
+            {
+                Player local = Player.m_localPlayer;
+                if (local != null &&
+                    PropHuntState.GetRole(local) == PlayerRole.Seeker &&
+                    PropHuntState.IsAlive(local))
+                {
+                    Vector3 hitCenter;
+                    float hitRadius;
+                    if (state.IsAreaAttack)
+                    {
+                        hitCenter = local.transform.position + Vector3.up * 0.5f;
+                        hitRadius = Mathf.Max(2.4f, state.AttackRange);
+                    }
+                    else
+                    {
+                        Vector3 lookDir = local.GetLookDir();
+                        if (lookDir.sqrMagnitude < 1e-4f)
+                        {
+                            lookDir = local.transform.forward;
+                        }
+
+                        lookDir.Normalize();
+                        float reach = Mathf.Max(2.25f, state.AttackRange);
+                        hitCenter = local.GetCenterPoint() + lookDir * (reach * 0.6f);
+                        hitRadius = Mathf.Max(1.35f, reach * 0.55f);
+                    }
+
+                    if (ForcedPvpPatches.TryDamageAiHiderBotAt.Invoke(hitCenter, state.SwingDamage, hitRadius))
+                    {
+                        Tracker.RecordValidHiderHit(state.SwingId);
+                        SpawnGuardedSawDustVfx(hitCenter);
+                        TauntAudioManager.PlaySpatialTauntAt(hitCenter, 5, 1.25f);
+                    }
+                }
             }
 
             float penalty = Tracker.ResolveSwingPenalty(
@@ -394,7 +455,7 @@ namespace ValheimPropHunt.Combat
         [HarmonyPrefix]
         private static void Attack_DoMeleeAttack_Prefix(Attack __instance, out SwingState __state)
         {
-            BeginLocalSeekerSwing(__instance, out __state);
+            BeginLocalSeekerSwing(__instance, false, out __state);
         }
 
         [HarmonyPatch(typeof(Attack), nameof(Attack.DoMeleeAttack), new Type[0])]
@@ -408,7 +469,7 @@ namespace ValheimPropHunt.Combat
         [HarmonyPrefix]
         private static void Attack_DoAreaAttack_Prefix(Attack __instance, out SwingState __state)
         {
-            BeginLocalSeekerSwing(__instance, out __state);
+            BeginLocalSeekerSwing(__instance, true, out __state);
         }
 
         [HarmonyPatch(typeof(Attack), nameof(Attack.DoAreaAttack), new Type[0])]

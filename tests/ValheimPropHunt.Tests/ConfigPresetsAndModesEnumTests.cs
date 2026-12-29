@@ -17,6 +17,8 @@ namespace ValheimPropHunt.Tests
         [InlineData(MatchMode.Doppelganger, false, true, "Doppelganger")]
         [InlineData(MatchMode.TagSwap, false, true, "Tag Swap")]
         [InlineData(MatchMode.FreezeTag, false, true, "Freeze Tag")]
+        [InlineData(MatchMode.HunterRevenge, false, true, "Hunter Revenge")]
+        [InlineData(MatchMode.StormRoyale, false, true, "Odin's Storm")]
         public void MatchModeExtensions_VerifyPracticeCompetitiveAndDisplayName(
             MatchMode mode,
             bool expectedPractice,
@@ -29,10 +31,10 @@ namespace ValheimPropHunt.Tests
         }
 
         [Fact]
-        public void MatchMode_HasAll8ExpectedValues()
+        public void MatchMode_HasAll10ExpectedValues()
         {
             MatchMode[] values = (MatchMode[])Enum.GetValues(typeof(MatchMode));
-            Assert.Equal(8, values.Length);
+            Assert.Equal(10, values.Length);
 
             foreach (MatchMode mode in values)
             {

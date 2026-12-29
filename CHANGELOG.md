@@ -4,6 +4,16 @@ All notable changes to **Valheim Prop Hunt** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0]
+
+### Added
+- **Hunter Revenge Mode & Ankle-Biter Tackle (`[K]`)**: Added `MatchMode.HunterRevenge` (*Hunter Revenge*) and the synced `AnkleBiterEnabled` mutator (`AnkleBiterCooldownSeconds = 14s`, `AnkleBiterStunSeconds = 1.5s`; enabled by default in `PartyChaos` and `TinyTerror` rule presets, off in `Classic`). Small-prop Hiders can lunge forward with `TackleKey = K` (de-conflicted from `ValheimTTT`'s `V` Proximity PTT) to trip Seekers with a `0.20x` slow stun and knockback, earning the *Ankle Breaker* end-of-round accolade.
+- **AI Hider Bots (`0–6`)**: Added configurable `BotHiderCount` (`0–6`), `/ph hiderbots <0-6>`, and a `[F4]` host lobby selector for solo or co-op Seeker hunting against disguised AI Hider Bots that taunt, pop smoke, flee when threatened, and swap disguises.
+- **Shrinking Odin's Storm Ring (`StormRoyale`)**: Added `MatchMode.StormRoyale` (*Odin's Storm*) and the synced `OdinStormRingEnabled` mutator (`OdinStormStartSeconds = 90s`, `OdinStormMinRadiusMeters = 7.5m`, `OdinStormDps = 6 DPS`), rendering a visible closing storm boundary in the sky arena with live HUD ring distance/radius indicators and periodic storm DPS outside the safe zone.
+- **3 New Built-In Sky Arenas (8 Total)**: Added `AshlandsCitadel`, `MistlandsLibrary`, and `SunkenCryptCourtyard` embedded `.blueprint` arenas alongside `TavernCourtyard`, `BlackForestOutpost`, `VikingMeadhall`, `MountainKeep`, and `DvergrDockyard`.
+- **10 Total Match Modes & 11 Zero-Overlap Hotkeys**: Expanded `MatchMode` to 10 total modes (8 competitive + 2 solo practice), upgraded `PH_ConfigSync` to protocol v7, and kept all 11 default hotkeys (`F4`, `F3`, `G`, `Q`, `E`, `F`, `T`, `X`, `C`, `R`, `K`) 100% conflict-free with `ValheimTTT`.
+- **Verification**: Verified clean Release build (`0` errors) and `364 / 364` passing xUnit + Valheim 1.0 `Mono.Cecil` static audit tests.
+
 ## [1.2.0]
 
 ### Added

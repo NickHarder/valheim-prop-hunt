@@ -54,7 +54,9 @@ namespace ValheimPropHunt.Config
             bool allowHiderSprint,
             bool possessPropMode = false,
             bool boobyTrapDecoys = true,
-            float seekerEchoCooldownSeconds = 20f)
+            float seekerEchoCooldownSeconds = 20f,
+            bool ankleBiterEnabled = false,
+            bool odinStormRingEnabled = false)
         {
             Preset = preset;
             DisplayName = displayName;
@@ -80,6 +82,8 @@ namespace ValheimPropHunt.Config
             PossessPropMode = possessPropMode;
             BoobyTrapDecoys = boobyTrapDecoys;
             SeekerEchoCooldownSeconds = seekerEchoCooldownSeconds;
+            AnkleBiterEnabled = ankleBiterEnabled;
+            OdinStormRingEnabled = odinStormRingEnabled;
         }
 
         public RulePreset Preset { get; }
@@ -106,6 +110,8 @@ namespace ValheimPropHunt.Config
         public bool PossessPropMode { get; }
         public bool BoobyTrapDecoys { get; }
         public float SeekerEchoCooldownSeconds { get; }
+        public bool AnkleBiterEnabled { get; }
+        public bool OdinStormRingEnabled { get; }
     }
 
     public static class PropCatalog
@@ -271,7 +277,9 @@ namespace ValheimPropHunt.Config
                         allowHiderSprint: true,
                         possessPropMode: false,
                         boobyTrapDecoys: true,
-                        seekerEchoCooldownSeconds: 15f);
+                        seekerEchoCooldownSeconds: 15f,
+                        ankleBiterEnabled: true,
+                        odinStormRingEnabled: false);
 
                 case RulePreset.Hardcore:
                     return new RulePresetValues(
@@ -298,7 +306,9 @@ namespace ValheimPropHunt.Config
                         allowHiderSprint: true,
                         possessPropMode: false,
                         boobyTrapDecoys: false,
-                        seekerEchoCooldownSeconds: 0f);
+                        seekerEchoCooldownSeconds: 0f,
+                        ankleBiterEnabled: false,
+                        odinStormRingEnabled: false);
 
                 case RulePreset.NightHunt:
                     return new RulePresetValues(
@@ -325,7 +335,9 @@ namespace ValheimPropHunt.Config
                         allowHiderSprint: true,
                         possessPropMode: false,
                         boobyTrapDecoys: true,
-                        seekerEchoCooldownSeconds: 18f);
+                        seekerEchoCooldownSeconds: 18f,
+                        ankleBiterEnabled: false,
+                        odinStormRingEnabled: false);
 
                 case RulePreset.TinyTerror:
                     return new RulePresetValues(
@@ -352,7 +364,9 @@ namespace ValheimPropHunt.Config
                         allowHiderSprint: true,
                         possessPropMode: false,
                         boobyTrapDecoys: true,
-                        seekerEchoCooldownSeconds: 15f);
+                        seekerEchoCooldownSeconds: 15f,
+                        ankleBiterEnabled: true,
+                        odinStormRingEnabled: false);
 
                 case RulePreset.Classic:
                 default:
@@ -380,7 +394,9 @@ namespace ValheimPropHunt.Config
                         allowHiderSprint: true,
                         possessPropMode: false,
                         boobyTrapDecoys: true,
-                        seekerEchoCooldownSeconds: 20f);
+                        seekerEchoCooldownSeconds: 20f,
+                        ankleBiterEnabled: false,
+                        odinStormRingEnabled: false);
             }
         }
 
@@ -404,6 +420,10 @@ namespace ValheimPropHunt.Config
                     return "Tagging a Hider swaps roles instead of eliminating — stay a Hider when the clock hits zero.";
                 case MatchMode.FreezeTag:
                     return "Caught Hiders freeze into statues; teammates can stand nearby to thaw them out.";
+                case MatchMode.HunterRevenge:
+                    return "Small-prop Hiders can Ankle-Biter Tackle Seekers to stun and fight back during the hunt.";
+                case MatchMode.StormRoyale:
+                    return "Odin's closing storm ring forces Hiders and Seekers inward as the clock counts down.";
                 default:
                     return "Prop Hunt match mode.";
             }
@@ -528,6 +548,18 @@ namespace ValheimPropHunt.Config
                 case "freezetag":
                 case "freeze":
                     mode = MatchMode.FreezeTag;
+                    return true;
+                case "hunterrevenge":
+                case "revenge":
+                case "anklebiter":
+                    mode = MatchMode.HunterRevenge;
+                    return true;
+                case "stormroyale":
+                case "odinstorm":
+                case "odinsstorm":
+                case "storm":
+                case "royale":
+                    mode = MatchMode.StormRoyale;
                     return true;
                 default:
                     return false;
@@ -798,6 +830,39 @@ namespace ValheimPropHunt.Config
             }
 
             return scaled;
+        }
+
+        public static float ComputeOdinStormRadius(
+            float initialRadius,
+            float minRadius,
+            float startRemainingSeconds,
+            float currentRemainingSeconds)
+        {
+            float safeMin = float.IsNaN(minRadius) || float.IsInfinity(minRadius)
+                ? 1f
+                : Math.Max(0.01f, minRadius);
+
+            float safeInitial = float.IsNaN(initialRadius) || float.IsInfinity(initialRadius)
+                ? safeMin
+                : Math.Max(safeMin, initialRadius);
+
+            if (float.IsNaN(startRemainingSeconds) ||
+                float.IsInfinity(startRemainingSeconds) ||
+                startRemainingSeconds <= 0f ||
+                float.IsNaN(currentRemainingSeconds) ||
+                float.IsInfinity(currentRemainingSeconds) ||
+                currentRemainingSeconds >= startRemainingSeconds)
+            {
+                return safeInitial;
+            }
+
+            if (currentRemainingSeconds <= 0f)
+            {
+                return safeMin;
+            }
+
+            float t = currentRemainingSeconds / startRemainingSeconds;
+            return safeMin + ((safeInitial - safeMin) * t);
         }
 
         private static IReadOnlyDictionary<string, PropSeedDefinition> BuildByPrefabName()

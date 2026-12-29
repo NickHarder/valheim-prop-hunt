@@ -69,6 +69,13 @@ namespace ValheimPropHunt.Tests
         [InlineData("Freeze_Tag", MatchMode.FreezeTag)]
         [InlineData("freeze", MatchMode.FreezeTag)]
         [InlineData("7", MatchMode.FreezeTag)]
+        [InlineData("hunterrevenge", MatchMode.HunterRevenge)]
+        [InlineData("Hunter Revenge", MatchMode.HunterRevenge)]
+        [InlineData("revenge", MatchMode.HunterRevenge)]
+        [InlineData("stormroyale", MatchMode.StormRoyale)]
+        [InlineData("Odin's Storm", MatchMode.StormRoyale)]
+        [InlineData("odinstorm", MatchMode.StormRoyale)]
+        [InlineData("storm", MatchMode.StormRoyale)]
         public void PropCatalog_TryParseCompetitiveMode_ParsesValidTokensAndNumbers(string raw, MatchMode expected)
         {
             Assert.True(PropCatalog.TryParseCompetitiveMode(raw, out MatchMode parsed));
@@ -284,6 +291,55 @@ namespace ValheimPropHunt.Tests
         }
 
         [Fact]
+        public void PropCatalog_GetModeDescription_ReturnsNonEmptyDistinctDescriptionsForV130Modes()
+        {
+            string revengeDesc = PropCatalog.GetModeDescription(MatchMode.HunterRevenge);
+            string stormDesc = PropCatalog.GetModeDescription(MatchMode.StormRoyale);
+            string standardDesc = PropCatalog.GetModeDescription(MatchMode.Standard);
+
+            Assert.False(string.IsNullOrWhiteSpace(revengeDesc));
+            Assert.False(string.IsNullOrWhiteSpace(stormDesc));
+            Assert.NotEqual(revengeDesc.Trim(), stormDesc.Trim(), StringComparer.OrdinalIgnoreCase);
+            Assert.NotEqual(revengeDesc.Trim(), standardDesc.Trim(), StringComparer.OrdinalIgnoreCase);
+            Assert.NotEqual(stormDesc.Trim(), standardDesc.Trim(), StringComparer.OrdinalIgnoreCase);
+        }
+
+        [Fact]
+        public void PropCatalog_ComputeOdinStormRadius_InterpolatesLinearlyAndClampsEdgesSafely()
+        {
+            const float stormStartSeconds = 60f;
+            const float initialRadius = 24f;
+            const float minRadius = 6f;
+
+            // Before storm start -> returns full initialRadius
+            Assert.Equal(initialRadius, PropCatalog.ComputeOdinStormRadius(initialRadius, minRadius, stormStartSeconds, 120f), 3);
+            Assert.Equal(initialRadius, PropCatalog.ComputeOdinStormRadius(initialRadius, minRadius, stormStartSeconds, stormStartSeconds), 3);
+
+            // Midpoint and quarter points -> linear interpolation between initialRadius and minRadius
+            Assert.Equal(15f, PropCatalog.ComputeOdinStormRadius(initialRadius, minRadius, stormStartSeconds, 30f), 3);
+            Assert.Equal(19.5f, PropCatalog.ComputeOdinStormRadius(initialRadius, minRadius, stormStartSeconds, 45f), 3);
+            Assert.Equal(10.5f, PropCatalog.ComputeOdinStormRadius(initialRadius, minRadius, stormStartSeconds, 15f), 3);
+
+            // At 0s -> returns minRadius
+            Assert.Equal(minRadius, PropCatalog.ComputeOdinStormRadius(initialRadius, minRadius, stormStartSeconds, 0f), 3);
+
+            // Clamps edge inputs safely
+            Assert.Equal(minRadius, PropCatalog.ComputeOdinStormRadius(initialRadius, minRadius, stormStartSeconds, -15f), 3);
+
+            float zeroStart = PropCatalog.ComputeOdinStormRadius(initialRadius, minRadius, 0f, 10f);
+            Assert.False(float.IsNaN(zeroStart) || float.IsInfinity(zeroStart));
+            Assert.InRange(zeroStart, minRadius, initialRadius);
+
+            float negativeStart = PropCatalog.ComputeOdinStormRadius(initialRadius, minRadius, -5f, 10f);
+            Assert.False(float.IsNaN(negativeStart) || float.IsInfinity(negativeStart));
+            Assert.InRange(negativeStart, minRadius, initialRadius);
+
+            float invertedRadii = PropCatalog.ComputeOdinStormRadius(8f, 20f, stormStartSeconds, 30f);
+            Assert.False(float.IsNaN(invertedRadii) || float.IsInfinity(invertedRadii));
+            Assert.True(invertedRadii >= 0f);
+        }
+
+        [Fact]
         public void PropCatalog_GetPresetDescription_ReturnsNonEmptyDistinctDescriptionsForAllPresets()
         {
             RulePreset[] allPresets = (RulePreset[])Enum.GetValues(typeof(RulePreset));
@@ -321,6 +377,23 @@ namespace ValheimPropHunt.Tests
             {
                 Assert.False(values.BoobyTrapDecoys, "Hardcore preset disables decoys and must not enable BoobyTrapDecoys.");
             }
+        }
+
+        [Theory]
+        [InlineData(RulePreset.Classic, false, false)]
+        [InlineData(RulePreset.PartyChaos, true, false)]
+        [InlineData(RulePreset.Hardcore, false, false)]
+        [InlineData(RulePreset.NightHunt, false, false)]
+        [InlineData(RulePreset.TinyTerror, true, false)]
+        public void PropCatalog_RulePresets_ExposeExpectedAnkleBiterAndOdinStormRingDefaults(
+            RulePreset preset,
+            bool expectedAnkleBiter,
+            bool expectedOdinStormRing)
+        {
+            RulePresetValues values = PropCatalog.GetRulePresetValues(preset);
+
+            Assert.Equal(expectedAnkleBiter, values.AnkleBiterEnabled);
+            Assert.Equal(expectedOdinStormRing, values.OdinStormRingEnabled);
         }
 
         // -----------------------------------------------------------------
@@ -544,6 +617,74 @@ namespace ValheimPropHunt.Tests
             // Next round resets DisguiseHoldSeconds to 0 for everyone
             engine.AssignRoles(MakePlayers(4), MatchMode.TagSwap, new Random(315));
             Assert.All(engine.Participants, p => Assert.Equal(0f, p.DisguiseHoldSeconds, 3));
+        }
+
+        // -----------------------------------------------------------------
+        // MatchSessionEngine: Ankle-Biter Tackle (+10f SurvivalScore, Counter, Ankle Breaker Award)
+        // -----------------------------------------------------------------
+
+        [Fact]
+        public void MatchSessionEngine_RecordAnkleBiterTackle_AwardsScoreCounterAndAnkleBreakerPartyAward()
+        {
+            var engine = new MatchSessionEngine();
+            engine.AssignRoles(MakePlayers(5), MatchMode.Standard, new Random(2028));
+
+            var hiders = engine.Participants.Where(p => p.Role == PlayerRole.Hider).ToList();
+            MatchParticipant seeker = engine.Participants.Single(p => p.Role == PlayerRole.Seeker);
+            Assert.Equal(4, hiders.Count);
+
+            MatchParticipant topTackler = hiders[0];
+            MatchParticipant secondTackler = hiders[1];
+            MatchParticipant eliminatedHider = hiders[2];
+
+            // Record valid ankle-biter tackles for alive Hiders
+            engine.RecordAnkleBiterTackle(topTackler.PlayerId);
+            engine.RecordAnkleBiterTackle(topTackler.PlayerId);
+            engine.RecordAnkleBiterTackle(secondTackler.PlayerId);
+
+            // Seeker and invalid/unknown IDs must be ignored
+            engine.RecordAnkleBiterTackle(seeker.PlayerId);
+            engine.RecordAnkleBiterTackle(0L);
+            engine.RecordAnkleBiterTackle(999999L);
+
+            // Eliminated Hider must not accumulate ankle-biter tackles or score
+            Assert.True(engine.TryEliminateParticipant(
+                senderPeerUid: eliminatedHider.PeerUid,
+                isServerLocal: eliminatedHider.PeerUid == 0L,
+                victimPlayerId: eliminatedHider.PlayerId,
+                victimName: eliminatedHider.PlayerName,
+                killerPlayerId: seeker.PlayerId,
+                infectedMode: false,
+                isActiveHunt: true));
+            engine.RecordAnkleBiterTackle(eliminatedHider.PlayerId);
+
+            Assert.Equal(2, topTackler.AnkleBiterTackles);
+            Assert.Equal(20f, topTackler.SurvivalScore, 3);
+            Assert.Equal(1, secondTackler.AnkleBiterTackles);
+            Assert.Equal(10f, secondTackler.SurvivalScore, 3);
+            Assert.Equal(0, seeker.AnkleBiterTackles);
+            Assert.Equal(0f, seeker.SurvivalScore, 3);
+            Assert.Equal(0, eliminatedHider.AnkleBiterTackles);
+            Assert.Equal(0f, eliminatedHider.SurvivalScore, 3);
+
+            List<string> awards = engine.BuildPartyAwards();
+            string? ankleBreaker = awards.FirstOrDefault(a =>
+                a.Contains("Ankle Breaker", StringComparison.OrdinalIgnoreCase));
+            Assert.NotNull(ankleBreaker);
+            Assert.Contains(topTackler.PlayerName, ankleBreaker!);
+            Assert.DoesNotContain(secondTackler.PlayerName, ankleBreaker!);
+            Assert.DoesNotContain(seeker.PlayerName, ankleBreaker!);
+
+            // Next round resets AnkleBiterTackles and clears Ankle Breaker award
+            engine.AssignRoles(MakePlayers(5), MatchMode.Standard, new Random(2029));
+            Assert.All(engine.Participants, p =>
+            {
+                Assert.Equal(0, p.AnkleBiterTackles);
+                Assert.Equal(0f, p.SurvivalScore, 3);
+            });
+            Assert.DoesNotContain(
+                engine.BuildPartyAwards(),
+                a => a.Contains("Ankle Breaker", StringComparison.OrdinalIgnoreCase));
         }
     }
 }

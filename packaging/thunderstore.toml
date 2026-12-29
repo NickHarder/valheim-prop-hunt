@@ -4,8 +4,8 @@ schemaVersion = "0.0.1"
 [package]
 namespace = "nharder"
 name = "ValheimPropHunt"
-versionNumber = "1.2.0"
-description = "Crash-safe Valheim 1.0 Prop Hunt with 6 competitive modes, AI Seeker bots, 5 sky arenas, live base capture, Seeker weapon kits, F4 menu, and 3D taunts."
+versionNumber = "1.3.0"
+description = "Crash-safe Valheim 1.0 Prop Hunt with 8 modes (incl. Odin's Storm & Hunter Revenge), AI Seeker & Hider bots, 8 sky arenas, base capture, and F4 setup menu."
 websiteUrl = "https://github.com/NickHarder/valheim-prop-hunt"
 containsNsfwContent = false
 

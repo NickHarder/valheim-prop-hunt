@@ -24,6 +24,8 @@ namespace ValheimPropHunt.Combat
         private const float UtilitySlowDurationSec = SeekerWeaponCatalog.UtilitySlowDurationSeconds;
         private const float HarpoonPullForce = 16f;
         private const float DecoyBoobyTrapSlowMultiplier = 0.75f;
+        private const float AnkleBiterTripSlowMultiplier = 0.20f;
+        private const float AnkleBiterTripPushForce = 12f;
         private const float EchoVeryCloseDistance = 8f;
         private const float EchoNearbyDistance = 18f;
 
@@ -31,20 +33,26 @@ namespace ValheimPropHunt.Combat
         private static readonly int s_hashSfxGuiButton = "sfx_gui_button".GetStableHashCode();
         private static readonly int s_hashSfxBoarAlert = "sfx_boar_alert".GetStableHashCode();
         private static readonly int s_hashSfxGreydwarfAlert = "sfx_greydwarf_alert".GetStableHashCode();
+        private static readonly int s_hashSfxBoarHit = "sfx_boar_hit".GetStableHashCode();
+        private static readonly int s_hashSfxHit = "sfx_hit".GetStableHashCode();
 
         private static bool s_bypassSetPvpGuard;
         private static bool s_lockedPvpToggle;
         private static long s_lastKillHealVictimId;
         private static float s_lastKillHealTime = -10f;
         private static float s_localSeekerEchoCooldownUntil;
+        private static float _localTripSlowUntil;
 
         public static event Action<Vector3> OnLocalSeekerEchoPulse;
+        public static Func<Vector3, float, float, bool> TryDamageAiHiderBotAt;
+        public static Func<IReadOnlyList<Vector3>> GetAiHiderBotPositionsProvider;
 
         public static float LocalFrostSlowUntil { get; private set; }
         public static bool IsLocalFrostSlowed => PropHuntState.IsRoundActive && Time.unscaledTime < LocalFrostSlowUntil;
 
         public static float LocalDecoySlowUntil { get; private set; }
         public static bool IsLocalSeekerBoobyTrapped => PropHuntState.IsActiveHunt && Time.unscaledTime < LocalDecoySlowUntil;
+        public static bool IsLocalSeekerTripped => PropHuntState.IsActiveHunt && Time.time < _localTripSlowUntil;
 
         internal static bool LastAttackWasSecondary { get; private set; }
         internal static bool LastAttackWasUtility { get; private set; }
@@ -56,6 +64,11 @@ namespace ValheimPropHunt.Combat
 
         public static float GetLocalDecoySlowMultiplier()
         {
+            if (IsLocalSeekerTripped)
+            {
+                return AnkleBiterTripSlowMultiplier;
+            }
+
             return IsLocalSeekerBoobyTrapped ? DecoyBoobyTrapSlowMultiplier : 1f;
         }
 
@@ -68,6 +81,40 @@ namespace ValheimPropHunt.Combat
         {
             s_localSeekerEchoCooldownUntil = 0f;
             LocalDecoySlowUntil = 0f;
+            _localTripSlowUntil = 0f;
+        }
+
+        public static void ApplyLocalAnkleBiterTrip(Vector3 pushDir, float stunSeconds)
+        {
+            float duration = Mathf.Clamp(stunSeconds, 0.5f, 4f);
+            _localTripSlowUntil = Mathf.Max(_localTripSlowUntil, Time.time + duration);
+
+            Player local = Player.m_localPlayer;
+            if (local == null)
+            {
+                return;
+            }
+
+            Vector3 dir = pushDir;
+            dir.y = 0f;
+            if (dir.sqrMagnitude < 1e-4f)
+            {
+                dir = -local.transform.forward;
+                dir.y = 0f;
+            }
+
+            if (dir.sqrMagnitude > 1e-4f)
+            {
+                local.ApplyPushback(dir.normalized, AnkleBiterTripPushForce);
+            }
+
+            PlayGuardedLocalSfx(local.transform.position, s_hashSfxBoarHit, s_hashSfxHit);
+            local.Message(
+                MessageHud.MessageType.Center,
+                "ANKLE-BITER TACKLED! Tripped!",
+                0,
+                null,
+                false);
         }
 
         public static void ApplyLocalDecoyBoobyTrapSlow(float durationSeconds)
@@ -162,6 +209,19 @@ namespace ValheimPropHunt.Combat
                     }
 
                     float dist = Vector3.Distance(localPos, candidate.transform.position);
+                    if (dist < nearestDist)
+                    {
+                        nearestDist = dist;
+                    }
+                }
+            }
+
+            IReadOnlyList<Vector3> aiBotPositions = GetAiHiderBotPositionsProvider?.Invoke();
+            if (aiBotPositions != null)
+            {
+                for (int i = 0; i < aiBotPositions.Count; i++)
+                {
+                    float dist = Vector3.Distance(localPos, aiBotPositions[i]);
                     if (dist < nearestDist)
                     {
                         nearestDist = dist;
@@ -893,7 +953,7 @@ namespace ValheimPropHunt.Combat
         [HarmonyPostfix]
         private static void SEMan_ApplyStatusEffectSpeedMods_Postfix(SEMan __instance, ref float speed)
         {
-            if (IsLocalSeekerBoobyTrapped &&
+            if ((IsLocalSeekerTripped || IsLocalSeekerBoobyTrapped) &&
                 __instance != null &&
                 __instance.m_character is Player p &&
                 p == Player.m_localPlayer &&

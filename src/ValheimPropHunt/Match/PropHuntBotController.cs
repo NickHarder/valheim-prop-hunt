@@ -5,6 +5,7 @@ using UnityEngine;
 using ValheimPropHunt.Arena;
 using ValheimPropHunt.Config;
 using ValheimPropHunt.Core;
+using ValheimPropHunt.Disguise;
 
 namespace ValheimPropHunt.Match
 {
@@ -25,8 +26,28 @@ namespace ValheimPropHunt.Match
             public float AttackCooldown;
             public float SwingAnimTimer;
             public float SlowUntilTime;
+            public float StunUntilTime;
             public Vector3 TauntInvestigatePos;
             public float TauntInvestigateUntil;
+        }
+
+        public sealed class BotHiderAgent
+        {
+            public int BotId;
+            public string DisplayName = string.Empty;
+            public int PropPrefabHash;
+            public string PropDisplayName = string.Empty;
+            public PropSizeTier PropTier;
+            public Vector3 Position;
+            public float Yaw;
+            public float Health;
+            public float MaxHealth;
+            public bool Alive;
+            public Vector3 TargetWaypoint;
+            public bool HasSettled;
+            public bool IsFleeing;
+            public float TauntCooldown;
+            public float SmokeFleeCooldown;
         }
 
         public struct BotTargetInfo
@@ -58,6 +79,15 @@ namespace ValheimPropHunt.Match
             public bool IsSlowed;
         }
 
+        private sealed class ClientHiderBotVisual
+        {
+            public int BotId;
+            public int PropPrefabHash;
+            public GameObject Root;
+            public Vector3 TargetPos;
+            public float TargetYaw;
+        }
+
         private const float BaseSeekerSpeed = 5.8f;
         private const float InvestigateRadius = 9.0f;
         private const float InvestigateRadiusSq = InvestigateRadius * InvestigateRadius;
@@ -72,6 +102,14 @@ namespace ValheimPropHunt.Match
         private const float PracticeMimicPeriodicFleeSec = 12.0f;
         private const float PracticeMimicProximityFleeRadiusSq = 6.0f * 6.0f;
         private const float PracticeMimicProximityCooldownSec = 4.5f;
+        private const float HiderBotScurrySpeed = 5.2f;
+        private const float HiderBotFleeSpeed = 6.6f;
+        private const float HiderBotDangerRadius = 4.2f;
+        private const float HiderBotDangerRadiusSq = HiderBotDangerRadius * HiderBotDangerRadius;
+        private const float HiderBotSmokeFleeCooldownSec = 10.0f;
+        private const float HiderBotTauntMinSec = 18.0f;
+        private const float HiderBotTauntMaxSec = 32.0f;
+        private const float AnkleBiterBotRangeSq = 3.4f * 3.4f;
 
         public const float BotMeleeDamage = 35f;
 
@@ -83,12 +121,28 @@ namespace ValheimPropHunt.Match
             "Astrid-Bot"
         };
 
+        private static readonly string[] HiderBotNames =
+        {
+            "Sven-Prop",
+            "Hilda-Prop",
+            "Leif-Prop",
+            "Ingrid-Prop",
+            "Tor-Prop",
+            "Sigrid-Prop"
+        };
+
         private static readonly List<BotSeekerAgent> ServerBots = new List<BotSeekerAgent>(4);
+        private static readonly List<BotHiderAgent> ServerHiderBots = new List<BotHiderAgent>(6);
         private static readonly List<BotTargetInfo> ScratchTargets = new List<BotTargetInfo>(16);
         private static readonly List<BotDecoyInfo> TrackedDecoys = new List<BotDecoyInfo>(16);
         private static readonly Dictionary<int, ClientBotVisual> ClientVisuals = new Dictionary<int, ClientBotVisual>();
+        private static readonly Dictionary<int, ClientHiderBotVisual> ClientHiderVisuals = new Dictionary<int, ClientHiderBotVisual>();
         private static readonly List<int> ScratchRemoveBotIds = new List<int>(8);
         private static readonly System.Random BotRng = new System.Random();
+
+        private static PropTierFilter _activeHiderTierFilter = PropTierFilter.All;
+        private static Vector3 _lastHiderArenaCenter;
+        private static float _lastHiderArenaRadius = 24f;
 
         private static Material _matCloakNormal;
         private static Material _matCloakSlowed;
@@ -104,10 +158,32 @@ namespace ValheimPropHunt.Match
         public static int ActiveBotCount => ServerBots.Count;
         public static bool HasActiveBots => ServerBots.Count > 0;
         public static bool IsSoloBotMatch { get; private set; }
+        public static IReadOnlyList<BotHiderAgent> ServerHiderAgents => ServerHiderBots;
+
+        public static int AliveHiderBotCount
+        {
+            get
+            {
+                int count = 0;
+                for (int i = 0; i < ServerHiderBots.Count; i++)
+                {
+                    if (ServerHiderBots[i].Alive)
+                    {
+                        count++;
+                    }
+                }
+
+                return count;
+            }
+        }
+
+        public static bool HasAliveHiderBots => AliveHiderBotCount > 0;
 
         public static Action<List<BotTargetInfo>> OnPopulateBotTargets;
         public static Action<BotSeekerAgent, BotTargetInfo> OnBotMeleeHitHider;
         public static Action<BotSeekerAgent, BotDecoyInfo> OnBotMeleeHitDecoy;
+        public static Action<Vector3, int, float> OnHiderBotTaunt;
+        public static Action<Vector3> OnHiderBotSmokePuff;
 
         public static void SpawnBotsServer(
             int count,
@@ -149,6 +225,7 @@ namespace ValheimPropHunt.Match
                     AttackCooldown = 0.8f + i * 0.25f,
                     SwingAnimTimer = 0f,
                     SlowUntilTime = 0f,
+                    StunUntilTime = 0f,
                     TauntInvestigatePos = Vector3.zero,
                     TauntInvestigateUntil = 0f
                 };
@@ -166,10 +243,297 @@ namespace ValheimPropHunt.Match
             _practiceProximityCooldown = 0f;
         }
 
+        public static void ClearHiderBotsServer()
+        {
+            ServerHiderBots.Clear();
+            _activeHiderTierFilter = PropTierFilter.All;
+            _lastHiderArenaCenter = Vector3.zero;
+            _lastHiderArenaRadius = 24f;
+        }
+
         public static void ClearAll()
         {
             ClearBotsServer();
+            ClearHiderBotsServer();
             ClearClientBots();
+        }
+
+        public static void SpawnHiderBotsServer(
+            int count,
+            Vector3 arenaCenter,
+            float arenaRadius,
+            PropTierFilter tierFilter)
+        {
+            ClearHiderBotsServer();
+
+            int clampedCount = Mathf.Clamp(count, 0, 6);
+            if (clampedCount <= 0)
+            {
+                return;
+            }
+
+            float safeRadius = Mathf.Max(8f, arenaRadius);
+            _activeHiderTierFilter = tierFilter;
+            _lastHiderArenaCenter = arenaCenter;
+            _lastHiderArenaRadius = safeRadius;
+
+            for (int i = 0; i < clampedCount; i++)
+            {
+                PickCuratedPropForTierFilter(tierFilter, 0, out int propHash, out string propDisplayName, out PropSizeTier propTier);
+                float maxHp = GetHiderBotMaxHpForTier(propTier);
+
+                float spawnAngle = (i * (360f / clampedCount) + 15f) * Mathf.Deg2Rad;
+                float spawnDist = Mathf.Min(safeRadius * 0.22f, 2.2f + (i % 3) * 1.1f);
+                Vector3 spawnPos = new Vector3(
+                    arenaCenter.x + Mathf.Cos(spawnAngle) * spawnDist,
+                    arenaCenter.y,
+                    arenaCenter.z + Mathf.Sin(spawnAngle) * spawnDist);
+                spawnPos = SnapToArenaFloor(spawnPos, arenaCenter.y);
+
+                Vector3 hideSpot = PickTuckedOuterWaypoint(arenaCenter, safeRadius, spawnPos, null);
+                Vector3 toSpot = hideSpot - spawnPos;
+                toSpot.y = 0f;
+                float initialYaw = toSpot.sqrMagnitude > 0.01f
+                    ? Mathf.Atan2(toSpot.x, toSpot.z) * Mathf.Rad2Deg
+                    : (float)(BotRng.NextDouble() * 360.0);
+
+                ServerHiderBots.Add(new BotHiderAgent
+                {
+                    BotId = i + 1,
+                    DisplayName = HiderBotNames[i % HiderBotNames.Length],
+                    PropPrefabHash = propHash,
+                    PropDisplayName = propDisplayName,
+                    PropTier = propTier,
+                    Position = spawnPos,
+                    Yaw = initialYaw,
+                    Health = maxHp,
+                    MaxHealth = maxHp,
+                    Alive = true,
+                    TargetWaypoint = hideSpot,
+                    HasSettled = false,
+                    IsFleeing = false,
+                    TauntCooldown = NextHiderBotTauntDelay(),
+                    SmokeFleeCooldown = 0f
+                });
+            }
+        }
+
+        public static void TickHiderBotsServer(
+            float dt,
+            Vector3 arenaCenter,
+            float arenaRadius,
+            List<Vector3> seekerPositions)
+        {
+            if (ServerHiderBots.Count == 0 || dt <= 0f)
+            {
+                return;
+            }
+
+            float safeRadius = Mathf.Max(8f, arenaRadius);
+            _lastHiderArenaCenter = arenaCenter;
+            _lastHiderArenaRadius = safeRadius;
+
+            bool isPreHide = PropHuntState.CurrentPhase == PropHuntPhase.PreHide;
+            bool isActiveHunt = PropHuntState.CurrentPhase == PropHuntPhase.ActiveHunt;
+
+            for (int i = 0; i < ServerHiderBots.Count; i++)
+            {
+                BotHiderAgent bot = ServerHiderBots[i];
+                if (!bot.Alive)
+                {
+                    continue;
+                }
+
+                bot.SmokeFleeCooldown = Mathf.Max(0f, bot.SmokeFleeCooldown - dt);
+
+                if (isPreHide)
+                {
+                    if (!bot.HasSettled)
+                    {
+                        AdvanceHiderBotTowardWaypoint(bot, arenaCenter, safeRadius, HiderBotScurrySpeed, dt);
+                    }
+
+                    continue;
+                }
+
+                if (!isActiveHunt)
+                {
+                    continue;
+                }
+
+                // If a Seeker gets within 4.2m, pop a Smoke Puff, flee to a distant waypoint, and swap prop (10s CD)
+                if (bot.SmokeFleeCooldown <= 0f && seekerPositions != null && seekerPositions.Count > 0)
+                {
+                    bool dangerClose = false;
+                    for (int s = 0; s < seekerPositions.Count; s++)
+                    {
+                        if (HorizontalDistSq(bot.Position, seekerPositions[s]) <= HiderBotDangerRadiusSq &&
+                            Mathf.Abs(bot.Position.y - seekerPositions[s].y) <= 3.0f)
+                        {
+                            dangerClose = true;
+                            break;
+                        }
+                    }
+
+                    if (dangerClose)
+                    {
+                        TriggerHiderBotSmokeFlee(bot, arenaCenter, safeRadius, seekerPositions);
+                    }
+                }
+
+                if (bot.IsFleeing || !bot.HasSettled)
+                {
+                    float speed = bot.IsFleeing ? HiderBotFleeSpeed : HiderBotScurrySpeed;
+                    AdvanceHiderBotTowardWaypoint(bot, arenaCenter, safeRadius, speed, dt);
+                }
+
+                // Periodic 3D spatial taunts (18..32s)
+                bot.TauntCooldown -= dt;
+                if (bot.TauntCooldown <= 0f)
+                {
+                    bot.TauntCooldown = NextHiderBotTauntDelay();
+                    int tauntIdx = BotRng.Next(0, 6);
+                    float pitch = 0.90f + (float)BotRng.NextDouble() * 0.24f;
+                    OnHiderBotTaunt?.Invoke(bot.Position, tauntIdx, pitch);
+                }
+            }
+        }
+
+        public static bool TryGetServerHiderBot(int botId, out BotHiderAgent agent)
+        {
+            for (int i = 0; i < ServerHiderBots.Count; i++)
+            {
+                if (ServerHiderBots[i].BotId == botId && ServerHiderBots[i].Alive)
+                {
+                    agent = ServerHiderBots[i];
+                    return true;
+                }
+            }
+
+            agent = null;
+            return false;
+        }
+
+        public static bool TryDamageHiderBotServer(
+            int botId,
+            float damage,
+            long attackerPeerId,
+            out bool eliminated,
+            out string propName,
+            out Vector3 botPos)
+        {
+            _ = attackerPeerId;
+            eliminated = false;
+            propName = string.Empty;
+            botPos = Vector3.zero;
+
+            if (damage <= 0f || !TryGetServerHiderBot(botId, out BotHiderAgent bot))
+            {
+                return false;
+            }
+
+            propName = !string.IsNullOrEmpty(bot.PropDisplayName) ? bot.PropDisplayName : bot.DisplayName;
+            botPos = bot.Position;
+            bot.Health -= damage;
+
+            if (bot.Health <= 0f)
+            {
+                bot.Health = 0f;
+                bot.Alive = false;
+                eliminated = true;
+                OnHiderBotSmokePuff?.Invoke(bot.Position);
+                return true;
+            }
+
+            if (bot.SmokeFleeCooldown <= 0f)
+            {
+                TriggerHiderBotSmokeFlee(bot, _lastHiderArenaCenter, _lastHiderArenaRadius, null);
+            }
+
+            return true;
+        }
+
+        public static List<Vector3> GetAliveHiderBotPositions()
+        {
+            var result = new List<Vector3>(6);
+            if (ZNet.instance != null && ZNet.instance.IsServer() && ServerHiderBots.Count > 0)
+            {
+                for (int i = 0; i < ServerHiderBots.Count; i++)
+                {
+                    if (ServerHiderBots[i].Alive)
+                    {
+                        result.Add(ServerHiderBots[i].Position);
+                    }
+                }
+
+                return result;
+            }
+
+            foreach (ClientHiderBotVisual vis in ClientHiderVisuals.Values)
+            {
+                if (vis != null && vis.Root != null)
+                {
+                    result.Add(vis.Root.transform.position);
+                }
+            }
+
+            return result;
+        }
+
+        public static int ApplyAnkleBiterTripToSeekerBots(Vector3 origin, Vector3 forward, float stunSeconds)
+        {
+            if (ServerBots.Count == 0)
+            {
+                return 0;
+            }
+
+            float safeStun = Mathf.Max(0.4f, stunSeconds);
+            float until = Time.unscaledTime + safeStun;
+            Vector3 flatForward = forward;
+            flatForward.y = 0f;
+            if (flatForward.sqrMagnitude > 0.001f)
+            {
+                flatForward.Normalize();
+            }
+
+            int trippedCount = 0;
+            for (int i = 0; i < ServerBots.Count; i++)
+            {
+                BotSeekerAgent bot = ServerBots[i];
+                if (Mathf.Abs(bot.Position.y - origin.y) > 2.5f)
+                {
+                    continue;
+                }
+
+                float distSq = HorizontalDistSq(bot.Position, origin);
+                if (distSq > AnkleBiterBotRangeSq)
+                {
+                    continue;
+                }
+
+                Vector3 toBot = bot.Position - origin;
+                toBot.y = 0f;
+                if (distSq > 1.8f * 1.8f && flatForward.sqrMagnitude > 0.001f && toBot.sqrMagnitude > 0.001f)
+                {
+                    if (Vector3.Dot(flatForward, toBot.normalized) < -0.25f)
+                    {
+                        continue;
+                    }
+                }
+
+                bot.StunUntilTime = Mathf.Max(bot.StunUntilTime, until);
+                bot.SlowUntilTime = Mathf.Max(bot.SlowUntilTime, until);
+                bot.AttackCooldown = Mathf.Max(bot.AttackCooldown, safeStun);
+
+                Vector3 pushDir = toBot.sqrMagnitude > 0.001f
+                    ? toBot.normalized
+                    : (flatForward.sqrMagnitude > 0.001f ? flatForward : Vector3.forward);
+                Vector3 pushed = bot.Position + pushDir * 1.15f;
+                bot.Position = SnapToArenaFloor(pushed, bot.Position.y);
+                trippedCount++;
+            }
+
+            return trippedCount;
         }
 
         public static void RegisterDecoyForBots(ZDOID zdoId, Vector3 pos, long ownerPlayerId)
@@ -281,6 +645,11 @@ namespace ValheimPropHunt.Match
                 bot.AttackCooldown = Mathf.Max(0f, bot.AttackCooldown - dt);
                 bot.SwingAnimTimer = Mathf.Max(0f, bot.SwingAnimTimer - dt);
                 bot.WaypointTimer -= dt;
+
+                if (now < bot.StunUntilTime)
+                {
+                    continue;
+                }
 
                 float effectiveSpeed = now < bot.SlowUntilTime
                     ? baseSpeed * BoobyTrapSlowMultiplier
@@ -480,12 +849,26 @@ namespace ValheimPropHunt.Match
 
         public static void TickClientVisuals(float dt)
         {
-            if (GUIManager.IsHeadless() || ClientVisuals.Count == 0 || dt <= 0f)
+            if (GUIManager.IsHeadless() || (ClientVisuals.Count == 0 && ClientHiderVisuals.Count == 0) || dt <= 0f)
             {
                 return;
             }
 
             float lerpFactor = Mathf.Clamp01(dt * 12f);
+            foreach (ClientHiderBotVisual hvis in ClientHiderVisuals.Values)
+            {
+                if (hvis == null || hvis.Root == null)
+                {
+                    continue;
+                }
+
+                Vector3 nextHiderPos = Vector3.Lerp(hvis.Root.transform.position, hvis.TargetPos, lerpFactor);
+                hvis.Root.transform.position = nextHiderPos;
+                float currentHiderYaw = hvis.Root.transform.eulerAngles.y;
+                float nextHiderYaw = Mathf.LerpAngle(currentHiderYaw, hvis.TargetYaw, lerpFactor);
+                hvis.Root.transform.rotation = Quaternion.Euler(0f, nextHiderYaw, 0f);
+            }
+
             foreach (ClientBotVisual vis in ClientVisuals.Values)
             {
                 if (vis.Root == null)
@@ -549,6 +932,152 @@ namespace ValheimPropHunt.Match
             }
         }
 
+        public static void WriteHiderBotSyncPackage(ZPackage pkg)
+        {
+            if (pkg == null)
+            {
+                return;
+            }
+
+            int aliveCount = AliveHiderBotCount;
+            pkg.Write(aliveCount);
+            if (aliveCount <= 0)
+            {
+                return;
+            }
+
+            for (int i = 0; i < ServerHiderBots.Count; i++)
+            {
+                BotHiderAgent bot = ServerHiderBots[i];
+                if (!bot.Alive)
+                {
+                    continue;
+                }
+
+                pkg.Write(bot.BotId);
+                pkg.Write(bot.PropPrefabHash);
+                pkg.Write(bot.Position);
+                pkg.Write(bot.Yaw);
+            }
+        }
+
+        public static void ApplyClientHiderBotSync(ZPackage pkg)
+        {
+            if (pkg == null || pkg.Size() == 0 || GUIManager.IsHeadless())
+            {
+                return;
+            }
+
+            int count = pkg.ReadInt();
+            if (count <= 0)
+            {
+                ClearClientHiderBots();
+                return;
+            }
+
+            var seenIds = new HashSet<int>();
+            for (int i = 0; i < count; i++)
+            {
+                int botId = pkg.ReadInt();
+                int propPrefabHash = pkg.ReadInt();
+                Vector3 pos = pkg.ReadVector3();
+                float yaw = pkg.ReadSingle();
+
+                seenIds.Add(botId);
+                if (!ClientHiderVisuals.TryGetValue(botId, out ClientHiderBotVisual vis) ||
+                    vis == null ||
+                    vis.Root == null ||
+                    vis.PropPrefabHash != propPrefabHash)
+                {
+                    if (vis != null && vis.Root != null)
+                    {
+                        UnityEngine.Object.Destroy(vis.Root);
+                    }
+
+                    vis = CreateClientHiderBotVisual(botId, propPrefabHash, pos, yaw);
+                    ClientHiderVisuals[botId] = vis;
+                }
+
+                vis.TargetPos = pos;
+                vis.TargetYaw = yaw;
+            }
+
+            ScratchRemoveBotIds.Clear();
+            foreach (KeyValuePair<int, ClientHiderBotVisual> kvp in ClientHiderVisuals)
+            {
+                if (!seenIds.Contains(kvp.Key))
+                {
+                    ScratchRemoveBotIds.Add(kvp.Key);
+                }
+            }
+
+            for (int i = 0; i < ScratchRemoveBotIds.Count; i++)
+            {
+                int removeId = ScratchRemoveBotIds[i];
+                if (ClientHiderVisuals.TryGetValue(removeId, out ClientHiderBotVisual vis) && vis != null && vis.Root != null)
+                {
+                    UnityEngine.Object.Destroy(vis.Root);
+                }
+
+                ClientHiderVisuals.Remove(removeId);
+            }
+
+            ScratchRemoveBotIds.Clear();
+        }
+
+        public static bool TryFindClientHiderBotNear(Vector3 hitPos, float radius, out int botId, out Vector3 botPos)
+        {
+            botId = 0;
+            botPos = Vector3.zero;
+            if (ClientHiderVisuals.Count == 0 || radius <= 0f)
+            {
+                return false;
+            }
+
+            float radiusSq = radius * radius;
+            float maxVertDiff = Mathf.Max(radius, 2.2f);
+            float bestDistSq = float.MaxValue;
+            bool found = false;
+
+            foreach (ClientHiderBotVisual vis in ClientHiderVisuals.Values)
+            {
+                if (vis == null || vis.Root == null)
+                {
+                    continue;
+                }
+
+                Vector3 pos = vis.Root.transform.position;
+                if (Mathf.Abs(hitPos.y - pos.y) > maxVertDiff)
+                {
+                    continue;
+                }
+
+                float dSq = HorizontalDistSq(hitPos, pos);
+                if (dSq <= radiusSq && dSq < bestDistSq)
+                {
+                    bestDistSq = dSq;
+                    botId = vis.BotId;
+                    botPos = pos;
+                    found = true;
+                }
+            }
+
+            return found;
+        }
+
+        public static void ClearClientHiderBots()
+        {
+            foreach (ClientHiderBotVisual vis in ClientHiderVisuals.Values)
+            {
+                if (vis != null && vis.Root != null)
+                {
+                    UnityEngine.Object.Destroy(vis.Root);
+                }
+            }
+
+            ClientHiderVisuals.Clear();
+        }
+
         public static void ClearClientBots()
         {
             foreach (ClientBotVisual vis in ClientVisuals.Values)
@@ -560,6 +1089,7 @@ namespace ValheimPropHunt.Match
             }
 
             ClientVisuals.Clear();
+            ClearClientHiderBots();
         }
 
         // -----------------------------------------------------------------
@@ -884,6 +1414,263 @@ namespace ValheimPropHunt.Match
             }
 
             return go;
+        }
+
+        private static ClientHiderBotVisual CreateClientHiderBotVisual(int botId, int propPrefabHash, Vector3 pos, float yaw)
+        {
+            var root = new GameObject($"PH_BotHider_{botId}");
+            root.transform.SetPositionAndRotation(pos, Quaternion.Euler(0f, yaw, 0f));
+
+            GameObject holder = new GameObject("PropVisualHolder");
+            holder.SetActive(false);
+            holder.transform.SetParent(root.transform, false);
+
+            GameObject clone = PropCloneFactory.CreateVisualPropClone(propPrefabHash, holder.transform);
+
+            if (clone != null)
+            {
+                clone.transform.localPosition = Vector3.zero;
+                clone.transform.localRotation = Quaternion.identity;
+                Collider[] cols = clone.GetComponentsInChildren<Collider>(true);
+                for (int i = 0; i < cols.Length; i++)
+                {
+                    if (cols[i] != null)
+                    {
+                        UnityEngine.Object.Destroy(cols[i]);
+                    }
+                }
+            }
+            else
+            {
+                EnsureMaterials();
+                CreateVisualPart(PrimitiveType.Cube, "FallbackPropCrate", holder.transform, new Vector3(0f, 0.45f, 0f), new Vector3(0.8f, 0.9f, 0.8f), _matArmor);
+            }
+
+            holder.SetActive(true);
+
+            return new ClientHiderBotVisual
+            {
+                BotId = botId,
+                PropPrefabHash = propPrefabHash,
+                Root = root,
+                TargetPos = pos,
+                TargetYaw = yaw
+            };
+        }
+
+        private static void AdvanceHiderBotTowardWaypoint(
+            BotHiderAgent bot,
+            Vector3 arenaCenter,
+            float safeRadius,
+            float speed,
+            float dt)
+        {
+            Vector3 delta = bot.TargetWaypoint - bot.Position;
+            delta.y = 0f;
+            float dist = delta.magnitude;
+            if (dist <= 0.55f)
+            {
+                bot.HasSettled = true;
+                bot.IsFleeing = false;
+                bot.Yaw = Mathf.Repeat(Mathf.Round(bot.Yaw / 90f) * 90f, 360f);
+                return;
+            }
+
+            Vector3 dir = delta / dist;
+            float desiredYaw = Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg;
+            bot.Yaw = Mathf.MoveTowardsAngle(bot.Yaw, desiredYaw, 360f * dt);
+
+            float step = Mathf.Min(dist, speed * dt);
+            Vector3 nextPos = bot.Position + dir * step;
+
+            Vector3 fromCenter = nextPos - arenaCenter;
+            fromCenter.y = 0f;
+            float maxDist = safeRadius * 0.88f;
+            if (fromCenter.sqrMagnitude > maxDist * maxDist)
+            {
+                fromCenter = fromCenter.normalized * maxDist;
+                nextPos = new Vector3(arenaCenter.x + fromCenter.x, nextPos.y, arenaCenter.z + fromCenter.z);
+            }
+
+            bot.Position = SnapToArenaFloor(nextPos, arenaCenter.y);
+        }
+
+        private static void TriggerHiderBotSmokeFlee(
+            BotHiderAgent bot,
+            Vector3 arenaCenter,
+            float safeRadius,
+            List<Vector3> seekerPositions)
+        {
+            if (bot == null || !bot.Alive)
+            {
+                return;
+            }
+
+            OnHiderBotSmokePuff?.Invoke(bot.Position);
+            bot.SmokeFleeCooldown = HiderBotSmokeFleeCooldownSec;
+
+            // Swap into a new fitting prop while keeping current HP ratio
+            float oldMaxHp = Mathf.Max(1f, bot.MaxHealth);
+            float hpRatio = Mathf.Clamp01(bot.Health / oldMaxHp);
+            PickCuratedPropForTierFilter(_activeHiderTierFilter, bot.PropPrefabHash, out int newHash, out string newDisplayName, out PropSizeTier newTier);
+            float newMaxHp = GetHiderBotMaxHpForTier(newTier);
+            bot.PropPrefabHash = newHash;
+            bot.PropDisplayName = newDisplayName;
+            bot.PropTier = newTier;
+            bot.MaxHealth = newMaxHp;
+            bot.Health = Mathf.Clamp(hpRatio * newMaxHp, 1f, newMaxHp);
+
+            bot.TargetWaypoint = PickTuckedOuterWaypoint(arenaCenter, safeRadius, bot.Position, seekerPositions);
+            bot.IsFleeing = true;
+            bot.HasSettled = false;
+        }
+
+        private static Vector3 PickTuckedOuterWaypoint(
+            Vector3 arenaCenter,
+            float safeRadius,
+            Vector3 avoidOrigin,
+            List<Vector3> seekerPositions)
+        {
+            float effectiveMaxRadius = safeRadius;
+            float minFactor = 0.45f;
+            float maxFactor = 0.85f;
+            if (PropHuntState.IsStormRingActive && PropHuntState.StormRingRadius > 1f)
+            {
+                effectiveMaxRadius = Mathf.Min(safeRadius, Mathf.Max(2f, PropHuntState.StormRingRadius * 0.82f));
+                minFactor = 0.20f;
+                maxFactor = 0.85f;
+            }
+
+            Vector3 bestCandidate = arenaCenter;
+            float bestScore = float.MinValue;
+
+            for (int attempt = 0; attempt < 8; attempt++)
+            {
+                float angle = (float)(BotRng.NextDouble() * Math.PI * 2.0);
+                float radiusFactor = minFactor + (float)BotRng.NextDouble() * (maxFactor - minFactor);
+                float dist = effectiveMaxRadius * radiusFactor;
+                Vector3 candidate = new Vector3(
+                    arenaCenter.x + Mathf.Cos(angle) * dist,
+                    arenaCenter.y,
+                    arenaCenter.z + Mathf.Sin(angle) * dist);
+                candidate = SnapToArenaFloor(candidate, arenaCenter.y);
+
+                float score = HorizontalDistSq(candidate, avoidOrigin);
+                if (seekerPositions != null && seekerPositions.Count > 0)
+                {
+                    float nearestSeekerSq = float.MaxValue;
+                    for (int s = 0; s < seekerPositions.Count; s++)
+                    {
+                        float dSq = HorizontalDistSq(candidate, seekerPositions[s]);
+                        if (dSq < nearestSeekerSq)
+                        {
+                            nearestSeekerSq = dSq;
+                        }
+                    }
+
+                    score = nearestSeekerSq * 2.0f + score * 0.5f;
+                }
+
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    bestCandidate = candidate;
+                }
+            }
+
+            return bestCandidate;
+        }
+
+        private static void PickCuratedPropForTierFilter(
+            PropTierFilter tierFilter,
+            int excludePrefabHash,
+            out int prefabHash,
+            out string displayName,
+            out PropSizeTier tier)
+        {
+            var preferred = new List<(int hash, string name, PropSizeTier tier)>(32);
+            var fallback = new List<(int hash, string name, PropSizeTier tier)>(32);
+
+            if (PropCatalog.DefaultProps != null)
+            {
+                foreach (var spec in PropCatalog.DefaultProps)
+                {
+                    if (string.IsNullOrEmpty(spec.PrefabName))
+                    {
+                        continue;
+                    }
+
+                    int hash = spec.PrefabName.GetStableHashCode();
+                    bool tierOk = MatchesTierFilter(spec.Tier, tierFilter);
+                    bool prefabLoaded = ZNetScene.instance == null || ZNetScene.instance.GetPrefab(hash) != null;
+                    string label = spec.PrefabName;
+
+                    if (tierOk && prefabLoaded)
+                    {
+                        preferred.Add((hash, label, spec.Tier));
+                    }
+                    else if (prefabLoaded)
+                    {
+                        fallback.Add((hash, label, spec.Tier));
+                    }
+                }
+            }
+
+            List<(int hash, string name, PropSizeTier tier)> pool = preferred.Count > 0 ? preferred : fallback;
+            if (pool.Count == 0)
+            {
+                prefabHash = "piece_chest_wood".GetStableHashCode();
+                displayName = "Wood Chest";
+                tier = PropSizeTier.Medium;
+                return;
+            }
+
+            int pickedIdx = BotRng.Next(0, pool.Count);
+            if (pool.Count > 1 && excludePrefabHash != 0 && pool[pickedIdx].hash == excludePrefabHash)
+            {
+                pickedIdx = (pickedIdx + 1) % pool.Count;
+            }
+
+            prefabHash = pool[pickedIdx].hash;
+            displayName = pool[pickedIdx].name;
+            tier = pool[pickedIdx].tier;
+        }
+
+        private static bool MatchesTierFilter(PropSizeTier tier, PropTierFilter filter)
+        {
+            switch (filter)
+            {
+                case PropTierFilter.SmallOnly:
+                    return tier == PropSizeTier.Small;
+                case PropTierFilter.MediumOnly:
+                    return tier == PropSizeTier.Medium;
+                case PropTierFilter.LargeOnly:
+                    return tier == PropSizeTier.Large;
+                case PropTierFilter.SmallAndMedium:
+                    return tier == PropSizeTier.Small || tier == PropSizeTier.Medium;
+                case PropTierFilter.MediumAndLarge:
+                    return tier == PropSizeTier.Medium || tier == PropSizeTier.Large;
+                default:
+                    return true;
+            }
+        }
+
+        private static float GetHiderBotMaxHpForTier(PropSizeTier tier)
+        {
+            switch (tier)
+            {
+                case PropSizeTier.Small:
+                    return 60f;
+                case PropSizeTier.Large:
+                    return 150f;
+                default:
+                    return 100f;
+            }
+        }
+
+        private static float NextHiderBotTauntDelay()
+        {
+            return HiderBotTauntMinSec + (float)BotRng.NextDouble() * (HiderBotTauntMaxSec - HiderBotTauntMinSec);
         }
     }
 }

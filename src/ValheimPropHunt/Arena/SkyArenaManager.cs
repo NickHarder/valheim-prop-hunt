@@ -5,7 +5,9 @@ using System.IO;
 using System.Reflection;
 using System.Text;
 using HarmonyLib;
+using Jotunn.Managers;
 using UnityEngine;
+using UnityEngine.Rendering;
 using ValheimPropHunt.Audio;
 using ValheimPropHunt.Config;
 using ValheimPropHunt.Core;
@@ -21,6 +23,12 @@ namespace ValheimPropHunt.Arena
         private const float OutOfBoundsRadius = 85f;
         private const float OutOfBoundsDropY = 10f;
         private const int DefaultBuildPiecesPerFrame = 96;
+        private const int OdinStormBeaconCount = 16;
+        private const float OdinStormPillarHeight = 14f;
+        private const float OdinStormPillarDiameter = 0.28f;
+        private const float OdinStormPulseIntervalSeconds = 2.4f;
+        private const string OdinStormPrimaryVfxPrefab = "vfx_odin_despawn";
+        private const string OdinStormFallbackVfxPrefab = "fx_Lightning";
 
         public sealed class ArenaBuildResult
         {
@@ -44,7 +52,10 @@ namespace ValheimPropHunt.Arena
             "BlackForestOutpost",
             "VikingMeadhall",
             "MountainKeep",
-            "DvergrDockyard"
+            "DvergrDockyard",
+            "AshlandsCitadel",
+            "MistlandsLibrary",
+            "SunkenCryptCourtyard"
         };
 
         private static readonly string[] PreferredDecoyPrefabs =
@@ -86,6 +97,12 @@ namespace ValheimPropHunt.Arena
         private static string _prevDebugEnv = string.Empty;
         private static bool _prevDebugTimeOfDay;
         private static float _prevDebugTime;
+
+        private static GameObject _stormRingRoot;
+        private static readonly GameObject[] StormRingBeacons = new GameObject[OdinStormBeaconCount];
+        private static Material _stormPillarMaterial;
+        private static float _nextStormPulseTime;
+        private static int _stormPulseIndex;
 
         public static int ActiveArenaInstanceId => _activeArenaInstanceId;
 
@@ -709,6 +726,7 @@ namespace ValheimPropHunt.Arena
             ActiveMimicZdoIds.Clear();
             PropHuntState.DecoysRemaining = 0;
             PropHuntState.DecoysTotal = 0;
+            ClearOdinStormRingVisual();
 
             if (ZNet.instance == null || !ZNet.instance.IsServer())
             {
@@ -735,7 +753,186 @@ namespace ValheimPropHunt.Arena
         {
             _forceDaylightOverride = false;
             _arrivedArenaRound = -1;
+            ClearOdinStormRingVisual();
             RestoreEnvManOverride();
+        }
+
+        public static void UpdateOdinStormRingVisual(bool active, Vector3 center, float radius)
+        {
+            if (!active ||
+                radius <= 0.5f ||
+                GUIManager.IsHeadless() ||
+                float.IsNaN(radius) ||
+                float.IsInfinity(radius) ||
+                float.IsNaN(center.x) ||
+                float.IsNaN(center.y) ||
+                float.IsNaN(center.z))
+            {
+                ClearOdinStormRingVisual();
+                return;
+            }
+
+            EnsureOdinStormRingVisuals();
+            if (_stormRingRoot == null)
+            {
+                return;
+            }
+
+            float time = Time.time;
+            float angleOffset = time * 0.12f;
+            float pulse = 0.85f + 0.15f * Mathf.Sin(time * 3.2f);
+            float baseHalfHeight = OdinStormPillarHeight * 0.5f;
+
+            if (_stormPillarMaterial != null)
+            {
+                _stormPillarMaterial.color = new Color(0.18f, 0.78f, 1.00f, 0.55f + 0.25f * pulse);
+            }
+
+            for (int i = 0; i < OdinStormBeaconCount; i++)
+            {
+                GameObject beacon = StormRingBeacons[i];
+                if (beacon == null)
+                {
+                    continue;
+                }
+
+                float angle = angleOffset + (i * (Mathf.PI * 2f / OdinStormBeaconCount));
+                float x = center.x + Mathf.Cos(angle) * radius;
+                float z = center.z + Mathf.Sin(angle) * radius;
+                float y = center.y + baseHalfHeight;
+
+                beacon.transform.position = new Vector3(x, y, z);
+                float width = OdinStormPillarDiameter * (0.90f + 0.20f * Mathf.Sin(time * 4.0f + i * 0.7f));
+                beacon.transform.localScale = new Vector3(width, baseHalfHeight, width);
+                if (!beacon.activeSelf)
+                {
+                    beacon.SetActive(true);
+                }
+            }
+
+            if (time >= _nextStormPulseTime && ZNetScene.instance != null)
+            {
+                _nextStormPulseTime = time + OdinStormPulseIntervalSeconds;
+                int idx = _stormPulseIndex % OdinStormBeaconCount;
+                _stormPulseIndex = (_stormPulseIndex + 1) % OdinStormBeaconCount;
+                GameObject beacon = StormRingBeacons[idx];
+                if (beacon != null)
+                {
+                    Vector3 pulsePos = new Vector3(beacon.transform.position.x, center.y + 0.35f, beacon.transform.position.z);
+                    SpawnOdinStormRingVfxPulse(pulsePos);
+                }
+            }
+        }
+
+        public static void ClearOdinStormRingVisual()
+        {
+            for (int i = 0; i < StormRingBeacons.Length; i++)
+            {
+                if (StormRingBeacons[i] != null)
+                {
+                    UnityEngine.Object.Destroy(StormRingBeacons[i]);
+                    StormRingBeacons[i] = null;
+                }
+            }
+
+            if (_stormRingRoot != null)
+            {
+                UnityEngine.Object.Destroy(_stormRingRoot);
+                _stormRingRoot = null;
+            }
+
+            if (_stormPillarMaterial != null)
+            {
+                UnityEngine.Object.Destroy(_stormPillarMaterial);
+                _stormPillarMaterial = null;
+            }
+
+            _nextStormPulseTime = 0f;
+            _stormPulseIndex = 0;
+        }
+
+        private static void EnsureOdinStormRingVisuals()
+        {
+            if (_stormRingRoot == null)
+            {
+                _stormRingRoot = new GameObject("PH_OdinStormRing");
+            }
+
+            if (_stormPillarMaterial == null)
+            {
+                Shader shader = Shader.Find("Sprites/Default")
+                                ?? Shader.Find("Unlit/Color")
+                                ?? Shader.Find("Standard")
+                                ?? Shader.Find("Hidden/Internal-Colored");
+                _stormPillarMaterial = shader != null ? new Material(shader) : null;
+                if (_stormPillarMaterial != null)
+                {
+                    _stormPillarMaterial.color = new Color(0.20f, 0.78f, 1.00f, 0.72f);
+                }
+            }
+
+            for (int i = 0; i < OdinStormBeaconCount; i++)
+            {
+                if (StormRingBeacons[i] != null)
+                {
+                    continue;
+                }
+
+                GameObject pillar = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                pillar.name = $"PH_OdinStormBeacon_{i}";
+                pillar.transform.SetParent(_stormRingRoot.transform, false);
+
+                Collider col = pillar.GetComponent<Collider>();
+                if (col != null)
+                {
+                    UnityEngine.Object.Destroy(col);
+                }
+
+                Renderer rend = pillar.GetComponent<Renderer>();
+                if (rend != null)
+                {
+                    if (_stormPillarMaterial != null)
+                    {
+                        rend.sharedMaterial = _stormPillarMaterial;
+                    }
+
+                    rend.shadowCastingMode = ShadowCastingMode.Off;
+                    rend.receiveShadows = false;
+                }
+
+                StormRingBeacons[i] = pillar;
+            }
+        }
+
+        private static void SpawnOdinStormRingVfxPulse(Vector3 position)
+        {
+            if (ZNetScene.instance == null)
+            {
+                return;
+            }
+
+            GameObject prefab = ZNetScene.instance.GetPrefab(OdinStormPrimaryVfxPrefab)
+                                ?? ZNetScene.instance.GetPrefab(OdinStormFallbackVfxPrefab);
+            if (prefab == null)
+            {
+                return;
+            }
+
+            GameObject instance = null;
+            ZNetView.m_forceDisableInit = true;
+            try
+            {
+                instance = UnityEngine.Object.Instantiate(prefab, position, Quaternion.identity);
+            }
+            finally
+            {
+                ZNetView.m_forceDisableInit = false;
+            }
+
+            if (instance != null)
+            {
+                UnityEngine.Object.Destroy(instance, 2.5f);
+            }
         }
 
         public static void HandleArenaWarpClient(
@@ -753,6 +950,7 @@ namespace ValheimPropHunt.Arena
             if (returnToSnapshot)
             {
                 _arrivedArenaRound = -1;
+                ClearOdinStormRingVisual();
             }
             else
             {
@@ -1659,6 +1857,11 @@ namespace ValheimPropHunt.Arena
                     if (_savedEnvState)
                     {
                         RestoreEnvManOverride();
+                    }
+
+                    if (_stormRingRoot != null)
+                    {
+                        ClearOdinStormRingVisual();
                     }
 
                     return;

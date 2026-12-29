@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using HarmonyLib;
 using UnityEngine;
 using ValheimPropHunt.Audio;
+using ValheimPropHunt.Camera;
 using ValheimPropHunt.Config;
 using ValheimPropHunt.Core;
 using ValheimPropHunt.UI;
@@ -20,8 +21,15 @@ namespace ValheimPropHunt.Disguise
         private const float LocalMinReuseSeconds = 0.5f;
         private const float SmokeSpeedBurstDurationSeconds = 1.5f;
         private const float SmokeVfxLifetimeSeconds = 2.2f;
+        private const float AnkleBiterDashDistance = 4.2f;
+        private const float AnkleBiterWallClearance = 0.55f;
+        private const float AnkleBiterSfxLifetimeSeconds = 3.0f;
+        // Solid walls/terrain/pieces: Default (0), piece (10), terrain (11), Default_small (15), static_solid (20)
+        private const int AnkleBiterWallLayerMask = (1 << 0) | (1 << 10) | (1 << 11) | (1 << 15) | (1 << 20);
 
         private static readonly int HashVfxOdinDespawn = "vfx_odin_despawn".GetStableHashCode();
+        private static readonly int HashSfxBoarAttack = "sfx_boar_attack".GetStableHashCode();
+        private static readonly RaycastHit[] TackleHitBuffer = new RaycastHit[16];
 
         private static readonly Dictionary<long, int> ServerDecoyUsedByPlayer = new Dictionary<long, int>();
         private static readonly Dictionary<long, int> ServerSmokeUsedByPlayer = new Dictionary<long, int>();
@@ -30,8 +38,37 @@ namespace ValheimPropHunt.Disguise
 
         private static float _nextLocalDecoyTime;
         private static float _nextLocalSmokeTime;
+        private static float _ankleBiterCooldownUntil;
 
         public static event Action<ClutchAbilityType, int, Vector3, float, float> OnLocalClutchAbilityRequested;
+        public static event Action<Vector3, Vector3> OnLocalAnkleBiterTackle;
+
+        public static bool IsAnkleBiterActiveNow()
+        {
+            return PropHuntState.IsActiveHunt &&
+                   (PropHuntState.CurrentMode == MatchMode.HunterRevenge ||
+                    (PropHuntConfig.EffectiveAnkleBiterEnabled && PropHuntState.IsHuntOverdrive));
+        }
+
+        public static bool IsLocalSmallProp()
+        {
+            Player local = Player.m_localPlayer;
+            if (local == null || !PropHuntState.IsDisguised(local))
+            {
+                return false;
+            }
+
+            int prefabHash = PropHuntState.GetDisguiseHash(local);
+            return prefabHash != 0 &&
+                   PropWhitelist.TryGetEntry(prefabHash, out PropWhitelistEntry entry) &&
+                   entry != null &&
+                   entry.Tier == PropSizeTier.Small;
+        }
+
+        public static float GetAnkleBiterCooldownRemaining()
+        {
+            return Mathf.Max(0f, _ankleBiterCooldownUntil - Time.time);
+        }
 
         public static void ResetLocalRoundCharges()
         {
@@ -39,6 +76,7 @@ namespace ValheimPropHunt.Disguise
             PropHuntState.LocalSmokeCharges = Mathf.Max(0, PropHuntConfig.EffectiveSmokeChargesPerRound);
             _nextLocalDecoyTime = 0f;
             _nextLocalSmokeTime = 0f;
+            _ankleBiterCooldownUntil = 0f;
         }
 
         public static void ResetServerRoundCharges()
@@ -69,6 +107,7 @@ namespace ValheimPropHunt.Disguise
             PropHuntState.SmokeSpeedBurstUntil = 0f;
             _nextLocalDecoyTime = 0f;
             _nextLocalSmokeTime = 0f;
+            _ankleBiterCooldownUntil = 0f;
             ResetServerRoundCharges();
         }
 
@@ -153,6 +192,12 @@ namespace ValheimPropHunt.Disguise
             if (Input.GetKeyDown(smokeKey))
             {
                 TryTriggerLocalSmokePuff(local, isPractice, now);
+            }
+
+            KeyCode tackleKey = PropHuntConfig.TackleKey != null ? PropHuntConfig.TackleKey.Value : KeyCode.K;
+            if (IsAnkleBiterActiveNow() && IsLocalSmallProp() && Input.GetKeyDown(tackleKey))
+            {
+                TryTriggerLocalAnkleBiterTackle(local);
             }
         }
 
@@ -296,6 +341,150 @@ namespace ValheimPropHunt.Disguise
                 ? "Smoke Puff! (+20% Speed for 1.5s)"
                 : $"Smoke Puff! (+20% Speed, {PropHuntState.LocalSmokeCharges} left)";
             local.Message(MessageHud.MessageType.TopLeft, msg, 0, null, false);
+        }
+
+        private static void TryTriggerLocalAnkleBiterTackle(Player local)
+        {
+            float remaining = GetAnkleBiterCooldownRemaining();
+            if (remaining > 0f)
+            {
+                local.Message(
+                    MessageHud.MessageType.TopLeft,
+                    $"Ankle-Biter ready in {remaining:0.0}s",
+                    0,
+                    null,
+                    false);
+                return;
+            }
+
+            // Auto-unlock [F] position lock before dashing so physics constraints never trap the Hider.
+            PropOrbitCameraPatches.ForceUnlockPositionForPull(local);
+
+            Vector3 origin = local.transform.position;
+            Vector3 forward = GameCamera.instance != null
+                ? GameCamera.instance.transform.forward
+                : local.GetLookDir();
+            forward.y = 0f;
+            if (forward.sqrMagnitude < 1e-4f)
+            {
+                forward = local.transform.forward;
+                forward.y = 0f;
+            }
+
+            if (forward.sqrMagnitude < 1e-4f)
+            {
+                forward = Vector3.forward;
+            }
+
+            forward.Normalize();
+
+            float clampedDist = ComputeSafeDashDistance(local.transform, origin, forward, AnkleBiterDashDistance);
+            Vector3 targetPos = origin + forward * clampedDist;
+
+            local.transform.position = targetPos;
+            if (local.m_body != null && !local.m_body.isKinematic)
+            {
+                Vector3 vel = local.m_body.linearVelocity;
+                local.m_body.linearVelocity = new Vector3(0f, vel.y, 0f);
+            }
+
+            PlayGuardedLocalSfx(targetPos, HashSfxBoarAttack);
+            _ankleBiterCooldownUntil = Time.time + Mathf.Max(0f, PropHuntConfig.EffectiveAnkleBiterCooldownSeconds);
+            OnLocalAnkleBiterTackle?.Invoke(local.transform.position, forward);
+        }
+
+        private static float ComputeSafeDashDistance(Transform selfTransform, Vector3 origin, Vector3 forward, float maxDist)
+        {
+            float allowed = maxDist;
+            Vector3 right = Vector3.Cross(Vector3.up, forward).normalized;
+            float rayLength = maxDist + AnkleBiterWallClearance;
+
+            allowed = ClampRayAgainstSolidWalls(selfTransform, origin + Vector3.up * 0.45f, forward, rayLength, allowed);
+            allowed = ClampRayAgainstSolidWalls(selfTransform, origin + Vector3.up * 0.90f, forward, rayLength, allowed);
+            allowed = ClampRayAgainstSolidWalls(selfTransform, origin + Vector3.up * 0.45f + right * 0.22f, forward, rayLength, allowed);
+            allowed = ClampRayAgainstSolidWalls(selfTransform, origin + Vector3.up * 0.45f - right * 0.22f, forward, rayLength, allowed);
+
+            return Mathf.Max(0f, allowed);
+        }
+
+        private static float ClampRayAgainstSolidWalls(
+            Transform selfTransform,
+            Vector3 rayOrigin,
+            Vector3 direction,
+            float rayLength,
+            float currentAllowed)
+        {
+            int hitCount = Physics.RaycastNonAlloc(
+                rayOrigin,
+                direction,
+                TackleHitBuffer,
+                rayLength,
+                AnkleBiterWallLayerMask,
+                QueryTriggerInteraction.Ignore);
+
+            for (int i = 0; i < hitCount; i++)
+            {
+                RaycastHit hit = TackleHitBuffer[i];
+                Collider col = hit.collider;
+                if (col == null || (selfTransform != null && col.transform.IsChildOf(selfTransform)))
+                {
+                    continue;
+                }
+
+                float safeDist = Mathf.Max(0f, hit.distance - AnkleBiterWallClearance);
+                if (safeDist < currentAllowed)
+                {
+                    currentAllowed = safeDist;
+                }
+            }
+
+            return currentAllowed;
+        }
+
+        private static void PlayGuardedLocalSfx(Vector3 worldPos, int prefabHash)
+        {
+            if (ZNetScene.instance == null || prefabHash == 0)
+            {
+                return;
+            }
+
+            GameObject prefab = ZNetScene.instance.GetPrefab(prefabHash);
+            if (prefab == null || prefab.GetComponent<ZNetView>() != null)
+            {
+                return;
+            }
+
+            GameObject instance = null;
+            ZNetView.m_forceDisableInit = true;
+            try
+            {
+                instance = UnityEngine.Object.Instantiate(prefab, worldPos, Quaternion.identity);
+            }
+            finally
+            {
+                ZNetView.m_forceDisableInit = false;
+            }
+
+            if (instance == null)
+            {
+                return;
+            }
+
+            ZSFX zsfx = instance.GetComponentInChildren<ZSFX>(true);
+            AudioSource source = instance.GetComponentInChildren<AudioSource>(true);
+            if (source == null || !source.isPlaying)
+            {
+                if (zsfx != null)
+                {
+                    zsfx.Play();
+                }
+                else if (source != null && source.clip != null)
+                {
+                    source.Play();
+                }
+            }
+
+            UnityEngine.Object.Destroy(instance, AnkleBiterSfxLifetimeSeconds);
         }
 
         private static void SpawnGuardedVfx(GameObject prefab, Vector3 position, float lifetime)

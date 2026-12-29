@@ -27,7 +27,7 @@ namespace ValheimPropHunt
     {
         public const string PluginGuid = "com.nharder.valheimprophunt";
         public const string PluginName = "ValheimPropHunt";
-        public const string PluginVersion = "1.2.0";
+        public const string PluginVersion = "1.3.0";
 
         public static Plugin Instance { get; private set; }
 
@@ -133,6 +133,7 @@ namespace ValheimPropHunt
             ForcedPvpPatches.ResetEchoAndTrapTimers();
             ForcedPvpPatches.ResetPvpLock();
             PropHuntBotController.ClearClientBots();
+            SkyArenaManager.ClearOdinStormRingVisual();
             SkyArenaManager.ResetDaylightOverride();
             TauntAudioManager.ResetTimers();
             HiderAbilityController.ResetAll();
@@ -160,7 +161,7 @@ namespace ValheimPropHunt
 
             if (args == null || args.Length == 0)
             {
-                respond("Usage: /ph <start [arena|random] | practice [hider|seeker] [arena] | spectate | bots <0-4> | stop | menu | mode <name> | preset <name> | kit <1-4|name> | vote <1-4> | set <key> <value> | reload | capture [radius] <name> [--save-only] | arenas | status | taunt | audit>");
+                respond("Usage: /ph <start [arena|random] | practice [hider|seeker] [arena] | spectate | bots <0-4> | hiderbots <0-6> | stop | menu | mode <name> | preset <name> | kit <1-4|name> | vote <1-4> | set <key> <value> | reload | capture [radius] <name> [--save-only] | arenas | status | taunt | audit>");
                 return;
             }
 
@@ -247,6 +248,31 @@ namespace ValheimPropHunt
                     }
 
                     respond(MatchStateMachine.HandleBotCountCommand(args[1]));
+                    return;
+                }
+
+                case "hiderbots":
+                {
+                    if (ZNet.instance == null)
+                    {
+                        respond("Must be in a loaded world to configure AI Hider bots.");
+                        return;
+                    }
+
+                    if (args.Length < 2)
+                    {
+                        respond($"Current AI Hider Bots: {PropHuntConfig.EffectiveBotHiderCount}. Usage: /ph hiderbots <0-6>");
+                        return;
+                    }
+
+                    if (!ZNet.instance.IsServer())
+                    {
+                        MatchStateMachine.RequestAdminCommand(string.Join(" ", args));
+                        respond("Sent /ph hiderbots request to server.");
+                        return;
+                    }
+
+                    respond(MatchStateMachine.HandleHiderBotCountCommand(args[1]));
                     return;
                 }
 
@@ -608,6 +634,9 @@ namespace ValheimPropHunt
                     "bots 0",
                     "bots 1",
                     "bots 2",
+                    "hiderbots 0",
+                    "hiderbots 2",
+                    "hiderbots 4",
                     "stop",
                     "menu",
                     "mode standard",
@@ -616,6 +645,8 @@ namespace ValheimPropHunt
                     "mode doppelganger",
                     "mode tagswap",
                     "mode freezetag",
+                    "mode hunterrevenge",
+                    "mode stormroyale",
                     "preset classic",
                     "preset partychaos",
                     "preset hardcore",
@@ -646,6 +677,8 @@ namespace ValheimPropHunt
                     "set autotaunt 45",
                     "set whiff 5",
                     "set autochain toggle",
+                    "set anklebiter toggle",
+                    "set stormring toggle",
                     "capture 28 CapturedBase",
                     "arenas",
                     "status",

@@ -1,6 +1,6 @@
-# Valheim Prop Hunt (`v1.2.0`)
+# Valheim Prop Hunt (`v1.3.0`)
 
-A crash-safe, Valheim 1.0 multiplayer **Prop Hunt** minigame mod designed for PC Steam friend groups (1–10 players, listen-server and dedicated-server compatible) featuring **6 competitive game modes**, **AI Seeker Bots** (for solo play or small lobbies), a **3-tab `[F4]` Valheim woodpanel**, **Seeker `[R]` Echo Recon Pulse**, **Booby-Trap Decoys**, **Possess Prop** swap-in-place mutator, **4 Seeker weapon archetypes + tactical utilities**, **6 sky-arena weather presets**, **1-click rule presets**, and **crash-safe inventory + character snapshots**.
+A crash-safe, Valheim 1.0 multiplayer **Prop Hunt** minigame mod designed for PC Steam friend groups (1–10 players, listen-server and dedicated-server compatible) featuring **8 competitive game modes + 2 solo practice modes (10 total)**, **8 built-in sky arenas**, **AI Seeker & AI Hider Bots** (for solo or co-op play), **Hunter Revenge** (`[K]` Small-prop Ankle-Biter Tackle), **Odin's Storm** shrinking storm ring, a **3-tab `[F4]` Valheim woodpanel**, **Seeker `[R]` Echo Recon Pulse**, **Booby-Trap Decoys**, **Possess Prop** swap-in-place mutator, **4 Seeker weapon archetypes + tactical utilities**, **6 sky-arena weather presets**, **1-click rule presets**, and **crash-safe inventory + character snapshots**.
 
 ## Documentation & Engineering Specs
 - **[PLAN.md](PLAN.md)** — Full architecture, `.csproj` & CI setup, network ZDO/RPC protocol, 45-prop whitelist, Valheim 1.0 Harmony signatures, sky arena blueprint spec, and playtest checklist.
@@ -12,23 +12,20 @@ A crash-safe, Valheim 1.0 multiplayer **Prop Hunt** minigame mod designed for PC
 
 ## Dual-Mod Coexistence with ValheimTTT
 
-`ValheimPropHunt v1.2.0` and `ValheimTTT v3.1.0` can be installed side-by-side in the **same r2modman/Gale profile or dedicated server** with zero DLL swapping:
+`ValheimPropHunt v1.3.0` and `ValheimTTT v3.1.0` can be installed side-by-side in the **same r2modman/Gale profile or dedicated server** with zero DLL swapping:
 - **Disjoint Sky Arenas**: Prop Hunt builds at **`(4096, 5600, 4096)`** while ValheimTTT builds at **`(-4096, 5600, -4096)`**.
-- **Zero Hotkey Collisions**: Prop Hunt uses **`F4`** (Menu), **`F3`** (Scoreboard), **`G`/`Q`/`E`/`F`/`T`/`X`/`C`/`R`**; ValheimTTT uses **`F6`** (Host Wizard), **`F1`** (Role Guide), **`M`** (Buy Menu), **`Y`** (Radio), **`Z`** (Callouts), **`V`/`B`/`H`/`J`/`I`**.
+- **Zero Hotkey Collisions (11 Prop Hunt Defaults)**: Prop Hunt uses **`F4`** (Menu), **`F3`** (Scoreboard), **`G`/`Q`/`E`/`F`/`T`/`X`/`C`/`R`/`K`** (`TackleKey = K` is explicitly de-conflicted from ValheimTTT's `V` Proximity PTT); ValheimTTT uses **`F6`** (Host Wizard), **`F1`** (Role Guide), **`M`** (Buy Menu), **`Y`** (Radio), **`Z`** (Callouts), **`V`/`B`/`H`/`J`/`I`**.
 - **Cross-Mod Session Guard**: Prop Hunt stays completely dormant until started via **`[F4]`** or `/ph start`, refuses to launch if a TTT session is currently active, and leaves non-participating survival players 100% untouched.
 
 ---
 
-## What's New in `v1.2.0`
+## What's New in `v1.3.0`
 
-- **3-Tab `[F4]` Valheim Woodpanel**: Redesigned lobby & admin UI with **`[1] Play & Loadout`**, **`[2] Rules & Mutators`**, and **`[3] Guide & Controls`**, instant `[1]`/`[2]`/`[3]` keyboard tab switching, and dynamic mode/preset descriptions.
-- **AI Seeker Bots & Solo Play**: Add `0–4` patrolling AI Seeker bots via `/ph bots <0-4>` (or in `[F4] -> Rules`), enjoy an **automatic solo AI Seeker opponent** when starting solo, and play the upgraded **fleeing-mimic Arcade Target Hunt** (`/ph practice seeker`) with **`S` / `A` / `B` / `C` rank grading**.
-- **Seeker `[R]` Echo Recon Pulse**: Active sonar scan (`20s` default CD, configurable via `echocd`) reporting hot/cold proximity (`<8m` Very Close, `8–18m` Nearby, `>18m` Clear) while alerting grazed Hiders within `12m`.
-- **Booby-Trap Decoys (`[X]`)**: Seekers who strike a Hider's decoy clone trigger a shriek and brief slow (`0.75x` speed; toggleable via `boobydecoys`).
-- **Possess Prop Mutator**: Optional `possess` (`PossessPropMode`) rule where Hiders swap into and remove the sampled arena prop in place instead of cloning a duplicate.
-- **Tiny Daredevil & `Pts` Scoreboard Column**: Tier-weighted `SurvivalScore` (`Small 1.50x`, `Large 1.25x`, `Medium 1.00x` pts/sec) displayed live in the `[F3]` scoreboard's **`Pts`** column and awarded as *Tiny Daredevil* at round end.
-- **Cumulative `TagSwap` Hold Time**: Tracks total time spent holding a Hider disguise across swaps for fairer scoring and tiebreaks.
-- **Late-Joiner `/ph spectate` & Survival Isolation**: Friends joining mid-round remain 100% isolated in the normal survival world with zero forced teleports or gear overrides, and can opt in as a live Spectator anytime via **`/ph spectate`**.
+- **Hunter Revenge Mode & Ankle-Biter Tackle (`[K]`)**: New **`HunterRevenge`** (*Hunter Revenge*) mode plus the synced `AnkleBiterEnabled` mutator (`AnkleBiterCooldownSeconds = 14s`, `AnkleBiterStunSeconds = 1.5s`; enabled by default in `PartyChaos` and `TinyTerror` presets, off in `Classic`). Small-prop Hiders lunge forward with **`[K]`** to trip Seekers (`0.20x` slow stun + knockback), earning the *Ankle Breaker* end-of-round accolade.
+- **AI Hider Bots (`0–6`)**: Configure `BotHiderCount` (`0–6`) via **`/ph hiderbots <0-6>`** or the **`[F4]`** host lobby selector to hunt disguised AI Hider Bots solo or in co-op — bots taunt, pop smoke, flee when threatened, and swap disguises.
+- **Shrinking Odin's Storm Ring (`StormRoyale`)**: New **`StormRoyale`** (*Odin's Storm*) mode plus the synced `OdinStormRingEnabled` mutator (`OdinStormStartSeconds = 90s`, `OdinStormMinRadiusMeters = 7.5m`, `OdinStormDps = 6 DPS`) featuring a visible closing storm boundary in the sky arena, live HUD ring radius/distance indicators, and periodic storm DPS outside the safe ring.
+- **3 New Built-In Sky Arenas (8 Total)**: Added **`AshlandsCitadel`**, **`MistlandsLibrary`**, and **`SunkenCryptCourtyard`** alongside `TavernCourtyard`, `BlackForestOutpost`, `VikingMeadhall`, `MountainKeep`, and `DvergrDockyard`.
+- **Verified Valheim 1.0 Release**: Sync protocol v7, `0` build errors, and **`364 / 364`** passing xUnit + `Mono.Cecil` static Valheim 1.0 audit tests.
 
 ---
 
@@ -46,12 +43,12 @@ Recommended for Windows friend groups (PowerShell 5.1+ or PowerShell 7):
 
 # Or target a specific profile / local release archive:
 .\scripts\install-windows.ps1 -ProfilePath "$env:APPDATA\r2modmanPlus-local\Valheim\profiles\PropHunt"
-.\scripts\install-windows.ps1 -ZipPath ".\dist\ValheimPropHunt-1.2.0.zip" -DryRun
+.\scripts\install-windows.ps1 -ZipPath ".\dist\ValheimPropHunt-1.3.0.zip" -DryRun
 ```
 
 **Sharing a local/GitHub mod setup with friends in r2modman / Gale:**
 1. Create a fresh Valheim profile with dependencies `denikson-BepInExPack_Valheim` (`5.4.2360+`) and `ValheimModding-Jotunn` (`2.30.3+`).
-2. Import `dist/ValheimPropHunt-1.2.0.zip` (**Settings -> Import local mod**) or run `scripts/install-windows.ps1`.
+2. Import `dist/ValheimPropHunt-1.3.0.zip` (**Settings -> Import local mod**) or run `scripts/install-windows.ps1`.
 3. **Important:** Thunderstore profile codes do **not** include locally imported zips! Export a **`.r2z` profile file** (**Settings -> Export profile as a file**) and have friends import that `.r2z` file in 1 click — OR have everyone run `scripts/install-windows.ps1` so everyone stays on the exact same minor version (`EveryoneMustHaveMod`).
 
 ### 2. macOS Non-Destructive Modded Launch Harness
@@ -90,16 +87,18 @@ bash scripts/launch-macos-modded.sh
 
 ---
 
-## Game Modes (6 Competitive + 2 Solo Practice)
+## Game Modes (8 Competitive + 2 Solo Practice — 10 Total)
 
 Switch modes in **`F4` -> `[1] Play & Loadout`** or via `/ph mode <name>`:
-1. **Standard** — Classic Prop Hunt (`Small 60 HP`, `Medium 100 HP`, `Large 150 HP`, proportional mid-hunt swaps, Final-30s Overdrive). Supports optional AI Seeker Bots (`/ph bots <0-4>`), including an automatic solo AI Seeker when starting alone.
+1. **Standard** — Classic Prop Hunt (`Small 60 HP`, `Medium 100 HP`, `Large 150 HP`, proportional mid-hunt swaps, Final-30s Overdrive). Supports optional AI Seeker Bots (`/ph bots <0-4>`) and AI Hider Bots (`/ph hiderbots <0-6>`), including an automatic solo AI Seeker when starting alone.
 2. **Infected** — Starts with 1 Alpha Seeker; eliminated Hiders convert into Seekers after `3s` and add **`+15s`** to the hunt clock (capped at `ActiveHuntSeconds`).
 3. **Prop Roulette** — Manual `[G]` swapping is disabled during Active Hunt; every `30s` (configurable `roulettesec`) all alive Hiders automatically morph into a random fitting prop with a 5-second countdown warning.
 4. **Doppelganger** — Spawns `15` extra arena-themed mimic props (`mimics`) that emit fake 3D taunts every `15s` and bait Seekers for whiff damage; Hiders recharge `+1` Decoy Clone every `25s`.
 5. **Tag Swap** — Zero Spectator downtime! Starts with 1 "It" Seeker; tagging a Hider immediately swaps roles (former Seeker warps to Hider spawn disguised; tagged Hider becomes the new Seeker after `3s`). Tracks **cumulative Hider disguise hold time** across swaps; whoever holds a Hider disguise at `0:00` wins!
 6. **Freeze Tag** — Downed Hiders are **petrified in place** at `1 HP` (damage-immune) instead of eliminated. Any unfrozen Hider standing within `3m` for `2s` rescues them with `50% HP` + a `1.5s` speed burst (earning the *Team Savior* award)! Seekers win by petrifying all Hiders simultaneously.
-7. **Solo Practice**:
+7. **Hunter Revenge (`HunterRevenge`)** — Small-prop Hiders unlock **`[K]` Ankle-Biter Tackle** (`14s` default CD, `1.5s` stun) to lunge into Seekers, inflicting a `0.20x` slow stun + knockback and earning the *Ankle Breaker* end-of-round accolade. Also available as a synced mutator (`AnkleBiterEnabled`) across any mode.
+8. **Odin's Storm (`StormRoyale`)** — A visible closing storm boundary contracts across the sky arena during the late hunt (`90s` start, `7.5m` min radius, `6 DPS` outside safe ring) with live HUD ring distance/radius indicators, forcing Hiders and Seekers inward. Also available as a synced mutator (`OdinStormRingEnabled`) across any mode.
+9. **Solo Practice (`PracticeHider` & `PracticeSeeker`)**:
    - `/ph practice hider` — Sandbox prop testing (disguises, rotation, locking, escapes).
    - `/ph practice seeker` — **Arcade Target Hunt** against fleeing mimic decoys with live accuracy/time tracking and **`S` / `A` / `B` / `C` rank grading**!
 
@@ -128,13 +127,13 @@ During `PreHide` (even while blindfolded via **`1`–`4`**) or anytime in **`F4`
 
 Apply via **`F4`** or `/ph preset <name>` (exact values from `PropCatalog.cs`):
 
-| Preset | Weather | Pre-Hide / Hunt | Prop HP (S / M / L) | Whiff (Air) | Swaps (CD) | Decoy / Smoke (Booby-Trap) | Auto-Taunt / Heal | Seeker Spd / Echo CD | Hider Jump / Sprint |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **`classic`** | `ClearNoon` | `35s` / `240s` | `60 / 100 / 150` | `-5 HP` (Off) | Unlimited (`2s`) | `1` / `1` (On) | `60s` / `+8 HP` | `1.07x` / `20s` | On / On |
-| **`partychaos`** | `GoldenSunset` | `25s` / `180s` | `70 / 110 / 160` | `-3 HP` (Off) | Unlimited (`1s`) | `3` / `3` (On) | `35s` / `+12 HP` | `1.12x` / `15s` | On / On |
-| **`hardcore`** | `MistyFog` | `30s` / `210s` | `45 / 85 / 130` | `-12 HP` (**On**) | `1` (`5s`) | `0` / `0` (Off) | `45s` / `0 HP` | `1.05x` / `Off` | **Off** / On |
-| **`nighthunt`** | `MidnightTorchlight` | `40s` / `240s` | `60 / 100 / 150` | `-6 HP` (Off) | `3` (`3s`) | `1` / `2` (On) | `45s` / `+8 HP` | `1.08x` / `18s` | On / On |
-| **`tinyterror`** | `ClearNoon` (`SmallOnly`) | `30s` / `180s` | `50 / 80 / 120` | `-4 HP` (Off) | `2` (`1.5s`) | `2` / `1` (On) | `30s` / `+5 HP` | `1.12x` / `15s` | On / On |
+| Preset | Weather | Pre-Hide / Hunt | Prop HP (S / M / L) | Whiff (Air) | Swaps (CD) | Decoy / Smoke (Booby-Trap) | Auto-Taunt / Heal | Seeker Spd / Echo CD | Ankle-Biter | Hider Jump / Sprint |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **`classic`** | `ClearNoon` | `35s` / `240s` | `60 / 100 / 150` | `-5 HP` (Off) | Unlimited (`2s`) | `1` / `1` (On) | `60s` / `+8 HP` | `1.07x` / `20s` | Off | On / On |
+| **`partychaos`** | `GoldenSunset` | `25s` / `180s` | `70 / 110 / 160` | `-3 HP` (Off) | Unlimited (`1s`) | `3` / `3` (On) | `35s` / `+12 HP` | `1.12x` / `15s` | **On** | On / On |
+| **`hardcore`** | `MistyFog` | `30s` / `210s` | `45 / 85 / 130` | `-12 HP` (**On**) | `1` (`5s`) | `0` / `0` (Off) | `45s` / `0 HP` | `1.05x` / `Off` | Off | **Off** / On |
+| **`nighthunt`** | `MidnightTorchlight` | `40s` / `240s` | `60 / 100 / 150` | `-6 HP` (Off) | `3` (`3s`) | `1` / `2` (On) | `45s` / `+8 HP` | `1.08x` / `18s` | Off | On / On |
+| **`tinyterror`** | `ClearNoon` (`SmallOnly`) | `30s` / `180s` | `50 / 80 / 120` | `-4 HP` (Off) | `2` (`1.5s`) | `2` / `1` (On) | `30s` / `+5 HP` | `1.12x` / `15s` | **On** | On / On |
 
 **6 Weather Presets** (`/ph set weather <name>`): `ClearNoon`, `GoldenSunset`, `MidnightTorchlight`, `MistyFog`, `Thunderstorm`, `Blizzard`.
 
@@ -143,20 +142,21 @@ Apply via **`F4`** or `/ph preset <name>` (exact values from `PropCatalog.cs`):
 ## Commands & Controls
 
 - `/ph menu` / **`F4`** — 3-tab Valheim woodpanel (`[1] Play & Loadout`, `[2] Rules & Mutators`, `[3] Guide & Controls` — switch tabs live with `1`/`2`/`3`).
-- `/ph start [arena|random]` — Launches the configured competitive mode across 5 built-in arenas (`TavernCourtyard`, `BlackForestOutpost`, `VikingMeadhall`, `MountainKeep`, `DvergrDockyard`) or custom captured bases.
+- `/ph start [arena|random]` — Launches the configured competitive mode across **8 built-in sky arenas** (`TavernCourtyard`, `BlackForestOutpost`, `VikingMeadhall`, `MountainKeep`, `DvergrDockyard`, `AshlandsCitadel`, `MistlandsLibrary`, `SunkenCryptCourtyard`) or custom captured bases.
 - `/ph bots <0-4>` — Configures patrolling AI Seeker bots (`0` disables; solo starts automatically spawn 1 AI Seeker).
+- `/ph hiderbots <0-6>` — Configures disguised AI Hider bots (`0` disables; bots taunt, pop smoke, flee, and swap disguises for solo or co-op Seeker hunts).
 - `/ph spectate` — Opts a late-joining survival player into the active round as a Spectator.
 - `/ph practice <hider|seeker> [arena]` — Solo Hider sandbox or fleeing-mimic Arcade Target Hunt with S/A/B/C grading.
-- `/ph mode <standard|infected|proproulette|doppelganger|tagswap|freezetag>` — Switches competitive mode.
+- `/ph mode <standard|infected|proproulette|doppelganger|tagswap|freezetag|hunterrevenge|stormroyale>` — Switches competitive mode.
 - `/ph preset <classic|partychaos|hardcore|nighthunt|tinyterror>` — Applies a 1-click rule preset.
 - `/ph kit <1-4|scout|warden|breaker|sweeper|frost|harpoon>` — Selects your Seeker weapon kit or tactical utility.
-- `/ph set <key> <value>` — Live-updates synced server rules (`weather`, `seekers`, `tierfilter`, `maxswaps`, `hiderjump`, `hidersprint`, `loadoutmode`, `roulettesec`, `mimics`, `possess`, `boobydecoys`, `echocd`, `bots`, `huntsec`, `autotaunt`, `whiff`, `airwhiff`, `autochain`, etc.).
+- `/ph set <key> <value>` — Live-updates synced server rules (`weather`, `seekers`, `tierfilter`, `maxswaps`, `hiderjump`, `hidersprint`, `loadoutmode`, `roulettesec`, `mimics`, `possess`, `boobydecoys`, `echocd`, `bots`, `hiderbots`, `anklebiter`, `anklebitercd`, `anklebiterstun`, `stormring`, `stormstart`, `stormradius`, `stormdps`, `huntsec`, `autotaunt`, `whiff`, `airwhiff`, `autochain`, etc.).
 - `/ph reload` — Reloads `com.nharder.valheimprophunt.cfg` on the server and syncs all clients.
 - `/ph capture [radius] <ArenaName> [--save-only]` — Captures a nearby player base into a sky-safe `.blueprint`.
 - `/ph vote <1-4>`, `/ph stop`, `/ph arenas`, `/ph status`, `/ph taunt`, `/ph audit`.
 
-**Controls:**
-- **Hiders**: **`G`** copy/possess prop (`8m`), **`Q`/`E`** rotate `±15°` (`Shift` smooth), **`F`** lock position, **`T`** 3D taunt (`+8 HP` & `+15%` burst), **`X`** Booby-Trap Decoy Clone, **`C`** Smoke Puff, **`F3`** scoreboard (`Pts` & stats), **`F4`** menu.
+**Controls (11 Default Hotkeys — Zero ValheimTTT Overlap):**
+- **Hiders**: **`G`** copy/possess prop (`8m`), **`Q`/`E`** rotate `±15°` (`Shift` smooth), **`F`** lock position, **`T`** 3D taunt (`+8 HP` & `+15%` burst), **`X`** Booby-Trap Decoy Clone, **`C`** Smoke Puff, **`K`** Ankle-Biter Tackle (Small props in `HunterRevenge` or when `AnkleBiterEnabled`), **`F3`** scoreboard (`Pts` & stats), **`F4`** menu.
 - **Seekers**: **`1`–`4`** hot-swap weapon kit during `PreHide` blindfold, **`LMB`/`MMB`** melee & utility attacks, **`R`** Echo Recon Pulse, **`F3`** scoreboard, **`F4`** menu.
 - **Spectators**: **`LMB`/`RMB`** cycle third-person follow-cam, **`WASD` + `Space`/`Ctrl`/`Shift`** free-fly.
 

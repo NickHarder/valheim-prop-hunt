@@ -10,6 +10,7 @@ using ValheimPropHunt.Camera;
 using ValheimPropHunt.Combat;
 using ValheimPropHunt.Config;
 using ValheimPropHunt.Core;
+using ValheimPropHunt.Disguise;
 using ValheimPropHunt.Match;
 
 namespace ValheimPropHunt.UI
@@ -72,6 +73,8 @@ namespace ValheimPropHunt.UI
         private static string _cachedSmokeKeyLabel;
         private static KeyCode _cachedReconKey = KeyCode.None;
         private static string _cachedReconKeyLabel;
+        private static KeyCode _cachedTackleKey = KeyCode.None;
+        private static string _cachedTackleKeyLabel;
         private static KeyCode _cachedMenuKey = KeyCode.None;
         private static string _cachedMenuKeyLabel;
         private static KeyCode _cachedScoreboardKey = KeyCode.None;
@@ -94,6 +97,10 @@ namespace ValheimPropHunt.UI
         private static int _lastTopBarCountC = -1;
         private static bool _lastTopBarOverdrive;
         private static int _lastTopBarRouletteWarnSec = -1;
+        private static bool _lastTopBarStormActive;
+        private static bool _lastTopBarStormOutside;
+        private static int _lastTopBarStormRadiusMeters = -1;
+        private static int _lastTopBarStormDps = -1;
 
         private static int _lastHintKind;
         private static PropHuntPhase _lastHintPhase = (PropHuntPhase)(-1);
@@ -107,6 +114,9 @@ namespace ValheimPropHunt.UI
         private static int _lastHintTauntSec = -1;
         private static int _lastHintDecoyCharges = -1;
         private static int _lastHintSmokeCharges = -1;
+        private static bool _lastHintAnkleBiter;
+        private static int _lastHintAnkleBiterSec = -1;
+        private static KeyCode _lastHintTackleKey = KeyCode.None;
         private static SeekerLoadoutClass _lastHintSeekerLoadout = (SeekerLoadoutClass)(-1);
         private static SeekerUtilityType _lastHintSeekerUtility = (SeekerUtilityType)(-1);
         private static int _lastHintUtilityCdSec = -1;
@@ -137,6 +147,7 @@ namespace ValheimPropHunt.UI
         private static PropHuntPhase _lastCountdownPhase = PropHuntPhase.Lobby;
         private static int _lastCountdownWholeSec = -1;
         private static bool _overdriveNotifiedThisRound;
+        private static float _nextStormOutsideAlertTime;
 
         public struct ScoreboardEntry
         {
@@ -348,8 +359,45 @@ namespace ValheimPropHunt.UI
                     ? Mathf.Max(1, Mathf.CeilToInt(PropHuntState.PropRouletteNextMorphSec))
                     : 0;
 
+                bool stormActive = PropHuntState.IsStormRingActive && phase == PropHuntPhase.ActiveHunt;
+                bool stormOutside = false;
+                int stormRadiusMeters = 0;
+                int stormDps = Mathf.Max(1, Mathf.RoundToInt(PropHuntConfig.EffectiveOdinStormDps));
+                if (stormActive)
+                {
+                    float stormRadius = Mathf.Max(0f, PropHuntState.StormRingRadius);
+                    stormRadiusMeters = Mathf.Max(0, Mathf.RoundToInt(stormRadius));
+                    if (local != null)
+                    {
+                        Vector3 stormDelta = local.transform.position - PropHuntState.StormRingCenter;
+                        stormDelta.y = 0f;
+                        stormOutside = stormDelta.magnitude > stormRadius;
+                    }
+
+                    if (stormOutside &&
+                        local != null &&
+                        localRole == PlayerRole.Hider &&
+                        PropHuntState.IsAlive(local) &&
+                        !PropHuntState.IsPlayerPetrified(local))
+                    {
+                        if (Time.unscaledTime >= _nextStormOutsideAlertTime)
+                        {
+                            _nextStormOutsideAlertTime = Time.unscaledTime + 3.5f;
+                            ShowCenterNotification($"OUTSIDE STORM RING (-{stormDps} HP/s) — MOVE TO CENTER!");
+                        }
+                    }
+                    else
+                    {
+                        _nextStormOutsideAlertTime = 0f;
+                    }
+                }
+                else
+                {
+                    _nextStormOutsideAlertTime = 0f;
+                }
+
                 Color targetTopBarColor;
-                if (isOverdrive || (phase == PropHuntPhase.ActiveHunt && wholeSec >= 1 && wholeSec <= 10))
+                if (stormOutside || isOverdrive || (phase == PropHuntPhase.ActiveHunt && wholeSec >= 1 && wholeSec <= 10))
                 {
                     targetTopBarColor = ActiveHuntCountdownColor;
                 }
@@ -381,6 +429,10 @@ namespace ValheimPropHunt.UI
                     _lastTopBarCountC != countC ||
                     _lastTopBarOverdrive != isOverdrive ||
                     _lastTopBarRouletteWarnSec != rouletteWarnSec ||
+                    _lastTopBarStormActive != stormActive ||
+                    _lastTopBarStormOutside != stormOutside ||
+                    _lastTopBarStormRadiusMeters != stormRadiusMeters ||
+                    _lastTopBarStormDps != stormDps ||
                     !string.Equals(_lastTopBarArena, arenaName, StringComparison.Ordinal))
                 {
                     _lastTopBarPhase = phase;
@@ -393,8 +445,28 @@ namespace ValheimPropHunt.UI
                     _lastTopBarCountC = countC;
                     _lastTopBarOverdrive = isOverdrive;
                     _lastTopBarRouletteWarnSec = rouletteWarnSec;
+                    _lastTopBarStormActive = stormActive;
+                    _lastTopBarStormOutside = stormOutside;
+                    _lastTopBarStormRadiusMeters = stormRadiusMeters;
+                    _lastTopBarStormDps = stormDps;
 
                     TopBarSb.Clear();
+                    if (stormActive)
+                    {
+                        if (stormOutside)
+                        {
+                            TopBarSb.Append("OUTSIDE STORM RING (-");
+                            TopBarSb.Append(stormDps);
+                            TopBarSb.Append(" HP/s) — MOVE TO CENTER!   |   ");
+                        }
+                        else
+                        {
+                            TopBarSb.Append("ODIN STORM: SAFE (");
+                            TopBarSb.Append(stormRadiusMeters);
+                            TopBarSb.Append("m)   |   ");
+                        }
+                    }
+
                     if (isOverdrive)
                     {
                         TopBarSb.Append("OVERDRIVE!   |   ");
@@ -490,12 +562,23 @@ namespace ValheimPropHunt.UI
                     KeyCode tauntKey = PropHuntConfig.TauntKey != null ? PropHuntConfig.TauntKey.Value : KeyCode.T;
                     KeyCode decoyKey = PropHuntConfig.DecoyDropKey != null ? PropHuntConfig.DecoyDropKey.Value : KeyCode.X;
                     KeyCode smokeKey = PropHuntConfig.SmokePuffKey != null ? PropHuntConfig.SmokePuffKey.Value : KeyCode.C;
+                    KeyCode tackleKey = PropHuntConfig.TackleKey != null ? PropHuntConfig.TackleKey.Value : KeyCode.K;
 
                     float cd = TauntAudioManager.CooldownRemaining;
                     int tauntSec = cd > 0.05f ? Mathf.CeilToInt(cd) : 0;
                     int decoyCharges = Math.Max(0, PropHuntState.LocalDecoyCharges);
                     int smokeCharges = Math.Max(0, PropHuntState.LocalSmokeCharges);
                     bool isLocked = PropHuntState.IsPositionLocked(local);
+
+                    int localDisguiseHash = PropHuntState.GetDisguiseHash(local);
+                    bool isSmallProp = localDisguiseHash != 0 &&
+                                       PropWhitelist.TryGetEntry(localDisguiseHash, out PropWhitelistEntry localPropEntry) &&
+                                       localPropEntry.Tier == PropSizeTier.Small;
+                    bool showAnkleBiter = phase == PropHuntPhase.ActiveHunt &&
+                                          isSmallProp &&
+                                          HiderAbilityController.IsAnkleBiterActiveNow();
+                    float ankleCd = showAnkleBiter ? HiderAbilityController.GetAnkleBiterCooldownRemaining() : 0f;
+                    int ankleCdSec = ankleCd > 0.05f ? Mathf.CeilToInt(ankleCd) : 0;
 
                     int morphSec = (mode == MatchMode.PropRoulette && phase == PropHuntPhase.ActiveHunt)
                         ? Mathf.Max(0, Mathf.CeilToInt(PropHuntState.PropRouletteNextMorphSec))
@@ -516,6 +599,9 @@ namespace ValheimPropHunt.UI
                         _lastHintTauntSec != tauntSec ||
                         _lastHintDecoyCharges != decoyCharges ||
                         _lastHintSmokeCharges != smokeCharges ||
+                        _lastHintAnkleBiter != showAnkleBiter ||
+                        _lastHintAnkleBiterSec != ankleCdSec ||
+                        _lastHintTackleKey != tackleKey ||
                         _lastHintDisguiseKey != disguiseKey ||
                         _lastHintRotLeftKey != rotLeftKey ||
                         _lastHintRotRightKey != rotRightKey ||
@@ -537,6 +623,9 @@ namespace ValheimPropHunt.UI
                         _lastHintTauntSec = tauntSec;
                         _lastHintDecoyCharges = decoyCharges;
                         _lastHintSmokeCharges = smokeCharges;
+                        _lastHintAnkleBiter = showAnkleBiter;
+                        _lastHintAnkleBiterSec = ankleCdSec;
+                        _lastHintTackleKey = tackleKey;
                         _lastHintDisguiseKey = disguiseKey;
                         _lastHintRotLeftKey = rotLeftKey;
                         _lastHintRotRightKey = rotRightKey;
@@ -619,7 +708,28 @@ namespace ValheimPropHunt.UI
                             ControlsHintSb.Append(smokeStr);
                             ControlsHintSb.Append("] Smoke (");
                             ControlsHintSb.Append(smokeCharges);
-                            ControlsHintSb.Append(")  [");
+                            ControlsHintSb.Append(')');
+
+                            if (showAnkleBiter)
+                            {
+                                string tackleStr = GetCachedKeyLabel(ref _cachedTackleKey, ref _cachedTackleKeyLabel, tackleKey);
+                                ControlsHintSb.Append("  [");
+                                ControlsHintSb.Append(tackleStr);
+                                ControlsHintSb.Append("] Ankle-Biter (");
+                                if (ankleCdSec > 0)
+                                {
+                                    ControlsHintSb.Append(ankleCdSec);
+                                    ControlsHintSb.Append('s');
+                                }
+                                else
+                                {
+                                    ControlsHintSb.Append("Ready");
+                                }
+
+                                ControlsHintSb.Append(')');
+                            }
+
+                            ControlsHintSb.Append("  [");
                             ControlsHintSb.Append(menuStr);
                             ControlsHintSb.Append("] Menu");
 
@@ -1062,6 +1172,10 @@ namespace ValheimPropHunt.UI
             _lastTopBarCountC = -1;
             _lastTopBarOverdrive = false;
             _lastTopBarRouletteWarnSec = -1;
+            _lastTopBarStormActive = false;
+            _lastTopBarStormOutside = false;
+            _lastTopBarStormRadiusMeters = -1;
+            _lastTopBarStormDps = -1;
 
             _lastHintKind = 0;
             _lastHintPhase = (PropHuntPhase)(-1);
@@ -1075,6 +1189,9 @@ namespace ValheimPropHunt.UI
             _lastHintTauntSec = -1;
             _lastHintDecoyCharges = -1;
             _lastHintSmokeCharges = -1;
+            _lastHintAnkleBiter = false;
+            _lastHintAnkleBiterSec = -1;
+            _lastHintTackleKey = KeyCode.None;
             _lastHintSeekerLoadout = (SeekerLoadoutClass)(-1);
             _lastHintSeekerUtility = (SeekerUtilityType)(-1);
             _lastHintUtilityCdSec = -1;
@@ -1101,6 +1218,7 @@ namespace ValheimPropHunt.UI
             _lastCountdownPhase = PropHuntPhase.Lobby;
             _lastCountdownWholeSec = -1;
             _overdriveNotifiedThisRound = false;
+            _nextStormOutsideAlertTime = 0f;
         }
 
         private static bool IsTextInputBlocking()

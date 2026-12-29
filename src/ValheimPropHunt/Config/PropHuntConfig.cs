@@ -9,7 +9,7 @@ namespace ValheimPropHunt.Config
 {
     public static class PropHuntConfig
     {
-        public const byte ConfigSyncProtocolVersion = 6;
+        public const byte ConfigSyncProtocolVersion = 7;
         private const byte SyncProtocolVersion = ConfigSyncProtocolVersion;
         private const double DiskReloadDebounceSeconds = 0.5;
         private const double SelfWriteIgnoreMilliseconds = 750.0;
@@ -59,6 +59,14 @@ namespace ValheimPropHunt.Config
         public static ConfigEntry<bool> BoobyTrapDecoys { get; private set; }
         public static ConfigEntry<float> SeekerEchoCooldownSeconds { get; private set; }
         public static ConfigEntry<int> BotSeekerCount { get; private set; }
+        public static ConfigEntry<bool> AnkleBiterEnabled { get; private set; }
+        public static ConfigEntry<float> AnkleBiterCooldownSeconds { get; private set; }
+        public static ConfigEntry<float> AnkleBiterStunSeconds { get; private set; }
+        public static ConfigEntry<int> BotHiderCount { get; private set; }
+        public static ConfigEntry<bool> OdinStormRingEnabled { get; private set; }
+        public static ConfigEntry<float> OdinStormStartSeconds { get; private set; }
+        public static ConfigEntry<float> OdinStormMinRadiusMeters { get; private set; }
+        public static ConfigEntry<float> OdinStormDps { get; private set; }
 
         public static ConfigEntry<KeyCode> DisguiseKey { get; private set; }
         public static ConfigEntry<KeyCode> RotateLeftKey { get; private set; }
@@ -67,6 +75,7 @@ namespace ValheimPropHunt.Config
         public static ConfigEntry<KeyCode> TauntKey { get; private set; }
         public static ConfigEntry<KeyCode> DecoyDropKey { get; private set; }
         public static ConfigEntry<KeyCode> SmokePuffKey { get; private set; }
+        public static ConfigEntry<KeyCode> TackleKey { get; private set; }
         public static ConfigEntry<KeyCode> ReconKey { get; private set; }
         public static ConfigEntry<KeyCode> ScoreboardKey { get; private set; }
         public static ConfigEntry<KeyCode> MenuKey { get; private set; }
@@ -132,6 +141,14 @@ namespace ValheimPropHunt.Config
         private static bool _syncBoobyTrapDecoys = true;
         private static float _syncSeekerEchoCooldownSeconds = 20f;
         private static int _syncBotSeekerCount;
+        private static bool _syncAnkleBiterEnabled;
+        private static float _syncAnkleBiterCooldownSeconds = 14f;
+        private static float _syncAnkleBiterStunSeconds = 1.5f;
+        private static int _syncBotHiderCount;
+        private static bool _syncOdinStormRingEnabled;
+        private static float _syncOdinStormStartSeconds = 90f;
+        private static float _syncOdinStormMinRadiusMeters = 7.5f;
+        private static float _syncOdinStormDps = 6f;
 
         public static float EffectivePreHideSeconds =>
             _hasSyncedOverrides ? _syncPreHideSeconds : (PreHideSeconds?.Value ?? 35f);
@@ -330,6 +347,48 @@ namespace ValheimPropHunt.Config
                 0,
                 4);
 
+        public static bool EffectiveAnkleBiterEnabled =>
+            _hasSyncedOverrides ? _syncAnkleBiterEnabled : (AnkleBiterEnabled?.Value ?? false);
+
+        public static float EffectiveAnkleBiterCooldownSeconds =>
+            Mathf.Clamp(
+                _hasSyncedOverrides ? _syncAnkleBiterCooldownSeconds : (AnkleBiterCooldownSeconds?.Value ?? 14f),
+                4f,
+                60f);
+
+        public static float EffectiveAnkleBiterStunSeconds =>
+            Mathf.Clamp(
+                _hasSyncedOverrides ? _syncAnkleBiterStunSeconds : (AnkleBiterStunSeconds?.Value ?? 1.5f),
+                0.5f,
+                4f);
+
+        public static int EffectiveBotHiderCount =>
+            Mathf.Clamp(
+                _hasSyncedOverrides ? _syncBotHiderCount : (BotHiderCount?.Value ?? 0),
+                0,
+                6);
+
+        public static bool EffectiveOdinStormRingEnabled =>
+            _hasSyncedOverrides ? _syncOdinStormRingEnabled : (OdinStormRingEnabled?.Value ?? false);
+
+        public static float EffectiveOdinStormStartSeconds =>
+            Mathf.Clamp(
+                _hasSyncedOverrides ? _syncOdinStormStartSeconds : (OdinStormStartSeconds?.Value ?? 90f),
+                20f,
+                300f);
+
+        public static float EffectiveOdinStormMinRadiusMeters =>
+            Mathf.Clamp(
+                _hasSyncedOverrides ? _syncOdinStormMinRadiusMeters : (OdinStormMinRadiusMeters?.Value ?? 7.5f),
+                4f,
+                20f);
+
+        public static float EffectiveOdinStormDps =>
+            Mathf.Clamp(
+                _hasSyncedOverrides ? _syncOdinStormDps : (OdinStormDps?.Value ?? 6f),
+                1f,
+                30f);
+
         private static ConfigurationManagerAttributes AdminOnlyTag() =>
             new ConfigurationManagerAttributes { IsAdminOnly = true };
 
@@ -516,8 +575,8 @@ namespace ValheimPropHunt.Config
                 "SelectedMatchMode",
                 (int)MatchMode.Standard,
                 new ConfigDescription(
-                    "Competitive game mode (0=Standard, 3=Infected, 4=PropRoulette, 5=Doppelganger, 6=TagSwap, 7=FreezeTag).",
-                    new AcceptableValueRange<int>(0, 7),
+                    "Competitive game mode (0=Standard, 3=Infected, 4=PropRoulette, 5=Doppelganger, 6=TagSwap, 7=FreezeTag, 8=HunterRevenge, 9=StormRoyale).",
+                    new AcceptableValueRange<int>(0, 9),
                     AdminOnlyTag()));
 
             WeatherPreset = config.Bind(
@@ -608,6 +667,51 @@ namespace ValheimPropHunt.Config
                 new ConfigDescription(
                     "Number of AI Bot Seekers spawned to patrol and hunt alongside player Seekers.",
                     new AcceptableValueRange<int>(0, 4),
+                    AdminOnlyTag()));
+
+            BotHiderCount = config.Bind(
+                "Rules",
+                "BotHiderCount",
+                0,
+                new ConfigDescription(
+                    "Number of AI Bot Hiders spawned to disguise and hide alongside player Hiders.",
+                    new AcceptableValueRange<int>(0, 6),
+                    AdminOnlyTag()));
+
+            OdinStormRingEnabled = config.Bind(
+                "Rules",
+                "OdinStormRingEnabled",
+                false,
+                new ConfigDescription(
+                    "If true, Odin's Storm Ring shrinks inward during the late hunt across all modes (always active in StormRoyale).",
+                    null,
+                    AdminOnlyTag()));
+
+            OdinStormStartSeconds = config.Bind(
+                "Rules",
+                "OdinStormStartSeconds",
+                90f,
+                new ConfigDescription(
+                    "Remaining hunt seconds at which Odin's Storm Ring begins shrinking inward.",
+                    new AcceptableValueRange<float>(20f, 300f),
+                    AdminOnlyTag()));
+
+            OdinStormMinRadiusMeters = config.Bind(
+                "Rules",
+                "OdinStormMinRadiusMeters",
+                7.5f,
+                new ConfigDescription(
+                    "Minimum final safe radius (meters) of Odin's Storm Ring when the hunt timer reaches zero.",
+                    new AcceptableValueRange<float>(4f, 20f),
+                    AdminOnlyTag()));
+
+            OdinStormDps = config.Bind(
+                "Rules",
+                "OdinStormDps",
+                6f,
+                new ConfigDescription(
+                    "Damage per second dealt to Hiders caught outside Odin's Storm Ring.",
+                    new AcceptableValueRange<float>(1f, 30f),
                     AdminOnlyTag()));
 
             // Stats & Health Tiers (Server-Authoritative)
@@ -719,6 +823,33 @@ namespace ValheimPropHunt.Config
                     new AcceptableValueRange<float>(0f, 120f),
                     AdminOnlyTag()));
 
+            AnkleBiterEnabled = config.Bind(
+                "Abilities",
+                "AnkleBiterEnabled",
+                false,
+                new ConfigDescription(
+                    "If true, Small-prop Hiders can perform an Ankle-Biter Tackle to stun nearby Seekers (always active in HunterRevenge).",
+                    null,
+                    AdminOnlyTag()));
+
+            AnkleBiterCooldownSeconds = config.Bind(
+                "Abilities",
+                "AnkleBiterCooldownSeconds",
+                14f,
+                new ConfigDescription(
+                    "Cooldown (seconds) between Small-prop Ankle-Biter Tackle attempts.",
+                    new AcceptableValueRange<float>(4f, 60f),
+                    AdminOnlyTag()));
+
+            AnkleBiterStunSeconds = config.Bind(
+                "Abilities",
+                "AnkleBiterStunSeconds",
+                1.5f,
+                new ConfigDescription(
+                    "Stun duration (seconds) inflicted on a Seeker struck by an Ankle-Biter Tackle.",
+                    new AcceptableValueRange<float>(0.5f, 4f),
+                    AdminOnlyTag()));
+
             // Sky Arena (Server-Authoritative)
             ArenaCenterX = config.Bind(
                 "Arena",
@@ -789,6 +920,12 @@ namespace ValheimPropHunt.Config
                 "SmokePuffKey",
                 KeyCode.C,
                 "Key pressed by Hiders to trigger a Smoke Puff escape burst.");
+
+            TackleKey = config.Bind(
+                "Controls",
+                "TackleKey",
+                KeyCode.K,
+                "Hider key to perform a Small-prop Ankle-Biter Tackle during Hunter Revenge or Overdrive.");
 
             ReconKey = config.Bind(
                 "Controls",
@@ -1045,6 +1182,16 @@ namespace ValheimPropHunt.Config
                 {
                     SeekerEchoCooldownSeconds.Value = values.SeekerEchoCooldownSeconds;
                 }
+
+                if (AnkleBiterEnabled != null)
+                {
+                    AnkleBiterEnabled.Value = values.AnkleBiterEnabled;
+                }
+
+                if (OdinStormRingEnabled != null)
+                {
+                    OdinStormRingEnabled.Value = values.OdinStormRingEnabled;
+                }
             }
             finally
             {
@@ -1087,7 +1234,7 @@ namespace ValheimPropHunt.Config
         {
             if (string.IsNullOrWhiteSpace(key))
             {
-                feedback = "Usage: setting <mode|weather|seekers|tierfilter|maxswaps|hiderjump|hidersprint|loadoutmode|roulettesec|mimics|autochain|infected|huntsec|prehidesec|roundendsec|autotaunt|forceautotaunt|whiff|airwhiff|smallhp|mediumhp|largehp|seekerdmg|seekerhp|hitheal|killheal|seekerstam|hiderstam|seekerspeed|decoycharges|smokecharges|disguisecd|tauntcd|tauntheal|climaxsec|overdrivetaunt|overdrivespeed|possess|boobydecoys|echocd|bots|arenax|arenaz|arenay> [value]";
+                feedback = "Usage: setting <mode|weather|seekers|tierfilter|maxswaps|hiderjump|hidersprint|loadoutmode|roulettesec|mimics|autochain|infected|huntsec|prehidesec|roundendsec|autotaunt|forceautotaunt|whiff|airwhiff|smallhp|mediumhp|largehp|seekerdmg|seekerhp|hitheal|killheal|seekerstam|hiderstam|seekerspeed|decoycharges|smokecharges|disguisecd|tauntcd|tauntheal|climaxsec|overdrivetaunt|overdrivespeed|possess|boobydecoys|echocd|bots|hiderbots|anklebiter|anklebitercd|anklebiterstun|stormring|stormstart|stormradius|stormdps|arenax|arenaz|arenay> [value]";
                 return false;
             }
 
@@ -1226,6 +1373,30 @@ namespace ValheimPropHunt.Config
                 case "bots":
                     return TryApplyIntSetting(BotSeekerCount, "BotSeekerCount", normVal, 0, 4, string.Empty, out feedback);
 
+                case "hiderbots":
+                    return TryApplyIntSetting(BotHiderCount, "BotHiderCount", normVal, 0, 6, string.Empty, out feedback);
+
+                case "anklebiter":
+                    return TryApplyBoolSetting(AnkleBiterEnabled, "AnkleBiterEnabled", normVal, out feedback);
+
+                case "anklebitercd":
+                    return TryApplyFloatSetting(AnkleBiterCooldownSeconds, "AnkleBiterCooldownSeconds", normVal, 4f, 60f, "s", out feedback);
+
+                case "anklebiterstun":
+                    return TryApplyFloatSetting(AnkleBiterStunSeconds, "AnkleBiterStunSeconds", normVal, 0.5f, 4f, "s", out feedback);
+
+                case "stormring":
+                    return TryApplyBoolSetting(OdinStormRingEnabled, "OdinStormRingEnabled", normVal, out feedback);
+
+                case "stormstart":
+                    return TryApplyFloatSetting(OdinStormStartSeconds, "OdinStormStartSeconds", normVal, 20f, 300f, "s", out feedback);
+
+                case "stormradius":
+                    return TryApplyFloatSetting(OdinStormMinRadiusMeters, "OdinStormMinRadiusMeters", normVal, 4f, 20f, "m", out feedback);
+
+                case "stormdps":
+                    return TryApplyFloatSetting(OdinStormDps, "OdinStormDps", normVal, 1f, 30f, " DPS", out feedback);
+
                 case "arenax":
                     return TryApplyFloatSetting(ArenaCenterX, "ArenaCenterX", normVal, -9500f, 9500f, "m", out feedback, marksCustom: false);
 
@@ -1236,7 +1407,7 @@ namespace ValheimPropHunt.Config
                     return TryApplyFloatSetting(ArenaAltitudeY, "ArenaAltitudeY", normVal, 5500f, 6500f, "m", out feedback, marksCustom: false);
 
                 default:
-                    feedback = $"Unknown setting '{key}'. Supported: mode, weather, seekers, tierfilter, maxswaps, hiderjump, hidersprint, loadoutmode, roulettesec, mimics, autochain, infected, huntsec, prehidesec, roundendsec, autotaunt, forceautotaunt, whiff, airwhiff, smallhp, mediumhp, largehp, seekerdmg, seekerhp, hitheal, killheal, seekerstam, hiderstam, seekerspeed, decoycharges, smokecharges, disguisecd, tauntcd, tauntheal, climaxsec, overdrivetaunt, overdrivespeed, possess, boobydecoys, echocd, bots, arenax, arenaz, arenay.";
+                    feedback = $"Unknown setting '{key}'. Supported: mode, weather, seekers, tierfilter, maxswaps, hiderjump, hidersprint, loadoutmode, roulettesec, mimics, autochain, infected, huntsec, prehidesec, roundendsec, autotaunt, forceautotaunt, whiff, airwhiff, smallhp, mediumhp, largehp, seekerdmg, seekerhp, hitheal, killheal, seekerstam, hiderstam, seekerspeed, decoycharges, smokecharges, disguisecd, tauntcd, tauntheal, climaxsec, overdrivetaunt, overdrivespeed, possess, boobydecoys, echocd, bots, hiderbots, anklebiter, anklebitercd, anklebiterstun, stormring, stormstart, stormradius, stormdps, arenax, arenaz, arenay.";
                     return false;
             }
         }
@@ -1257,7 +1428,7 @@ namespace ValheimPropHunt.Config
 
             if (!PropCatalog.TryParseCompetitiveMode(rawValue, out MatchMode parsed))
             {
-                feedback = $"Invalid mode '{rawValue}'. Supported: standard, infected, proproulette, doppelganger, tagswap, freezetag.";
+                feedback = $"Invalid mode '{rawValue}'. Supported: standard, infected, proproulette, doppelganger, tagswap, freezetag, hunterrevenge, stormroyale.";
                 return false;
             }
 
@@ -1690,6 +1861,14 @@ namespace ValheimPropHunt.Config
             pkg.Write(BoobyTrapDecoys?.Value ?? true);
             pkg.Write(SeekerEchoCooldownSeconds?.Value ?? 20f);
             pkg.Write(BotSeekerCount?.Value ?? 0);
+            pkg.Write(AnkleBiterEnabled?.Value ?? false);
+            pkg.Write(AnkleBiterCooldownSeconds?.Value ?? 14f);
+            pkg.Write(AnkleBiterStunSeconds?.Value ?? 1.5f);
+            pkg.Write(BotHiderCount?.Value ?? 0);
+            pkg.Write(OdinStormRingEnabled?.Value ?? false);
+            pkg.Write(OdinStormStartSeconds?.Value ?? 90f);
+            pkg.Write(OdinStormMinRadiusMeters?.Value ?? 7.5f);
+            pkg.Write(OdinStormDps?.Value ?? 6f);
             pkg.Write((int)ActiveRulePreset);
         }
 
@@ -1761,6 +1940,14 @@ namespace ValheimPropHunt.Config
             _syncBoobyTrapDecoys = pkg.ReadBool();
             _syncSeekerEchoCooldownSeconds = pkg.ReadSingle();
             _syncBotSeekerCount = pkg.ReadInt();
+            _syncAnkleBiterEnabled = pkg.ReadBool();
+            _syncAnkleBiterCooldownSeconds = pkg.ReadSingle();
+            _syncAnkleBiterStunSeconds = pkg.ReadSingle();
+            _syncBotHiderCount = pkg.ReadInt();
+            _syncOdinStormRingEnabled = pkg.ReadBool();
+            _syncOdinStormStartSeconds = pkg.ReadSingle();
+            _syncOdinStormMinRadiusMeters = pkg.ReadSingle();
+            _syncOdinStormDps = pkg.ReadSingle();
             int rawPreset = pkg.ReadInt();
             ActiveRulePreset = Enum.IsDefined(typeof(RulePreset), rawPreset)
                 ? (RulePreset)rawPreset
@@ -1816,6 +2003,14 @@ namespace ValheimPropHunt.Config
             _syncBoobyTrapDecoys = true;
             _syncSeekerEchoCooldownSeconds = 20f;
             _syncBotSeekerCount = 0;
+            _syncAnkleBiterEnabled = false;
+            _syncAnkleBiterCooldownSeconds = 14f;
+            _syncAnkleBiterStunSeconds = 1.5f;
+            _syncBotHiderCount = 0;
+            _syncOdinStormRingEnabled = false;
+            _syncOdinStormStartSeconds = 90f;
+            _syncOdinStormMinRadiusMeters = 7.5f;
+            _syncOdinStormDps = 6f;
             ActiveRulePreset = _localRulePreset;
             PropHuntState.OverdriveWindowSec = EffectiveFinalClimaxPulseSeconds;
             PropHuntState.AutoChainRounds = EffectiveAutoChainRounds;

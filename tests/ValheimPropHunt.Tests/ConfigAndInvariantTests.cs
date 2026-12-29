@@ -277,7 +277,7 @@ namespace ValheimPropHunt.Tests
             Assert.NotNull(verField);
             string? compiledPluginVer = verField!.Constant as string;
 
-            const string ExpectedVersion = "1.2.0";
+            const string ExpectedVersion = "1.3.0";
             Assert.Equal(ExpectedVersion, pluginVer);
             Assert.Equal(ExpectedVersion, compiledPluginVer);
             Assert.Equal(ExpectedVersion, csprojVer);
