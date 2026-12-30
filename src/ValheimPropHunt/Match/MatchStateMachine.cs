@@ -8011,6 +8011,15 @@ namespace ValheimPropHunt.Match
             PropHuntState.DecoysRemaining = decoysRemaining;
             PropHuntState.DecoysTotal = decoysTotal;
             PropHuntState.IsOpenWorldMatch = nextOpenWorld;
+            if (nextOpenWorld)
+            {
+                PropHuntState.ActiveArenaRadius = Mathf.Max(PropHuntState.ActiveArenaRadius, PropHuntConfig.EffectiveOpenWorldRadius);
+                SkyArenaManager.SyncOpenWorldRunicBoundaryVisual(true, arenaOrigin, PropHuntState.ActiveArenaRadius);
+            }
+            else if (prevOpenWorld)
+            {
+                SkyArenaManager.ClearOpenWorldRunicBoundaryVisual();
+            }
             if (prevOpenWorld != nextOpenWorld || previousPhase != nextPhase)
             {
                 PropWhitelist.Initialize();

@@ -36,6 +36,8 @@ namespace ValheimPropHunt.Config
     {
         private static readonly object SyncLock = new object();
         private static volatile Dictionary<int, PropWhitelistEntry> _entriesSnapshot = new Dictionary<int, PropWhitelistEntry>();
+        private static readonly Dictionary<int, PropWhitelistEntry> _dynamicOpenWorldEntries = new Dictionary<int, PropWhitelistEntry>();
+        private static readonly HashSet<int> _rejectedDynamicHashes = new HashSet<int>();
         private static volatile bool _initialized;
         private static volatile bool _validatedWithZNetScene;
         private static volatile bool _includedNaturalOpenWorld;
@@ -144,6 +146,8 @@ namespace ValheimPropHunt.Config
                 }
 
                 _entriesSnapshot = nextEntries;
+                _dynamicOpenWorldEntries.Clear();
+                _rejectedDynamicHashes.Clear();
                 _validatedWithZNetScene = scene != null;
                 _includedNaturalOpenWorld = includeNaturalOpenWorld;
                 _initialized = true;
@@ -151,14 +155,14 @@ namespace ValheimPropHunt.Config
             }
         }
 
-        private static bool ShouldIncludeNaturalOpenWorldProps()
+        internal static bool ShouldIncludeNaturalOpenWorldProps()
         {
             return PropHuntState.IsInMatch &&
                    (PropHuntState.IsOpenWorldMatch ||
                     GroundedArenaLocator.IsOpenWorldArenaName(PropHuntState.ActiveArenaName));
         }
 
-        private static bool MatchesTierFilter(PropSizeTier tier, PropTierFilter filter)
+        internal static bool MatchesTierFilter(PropSizeTier tier, PropTierFilter filter)
         {
             switch (filter)
             {
@@ -183,7 +187,7 @@ namespace ValheimPropHunt.Config
             return TryGetEntry(prefabHash, out _);
         }
 
-        public static bool TryGetEntry(int prefabHash, out PropWhitelistEntry entry)
+        internal static bool TryGetStaticEntry(int prefabHash, out PropWhitelistEntry entry)
         {
             if (prefabHash == 0)
             {
@@ -194,6 +198,248 @@ namespace ValheimPropHunt.Config
             EnsureInitialized();
             Dictionary<int, PropWhitelistEntry> snapshot = _entriesSnapshot;
             return snapshot.TryGetValue(prefabHash, out entry);
+        }
+
+        public static void RegisterDynamicOpenWorldEntry(PropWhitelistEntry entry)
+        {
+            if (entry == null || entry.PrefabHash == 0 || !ShouldIncludeNaturalOpenWorldProps())
+            {
+                return;
+            }
+
+            EnsureInitialized();
+            lock (SyncLock)
+            {
+                _rejectedDynamicHashes.Remove(entry.PrefabHash);
+                _dynamicOpenWorldEntries[entry.PrefabHash] = entry;
+            }
+        }
+
+        public static bool TryGetEntry(int prefabHash, out PropWhitelistEntry entry)
+        {
+            if (prefabHash == 0)
+            {
+                entry = null;
+                return false;
+            }
+
+            EnsureInitialized();
+            Dictionary<int, PropWhitelistEntry> snapshot = _entriesSnapshot;
+            if (snapshot.TryGetValue(prefabHash, out entry))
+            {
+                return true;
+            }
+
+            if (!ShouldIncludeNaturalOpenWorldProps())
+            {
+                entry = null;
+                return false;
+            }
+
+            lock (SyncLock)
+            {
+                if (_dynamicOpenWorldEntries.TryGetValue(prefabHash, out entry))
+                {
+                    return true;
+                }
+
+                if (_rejectedDynamicHashes.Contains(prefabHash))
+                {
+                    entry = null;
+                    return false;
+                }
+
+                ZNetScene scene = ZNetScene.instance;
+                if (scene != null)
+                {
+                    GameObject prefab = scene.GetPrefab(prefabHash);
+                    if (TryBuildDynamicOpenWorldEntryFromPrefab(prefab, prefabHash, out PropWhitelistEntry dynamicEntry))
+                    {
+                        _dynamicOpenWorldEntries[prefabHash] = dynamicEntry;
+                        entry = dynamicEntry;
+                        return true;
+                    }
+
+                    _rejectedDynamicHashes.Add(prefabHash);
+                }
+            }
+
+            entry = null;
+            return false;
+        }
+
+        private static bool TryBuildDynamicOpenWorldEntryFromPrefab(
+            GameObject prefab,
+            int prefabHash,
+            out PropWhitelistEntry entry)
+        {
+            entry = null;
+            if (prefab == null || prefabHash == 0)
+            {
+                return false;
+            }
+
+            bool isCharacterOrPlayer =
+                prefab.GetComponentInChildren<Player>(true) != null ||
+                prefab.GetComponentInChildren<Character>(true) != null;
+            bool isDoorOrPortal =
+                prefab.GetComponentInChildren<Door>(true) != null ||
+                prefab.GetComponentInChildren<TeleportWorld>(true) != null;
+
+            if (isCharacterOrPlayer || isDoorOrPortal ||
+                prefab.GetComponentInChildren<Bed>(true) != null ||
+                prefab.GetComponentInChildren<Ship>(true) != null ||
+                prefab.GetComponentInChildren<Vagon>(true) != null ||
+                prefab.GetComponentInChildren<TombStone>(true) != null ||
+                prefab.GetComponentInChildren<PrivateArea>(true) != null ||
+                prefab.GetComponentInChildren<MineRock5>(true) != null)
+            {
+                return false;
+            }
+
+            if (!TryMeasurePrefabLocalSize(prefab, out Vector3 size))
+            {
+                return false;
+            }
+
+            float maxAxis = Mathf.Max(size.x, Mathf.Max(size.y, size.z));
+            float minAxis = Mathf.Min(size.x, Mathf.Min(size.y, size.z));
+            if (!PropCatalog.IsSafeDynamicVillagePropNameAndBounds(
+                    prefab.name,
+                    maxAxis,
+                    minAxis,
+                    isCharacterOrPlayer,
+                    isDoorOrPortal))
+            {
+                return false;
+            }
+
+            PropSizeTier tier = PropCatalog.ClassifyDynamicPropTier(maxAxis);
+            if (!MatchesTierFilter(tier, PropHuntConfig.EffectivePropTierFilter))
+            {
+                return false;
+            }
+
+            float radiusHint = Mathf.Clamp(Mathf.Max(size.x, size.z) * 0.45f, 0.28f, 0.55f);
+            float heightHint = Mathf.Clamp(size.y, 0.50f, 1.80f);
+            entry = new PropWhitelistEntry(
+                prefab.name,
+                prefabHash,
+                tier,
+                PropCatalog.GetDefaultTierMaxHp(tier),
+                radiusHint,
+                heightHint);
+            return true;
+        }
+
+        private static bool TryMeasurePrefabLocalSize(GameObject prefab, out Vector3 size)
+        {
+            size = Vector3.zero;
+            if (prefab == null)
+            {
+                return false;
+            }
+
+            bool hasBounds = false;
+            Bounds combined = default;
+            Matrix4x4 rootWorldToLocal = prefab.transform.worldToLocalMatrix;
+
+            MeshFilter[] meshFilters = prefab.GetComponentsInChildren<MeshFilter>(false);
+            for (int i = 0; i < meshFilters.Length; i++)
+            {
+                MeshFilter mf = meshFilters[i];
+                if (mf == null || mf.sharedMesh == null)
+                {
+                    continue;
+                }
+
+                MeshRenderer mr = mf.GetComponent<MeshRenderer>();
+                if (mr == null || !mr.enabled)
+                {
+                    continue;
+                }
+
+                EncapsulateLocalBounds(ref combined, ref hasBounds, mf.sharedMesh.bounds, rootWorldToLocal * mf.transform.localToWorldMatrix);
+            }
+
+            if (!hasBounds)
+            {
+                SkinnedMeshRenderer[] skinned = prefab.GetComponentsInChildren<SkinnedMeshRenderer>(false);
+                for (int i = 0; i < skinned.Length; i++)
+                {
+                    SkinnedMeshRenderer smr = skinned[i];
+                    if (smr == null || smr.sharedMesh == null || !smr.enabled)
+                    {
+                        continue;
+                    }
+
+                    EncapsulateLocalBounds(ref combined, ref hasBounds, smr.sharedMesh.bounds, rootWorldToLocal * smr.transform.localToWorldMatrix);
+                }
+            }
+
+            if (!hasBounds)
+            {
+                Collider[] colliders = prefab.GetComponentsInChildren<Collider>(false);
+                for (int i = 0; i < colliders.Length; i++)
+                {
+                    Collider col = colliders[i];
+                    if (col == null || col.isTrigger)
+                    {
+                        continue;
+                    }
+
+                    Bounds cb = col.bounds;
+                    if (cb.size.sqrMagnitude > 1e-5f)
+                    {
+                        if (!hasBounds)
+                        {
+                            combined = cb;
+                            hasBounds = true;
+                        }
+                        else
+                        {
+                            combined.Encapsulate(cb);
+                        }
+                    }
+                }
+            }
+
+            if (!hasBounds)
+            {
+                return false;
+            }
+
+            size = combined.size;
+            return size.sqrMagnitude > 1e-5f;
+        }
+
+        private static void EncapsulateLocalBounds(ref Bounds combined, ref bool hasBounds, Bounds localBounds, Matrix4x4 matrix)
+        {
+            Vector3 min = localBounds.min;
+            Vector3 max = localBounds.max;
+
+            for (int x = 0; x < 2; x++)
+            {
+                float px = x == 0 ? min.x : max.x;
+                for (int y = 0; y < 2; y++)
+                {
+                    float py = y == 0 ? min.y : max.y;
+                    for (int z = 0; z < 2; z++)
+                    {
+                        float pz = z == 0 ? min.z : max.z;
+                        Vector3 pt = matrix.MultiplyPoint3x4(new Vector3(px, py, pz));
+                        if (!hasBounds)
+                        {
+                            combined = new Bounds(pt, Vector3.zero);
+                            hasBounds = true;
+                        }
+                        else
+                        {
+                            combined.Encapsulate(pt);
+                        }
+                    }
+                }
+            }
         }
 
         public static float GetMaxHp(PropSizeTier tier)

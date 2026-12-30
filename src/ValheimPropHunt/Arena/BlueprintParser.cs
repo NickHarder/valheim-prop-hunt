@@ -1320,6 +1320,24 @@ namespace ValheimPropHunt.Arena
         public bool HasNearbyPrivateArea { get; }
     }
 
+    public readonly struct RunicBoundaryStonePlacement
+    {
+        public RunicBoundaryStonePlacement(int index, float x, float y, float z, float yawDeg)
+        {
+            Index = index;
+            X = x;
+            Y = y;
+            Z = z;
+            YawDeg = yawDeg;
+        }
+
+        public int Index { get; }
+        public float X { get; }
+        public float Y { get; }
+        public float Z { get; }
+        public float YawDeg { get; }
+    }
+
     /// <summary>
     /// Pure-math site scouting, footprint calculation, foundation skirt generation,
     /// bottom-pivot wall compensation, open-world arena recognition, and tag-safe ZDO cleanup rules.
@@ -1327,6 +1345,7 @@ namespace ValheimPropHunt.Arena
     /// </summary>
     public static partial class GroundedArenaLocator
     {
+        public const int RunicBoundaryStoneCount = 16;
         public const string OpenWorldHereName = "OpenWorldHere";
         public const string OpenWorldRealVillageName = "OpenWorldRealVillage";
         public const string OpenWorldMeadowsName = "OpenWorldMeadows";
@@ -2140,6 +2159,64 @@ namespace ValheimPropHunt.Arena
                    lower.Contains("boulder") ||
                    lower.Contains("stone_") ||
                    lower.Contains("heath");
+        }
+
+        /// <summary>
+        /// Computes evenly spaced perimeter positions for the zero-ZDO Runic Boundary Wisp Stones
+        /// around an Open-World venue, snapping each stone's Y to <paramref name="groundHeightSampler"/>
+        /// (falling back to <paramref name="originY"/>) and facing inward toward the arena center.
+        /// </summary>
+        public static List<RunicBoundaryStonePlacement> ComputeRunicBoundaryStoneRing(
+            float originX,
+            float originY,
+            float originZ,
+            float radius,
+            int count = RunicBoundaryStoneCount,
+            Func<float, float, float?> groundHeightSampler = null)
+        {
+            var result = new List<RunicBoundaryStonePlacement>(Math.Max(0, count));
+            if (count <= 0 ||
+                radius <= 0.5f ||
+                float.IsNaN(originX) || float.IsInfinity(originX) ||
+                float.IsNaN(originY) || float.IsInfinity(originY) ||
+                float.IsNaN(originZ) || float.IsInfinity(originZ) ||
+                float.IsNaN(radius) || float.IsInfinity(radius))
+            {
+                return result;
+            }
+
+            double stepRadians = (Math.PI * 2.0) / count;
+            for (int i = 0; i < count; i++)
+            {
+                double angle = i * stepRadians;
+                float x = originX + (float)(Math.Cos(angle) * radius);
+                float z = originZ + (float)(Math.Sin(angle) * radius);
+                float y = originY;
+
+                if (groundHeightSampler != null)
+                {
+                    float? sampled = groundHeightSampler(x, z);
+                    if (sampled.HasValue &&
+                        !float.IsNaN(sampled.Value) &&
+                        !float.IsInfinity(sampled.Value) &&
+                        sampled.Value > -500f)
+                    {
+                        y = sampled.Value;
+                    }
+                }
+
+                float dx = originX - x;
+                float dz = originZ - z;
+                float yawDeg = (float)((Math.Atan2(dx, dz) * 180.0) / Math.PI);
+                if (yawDeg < 0f)
+                {
+                    yawDeg += 360f;
+                }
+
+                result.Add(new RunicBoundaryStonePlacement(i, x, y, z, yawDeg));
+            }
+
+            return result;
         }
 
         private static string NormalizeArenaToken(string raw)

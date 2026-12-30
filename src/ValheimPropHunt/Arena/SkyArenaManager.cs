@@ -188,6 +188,19 @@ namespace ValheimPropHunt.Arena
         private static Material _fermenterFallbackMaterial;
         private static Material _wardBellFallbackMaterial;
 
+        private const float RunicBoundaryLightRange = 7f;
+        private const float RunicBoundaryLightIntensity = 1.4f;
+        private const float RunicBoundaryResnapIntervalSeconds = 1.25f;
+        private static readonly Color RunicBoundaryGlowColor = new Color(0.55f, 0.90f, 0.82f, 1f);
+        private static GameObject _runicBoundaryRoot;
+        private static readonly GameObject[] RunicBoundaryStones = new GameObject[GroundedArenaLocator.RunicBoundaryStoneCount];
+        private static readonly bool[] RunicBoundaryStoneSnapped = new bool[GroundedArenaLocator.RunicBoundaryStoneCount];
+        private static Material _runicBoundaryFallbackMaterial;
+        private static Vector3 _runicBoundaryOrigin;
+        private static float _runicBoundaryRadius;
+        private static bool _runicBoundaryActive;
+        private static float _runicBoundaryNextResnapTime;
+
         public static event Action OnLocalRingWardBell;
 
         public static int ActiveArenaInstanceId => _activeArenaInstanceId;
@@ -975,6 +988,7 @@ namespace ValheimPropHunt.Arena
             PropHuntState.IsOpenWorldMatch = true;
             PropHuntState.ActiveArenaRadius = openRadius;
             PropWhitelist.Initialize();
+            SyncOpenWorldRunicBoundaryVisual(true, origin, openRadius);
 
             Jotunn.Logger.LogInfo(
                 $"[SkyArenaManager] Prepared Open-World arena '{canonicalName}' (tag={_activeArenaInstanceId}, campProps={spawnedCount}, radius={openRadius:0}m) at {origin}.");
@@ -1474,6 +1488,7 @@ namespace ValheimPropHunt.Arena
             ClearOdinRavenVisuals();
             ClearMirageGhostVisuals();
             ClearArenaGadgetVisuals();
+            ClearOpenWorldRunicBoundaryVisual();
             PinnedArenaZdos.Clear();
             PinnedArenaZdoSet.Clear();
             GroundedArenaLocator.RestoreHiddenWorldFoliage(HiddenWorldFoliage);
@@ -1510,6 +1525,7 @@ namespace ValheimPropHunt.Arena
             ClearOdinRavenVisuals();
             ClearMirageGhostVisuals();
             ClearArenaGadgetVisuals();
+            ClearOpenWorldRunicBoundaryVisual();
             GroundedArenaLocator.RestoreHiddenWorldFoliage(HiddenWorldFoliage);
             _activeGroundedFootprint = default;
             _activeGroundedOrigin = Vector3.zero;
@@ -2896,6 +2912,237 @@ namespace ValheimPropHunt.Arena
             }
 
             ClearWardBellVisualOnly();
+            ClearOpenWorldRunicBoundaryVisual();
+        }
+
+        /// <summary>
+        /// Spawns 16 zero-ZDO diegetic Runic Boundary Wisp Stones evenly spaced around an Open-World
+        /// arena perimeter, snapped cleanly to ZoneSystem.GetGroundHeight (falling back to origin.y).
+        /// Headless-gated and destroyed 100% cleanly on arena cleanup, match end, or shutdown.
+        /// </summary>
+        public static void SyncOpenWorldRunicBoundaryVisual(bool active, Vector3 origin, float radius)
+        {
+            if (!active ||
+                GUIManager.IsHeadless() ||
+                radius <= 0.5f ||
+                !IsFiniteVector(origin) ||
+                origin.sqrMagnitude <= 1f ||
+                origin.y >= PropHuntState.SkyArenaMinAltitudeY)
+            {
+                ClearOpenWorldRunicBoundaryVisual();
+                return;
+            }
+
+            if (_runicBoundaryActive &&
+                _runicBoundaryRoot != null &&
+                (_runicBoundaryOrigin - origin).sqrMagnitude <= 0.25f &&
+                Mathf.Abs(_runicBoundaryRadius - radius) <= 0.25f)
+            {
+                TryResnapPendingRunicBoundaryStones();
+                return;
+            }
+
+            ClearOpenWorldRunicBoundaryVisual();
+
+            List<RunicBoundaryStonePlacement> placements = GroundedArenaLocator.ComputeRunicBoundaryStoneRing(
+                origin.x,
+                origin.y,
+                origin.z,
+                radius,
+                GroundedArenaLocator.RunicBoundaryStoneCount,
+                (x, z) => SampleZoneGroundHeightNullable(x, origin.y, z));
+
+            if (placements.Count == 0)
+            {
+                return;
+            }
+
+            var root = new GameObject("PH_OpenWorldRunicBoundary");
+            root.hideFlags = HideFlags.HideAndDontSave;
+            root.SetActive(false);
+
+            GameObject stonePrefab = ZNetScene.instance != null
+                ? (ZNetScene.instance.GetPrefab("guard_stone") ?? ZNetScene.instance.GetPrefab("stone_pillar"))
+                : null;
+
+            for (int i = 0; i < placements.Count && i < RunicBoundaryStones.Length; i++)
+            {
+                RunicBoundaryStonePlacement p = placements[i];
+                var holder = new GameObject($"PH_RunicBoundaryWispStone_{p.Index}");
+                holder.hideFlags = HideFlags.HideAndDontSave;
+                holder.SetActive(false);
+                holder.transform.SetParent(root.transform, false);
+                holder.transform.position = new Vector3(p.X, p.Y, p.Z);
+                holder.transform.rotation = Quaternion.Euler(0f, p.YawDeg, 0f);
+
+                bool spawnedClone = false;
+                if (stonePrefab != null)
+                {
+                    GameObject clone = SpawnZeroZdoVisualClone(stonePrefab, holder.transform);
+                    if (clone != null)
+                    {
+                        clone.hideFlags = HideFlags.HideAndDontSave;
+                        clone.transform.localPosition = Vector3.zero;
+                        clone.transform.localRotation = Quaternion.identity;
+                        StripVisualCloneComponents(clone);
+                        EnableVisualRenderers(clone);
+                        spawnedClone = true;
+                    }
+                }
+
+                if (!spawnedClone)
+                {
+                    BuildFallbackRunicBoundaryCairn(holder.transform);
+                }
+
+                var lightObj = new GameObject("RunicBoundaryWispLight");
+                lightObj.hideFlags = HideFlags.HideAndDontSave;
+                lightObj.transform.SetParent(holder.transform, false);
+                lightObj.transform.localPosition = new Vector3(0f, 1.35f, 0f);
+
+                Light glow = lightObj.AddComponent<Light>();
+                glow.type = LightType.Point;
+                glow.color = RunicBoundaryGlowColor;
+                glow.range = RunicBoundaryLightRange;
+                glow.intensity = RunicBoundaryLightIntensity;
+                glow.shadows = LightShadows.None;
+
+                holder.SetActive(true);
+                RunicBoundaryStones[i] = holder;
+                RunicBoundaryStoneSnapped[i] = ZoneSystem.instance != null &&
+                                               ZoneSystem.instance.GetGroundHeight(new Vector3(p.X, origin.y, p.Z), out _);
+            }
+
+            root.SetActive(true);
+            _runicBoundaryRoot = root;
+            _runicBoundaryOrigin = origin;
+            _runicBoundaryRadius = radius;
+            _runicBoundaryActive = true;
+            _runicBoundaryNextResnapTime = Time.unscaledTime + RunicBoundaryResnapIntervalSeconds;
+        }
+
+        public static void ClearOpenWorldRunicBoundaryVisual()
+        {
+            for (int i = 0; i < RunicBoundaryStones.Length; i++)
+            {
+                if (RunicBoundaryStones[i] != null)
+                {
+                    UnityEngine.Object.Destroy(RunicBoundaryStones[i]);
+                    RunicBoundaryStones[i] = null;
+                }
+
+                RunicBoundaryStoneSnapped[i] = false;
+            }
+
+            if (_runicBoundaryRoot != null)
+            {
+                UnityEngine.Object.Destroy(_runicBoundaryRoot);
+                _runicBoundaryRoot = null;
+            }
+
+            if (_runicBoundaryFallbackMaterial != null)
+            {
+                UnityEngine.Object.Destroy(_runicBoundaryFallbackMaterial);
+                _runicBoundaryFallbackMaterial = null;
+            }
+
+            _runicBoundaryActive = false;
+            _runicBoundaryOrigin = Vector3.zero;
+            _runicBoundaryRadius = 0f;
+            _runicBoundaryNextResnapTime = 0f;
+        }
+
+        private static float? SampleZoneGroundHeightNullable(float x, float fallbackY, float z)
+        {
+            if (ZoneSystem.instance != null &&
+                ZoneSystem.instance.GetGroundHeight(new Vector3(x, fallbackY, z), out float zoneY) &&
+                !float.IsNaN(zoneY) &&
+                !float.IsInfinity(zoneY) &&
+                zoneY > -500f)
+            {
+                return zoneY;
+            }
+
+            return null;
+        }
+
+        private static void TryResnapPendingRunicBoundaryStones()
+        {
+            if (ZoneSystem.instance == null || Time.unscaledTime < _runicBoundaryNextResnapTime)
+            {
+                return;
+            }
+
+            _runicBoundaryNextResnapTime = Time.unscaledTime + RunicBoundaryResnapIntervalSeconds;
+            for (int i = 0; i < RunicBoundaryStones.Length; i++)
+            {
+                if (RunicBoundaryStoneSnapped[i])
+                {
+                    continue;
+                }
+
+                GameObject stone = RunicBoundaryStones[i];
+                if (stone == null)
+                {
+                    continue;
+                }
+
+                Vector3 pos = stone.transform.position;
+                if (ZoneSystem.instance.GetGroundHeight(pos, out float groundY) &&
+                    !float.IsNaN(groundY) &&
+                    !float.IsInfinity(groundY) &&
+                    groundY > -500f)
+                {
+                    stone.transform.position = new Vector3(pos.x, groundY, pos.z);
+                    RunicBoundaryStoneSnapped[i] = true;
+                }
+            }
+        }
+
+        private static void BuildFallbackRunicBoundaryCairn(Transform parent)
+        {
+            if (_runicBoundaryFallbackMaterial == null)
+            {
+                Shader shader = Shader.Find("Standard")
+                                ?? Shader.Find("Sprites/Default")
+                                ?? Shader.Find("Unlit/Color")
+                                ?? Shader.Find("Hidden/Internal-Colored");
+                if (shader != null)
+                {
+                    _runicBoundaryFallbackMaterial = new Material(shader);
+                    _runicBoundaryFallbackMaterial.hideFlags = HideFlags.HideAndDontSave;
+                    _runicBoundaryFallbackMaterial.color = new Color(0.46f, 0.50f, 0.52f, 1f);
+                    if (_runicBoundaryFallbackMaterial.HasProperty("_EmissionColor"))
+                    {
+                        _runicBoundaryFallbackMaterial.EnableKeyword("_EMISSION");
+                        _runicBoundaryFallbackMaterial.SetColor("_EmissionColor", RunicBoundaryGlowColor * 0.65f);
+                    }
+                }
+            }
+
+            GameObject baseRock = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            baseRock.name = "RunicCairnBase";
+            baseRock.hideFlags = HideFlags.HideAndDontSave;
+            baseRock.transform.SetParent(parent, false);
+            baseRock.transform.localPosition = new Vector3(0f, 0.30f, 0f);
+            baseRock.transform.localScale = new Vector3(0.68f, 0.30f, 0.68f);
+            PrepareFallbackPrimitive(baseRock, _runicBoundaryFallbackMaterial);
+
+            GameObject monolith = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            monolith.name = "RunicCairnStele";
+            monolith.hideFlags = HideFlags.HideAndDontSave;
+            monolith.transform.SetParent(parent, false);
+            monolith.transform.localPosition = new Vector3(0f, 0.92f, 0f);
+            monolith.transform.localScale = new Vector3(0.36f, 0.96f, 0.28f);
+            PrepareFallbackPrimitive(monolith, _runicBoundaryFallbackMaterial);
+
+            GameObject wispCrown = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            wispCrown.name = "RunicCairnWispCrown";
+            wispCrown.hideFlags = HideFlags.HideAndDontSave;
+            wispCrown.transform.SetParent(parent, false);
+            wispCrown.transform.localPosition = new Vector3(0f, 1.52f, 0f);
+            wispCrown.transform.localScale = new Vector3(0.24f, 0.24f, 0.24f);
+            PrepareFallbackPrimitive(wispCrown, _runicBoundaryFallbackMaterial);
         }
 
         public static void PlayPortalWarpEffect(Vector3 pos)
@@ -3170,6 +3417,7 @@ namespace ValheimPropHunt.Arena
                         comp is BaseAI ||
                         comp is TeleportWorld ||
                         comp is Fermenter ||
+                        comp is PrivateArea ||
                         comp is Piece ||
                         comp is WearNTear ||
                         comp is Destructible ||
@@ -3309,6 +3557,7 @@ namespace ValheimPropHunt.Arena
                 ClearOdinRavenVisuals();
                 ClearMirageGhostVisuals();
                 ClearArenaGadgetVisuals();
+                ClearOpenWorldRunicBoundaryVisual();
                 GroundedArenaLocator.RestoreHiddenWorldFoliage(HiddenWorldFoliage);
                 _activeGroundedFootprint = default;
                 _activeGroundedOrigin = Vector3.zero;
@@ -3318,6 +3567,15 @@ namespace ValheimPropHunt.Arena
             {
                 _arrivedArenaRound = PropHuntState.RoundNumber;
                 EnsureGroundedFoliageHidden(ArenaOrigin, PropHuntState.ActiveArenaName, forceImmediate: true);
+                if (PropHuntState.IsOpenWorldMatch)
+                {
+                    float boundaryRadius = Mathf.Max(PropHuntState.ActiveArenaRadius, PropHuntConfig.EffectiveOpenWorldRadius);
+                    SyncOpenWorldRunicBoundaryVisual(true, ArenaOrigin, boundaryRadius);
+                }
+                else
+                {
+                    ClearOpenWorldRunicBoundaryVisual();
+                }
             }
 
             Player local = Player.m_localPlayer;
@@ -4355,7 +4613,7 @@ namespace ValheimPropHunt.Arena
                         ClearMirageGhostVisuals();
                     }
 
-                    if (_gadgetVisualsRoot != null || _wardBellVisualRoot != null)
+                    if (_gadgetVisualsRoot != null || _wardBellVisualRoot != null || _runicBoundaryRoot != null || _runicBoundaryActive)
                     {
                         ClearArenaGadgetVisuals();
                     }
@@ -4378,6 +4636,20 @@ namespace ValheimPropHunt.Arena
 
                 Player local = Player.m_localPlayer;
                 Vector3 origin = ArenaOrigin;
+                if (PropHuntState.IsOpenWorldMatch &&
+                    PropHuntState.CurrentPhase != PropHuntPhase.Lobby &&
+                    PropHuntState.CurrentPhase != PropHuntPhase.Reset &&
+                    origin.sqrMagnitude > 1f &&
+                    origin.y < PropHuntState.SkyArenaMinAltitudeY)
+                {
+                    float boundaryRadius = Mathf.Max(PropHuntState.ActiveArenaRadius, PropHuntConfig.EffectiveOpenWorldRadius);
+                    SyncOpenWorldRunicBoundaryVisual(true, origin, boundaryRadius);
+                }
+                else if (_runicBoundaryRoot != null || _runicBoundaryActive)
+                {
+                    ClearOpenWorldRunicBoundaryVisual();
+                }
+
                 if (!PropHuntState.IsOpenWorldMatch && origin.y < PropHuntState.SkyArenaMinAltitudeY)
                 {
                     EnsureGroundedFoliageHidden(origin, PropHuntState.ActiveArenaName, forceImmediate: false);

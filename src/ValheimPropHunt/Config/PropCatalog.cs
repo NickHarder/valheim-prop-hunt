@@ -227,6 +227,146 @@ namespace ValheimPropHunt.Config
             return merged;
         }
 
+        public const float DynamicVillagePropMinMaxAxisMeters = 0.25f;
+        public const float DynamicVillagePropMaxMaxAxisMeters = 5.50f;
+        public const float DynamicVillagePropMinAxisMeters = 0.08f;
+
+        /// <summary>
+        /// Pure-C# bounds &amp; prefab-name guardrail for dynamic Open-World real-village prop morphing.
+        /// Allows authentic village props (barrels, tables, benches, stools, chests, crates, wood stacks,
+        /// beehives, banners, tanning racks, cooking stations, cauldrons, shields, targets, rocks, bushes,
+        /// stumps, torches, campfires, baskets, pots, decorative carts, etc.) while rejecting players,
+        /// creatures, doors, portals, beds, ships, live vagons, tombstones, wards, ore veins, structural
+        /// walls/roofs/floors/houses/dungeons, and oversized or microscopic meshes.
+        /// </summary>
+        public static bool IsSafeDynamicVillagePropNameAndBounds(
+            string prefabName,
+            float maxAxisMeters,
+            float minAxisMeters,
+            bool isCharacterOrPlayer,
+            bool isDoorOrPortal)
+        {
+            if (isCharacterOrPlayer || isDoorOrPortal || string.IsNullOrWhiteSpace(prefabName))
+            {
+                return false;
+            }
+
+            if (float.IsNaN(maxAxisMeters) || float.IsInfinity(maxAxisMeters) ||
+                float.IsNaN(minAxisMeters) || float.IsInfinity(minAxisMeters))
+            {
+                return false;
+            }
+
+            if (maxAxisMeters < DynamicVillagePropMinMaxAxisMeters ||
+                maxAxisMeters > DynamicVillagePropMaxMaxAxisMeters ||
+                minAxisMeters < DynamicVillagePropMinAxisMeters ||
+                minAxisMeters > maxAxisMeters + 0.001f)
+            {
+                return false;
+            }
+
+            string normalized = prefabName.Trim();
+            if (normalized.EndsWith("(Clone)", StringComparison.OrdinalIgnoreCase))
+            {
+                normalized = normalized.Substring(0, normalized.Length - "(Clone)".Length).Trim();
+            }
+
+            if (normalized.Length == 0)
+            {
+                return false;
+            }
+
+            string lower = normalized.ToLowerInvariant();
+
+            // Players, characters, spawners
+            if (lower == "player" ||
+                lower.StartsWith("player_", StringComparison.Ordinal) ||
+                lower.Contains("character") ||
+                lower.Contains("spawner"))
+            {
+                return false;
+            }
+
+            // Doors, gates, portals, beds, ships, vagons, tombstones, wards, ore veins
+            if (lower.Contains("door") ||
+                lower.Contains("gate") ||
+                lower.Contains("shutter") ||
+                lower.Contains("teleport") ||
+                lower.Contains("portal") ||
+                lower.Contains("bed") ||
+                lower.Contains("ship") ||
+                lower.Contains("karve") ||
+                lower.Contains("drakkar") ||
+                lower == "raft" ||
+                lower.StartsWith("raft_", StringComparison.Ordinal) ||
+                lower.EndsWith("_raft", StringComparison.Ordinal) ||
+                lower.Contains("vagon") ||
+                lower.Contains("tombstone") ||
+                lower.Contains("privatearea") ||
+                lower.Contains("minerock"))
+            {
+                return false;
+            }
+
+            // Large structural walls, roofs, floors, houses, terrain, locations, dungeons
+            if (lower.Contains("wood_wall") ||
+                lower.Contains("woodwall") ||
+                lower.Contains("wood_roof") ||
+                lower.Contains("wood_floor") ||
+                lower.Contains("stone_wall") ||
+                lower.Contains("stone_floor") ||
+                lower.Contains("stone_roof") ||
+                lower.Contains("stone_arch") ||
+                lower.Contains("stone_stair") ||
+                lower.Contains("stone_pillar") ||
+                lower.Contains("wood_stair") ||
+                lower.Contains("wood_stepladder") ||
+                lower.Contains("wood_beam") ||
+                lower.Contains("wood_pole") ||
+                lower.Contains("darkwood_roof") ||
+                lower.Contains("darkwood_beam") ||
+                lower.Contains("darkwood_pole") ||
+                lower.Contains("darkwood_arch") ||
+                lower.Contains("grausten") ||
+                lower.Contains("blackmarble") ||
+                lower.Contains("terrain") ||
+                lower.Contains("heightmap") ||
+                lower.Contains("location") ||
+                lower.Contains("dungeon") ||
+                lower.Contains("house") ||
+                lower.Contains("village") ||
+                lower.Contains("ruin") ||
+                lower.Contains("tower") ||
+                lower.Contains("crypt") ||
+                lower.Contains("_wall") ||
+                lower.StartsWith("wall_", StringComparison.Ordinal) ||
+                lower.Contains("_roof") ||
+                lower.StartsWith("roof_", StringComparison.Ordinal) ||
+                lower.Contains("_floor") ||
+                lower.StartsWith("floor_", StringComparison.Ordinal) ||
+                lower == "floor")
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        public static PropSizeTier ClassifyDynamicPropTier(float maxAxisMeters)
+        {
+            if (maxAxisMeters <= 1.15f)
+            {
+                return PropSizeTier.Small;
+            }
+
+            if (maxAxisMeters <= 2.35f)
+            {
+                return PropSizeTier.Medium;
+            }
+
+            return PropSizeTier.Large;
+        }
+
         public static readonly IReadOnlyDictionary<string, PropSeedDefinition> ByPrefabName = BuildByPrefabName();
 
         public static readonly HashSet<string> AllowedStructuralPrefabs = new HashSet<string>(StringComparer.OrdinalIgnoreCase)

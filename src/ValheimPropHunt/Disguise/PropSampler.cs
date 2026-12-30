@@ -17,6 +17,8 @@ namespace ValheimPropHunt.Disguise
         private const float MaxSampleDistance = 8.0f;
 
         private static readonly RaycastHit[] HitBuffer = new RaycastHit[24];
+        private static readonly List<Renderer> SharedSampleRenderers = new List<Renderer>(16);
+        private static readonly List<Collider> SharedSampleColliders = new List<Collider>(8);
         private static readonly Regex KeyPromptBracketRegex = new Regex(@"\[[^\]]*\]", RegexOptions.Compiled);
         private static readonly Regex RichTextTagRegex = new Regex(@"</?(?:color|b|i|size|material)[^>]*>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
         private static readonly Regex MultiSpaceRegex = new Regex(@"\s{2,}", RegexOptions.Compiled);
@@ -25,6 +27,7 @@ namespace ValheimPropHunt.Disguise
 
         private static int _cachedColliderId;
         private static int _cachedWhitelistGen = -1;
+        private static bool _cachedOpenWorld;
         private static bool _cachedValid;
         private static PropWhitelistEntry _cachedEntry;
         private static string _cachedDisplayName = string.Empty;
@@ -81,21 +84,40 @@ namespace ValheimPropHunt.Disguise
             }
 
             KeyCode disguiseKey = PropHuntConfig.DisguiseKey != null ? PropHuntConfig.DisguiseKey.Value : KeyCode.G;
-            if (Input.GetKeyDown(disguiseKey))
+            bool pressedDisguise = Input.GetKeyDown(disguiseKey);
+            bool pressedOpenWorldInteractMorph =
+                !pressedDisguise &&
+                IsOpenWorldDynamicMorphActive() &&
+                !PropHuntState.IsLocalDisguised &&
+                Input.GetKeyDown(KeyCode.E) &&
+                TrySamplePropUnderCrosshair(local, out _, out _, out _, out _);
+
+            if (pressedDisguise || pressedOpenWorldInteractMorph)
             {
                 TrySampleAndDisguiseLocalPlayer();
             }
         }
 
-        public static bool TryGetLookedAtWhitelistedProp(
+        internal static bool IsOpenWorldDynamicMorphActive()
+        {
+            return PropHuntState.IsInMatch &&
+                   (PropHuntState.IsOpenWorldMatch ||
+                    ValheimPropHunt.Arena.GroundedArenaLocator.IsOpenWorldArenaName(PropHuntState.ActiveArenaName));
+        }
+
+        public static bool TrySamplePropUnderCrosshair(
             Player local,
+            out ZNetView targetNview,
+            out Collider targetCollider,
             out PropWhitelistEntry entry,
             out string displayName)
         {
+            targetNview = null;
+            targetCollider = null;
             entry = default;
             displayName = string.Empty;
 
-            if (PropHuntState.CurrentMode == MatchMode.GuessWho)
+            if (local == null || PropHuntState.CurrentMode == MatchMode.GuessWho)
             {
                 return false;
             }
@@ -107,6 +129,7 @@ namespace ValheimPropHunt.Disguise
             }
 
             int whitelistGen = PropWhitelist.Generation;
+            bool isOpenWorld = IsOpenWorldDynamicMorphActive();
 
             for (int i = 0; i < hitCount; i++)
             {
@@ -117,30 +140,45 @@ namespace ValheimPropHunt.Disguise
                 }
 
                 int colliderId = col.GetInstanceID();
-                if (colliderId != 0 && colliderId == _cachedColliderId && whitelistGen == _cachedWhitelistGen)
+                if (colliderId != 0 &&
+                    colliderId == _cachedColliderId &&
+                    whitelistGen == _cachedWhitelistGen &&
+                    isOpenWorld == _cachedOpenWorld &&
+                    _cachedNview != null &&
+                    _cachedNview.IsValid() &&
+                    _cachedNview.GetZDO() != null)
                 {
                     if (!_cachedValid)
                     {
                         return false;
                     }
 
+                    targetNview = _cachedNview;
+                    targetCollider = col;
                     entry = _cachedEntry;
                     displayName = _cachedDisplayName;
                     return true;
                 }
 
-                ZNetView targetNview = col.GetComponentInParent<ZNetView>();
-                if (targetNview == null || !targetNview.IsValid() || targetNview.GetZDO() == null)
+                ZNetView nview = col.GetComponentInParent<ZNetView>();
+                if (nview == null || !nview.IsValid() || nview.GetZDO() == null)
                 {
                     continue;
                 }
 
                 _cachedColliderId = colliderId;
                 _cachedWhitelistGen = whitelistGen;
-                _cachedNview = targetNview;
+                _cachedOpenWorld = isOpenWorld;
+                _cachedNview = nview;
 
-                int prefabHash = targetNview.GetZDO().GetPrefab();
-                if (!PropWhitelist.TryGetEntry(prefabHash, out entry))
+                int prefabHash = nview.GetZDO().GetPrefab();
+                bool resolved = PropWhitelist.TryGetStaticEntry(prefabHash, out entry);
+                if (!resolved && isOpenWorld)
+                {
+                    resolved = TryValidateDynamicOpenWorldVillageProp(nview, out entry);
+                }
+
+                if (!resolved || entry == null)
                 {
                     _cachedValid = false;
                     _cachedEntry = default;
@@ -148,14 +186,209 @@ namespace ValheimPropHunt.Disguise
                     return false;
                 }
 
-                displayName = ResolveDisplayName(targetNview, col, entry.PrefabName);
+                displayName = ResolveDisplayName(nview, col, entry.PrefabName);
                 _cachedValid = true;
                 _cachedEntry = entry;
                 _cachedDisplayName = displayName;
+                targetNview = nview;
+                targetCollider = col;
                 return true;
             }
 
             return false;
+        }
+
+        private static bool TryValidateDynamicOpenWorldVillageProp(
+            ZNetView targetNview,
+            out PropWhitelistEntry entry)
+        {
+            entry = null;
+            if (targetNview == null || !targetNview.IsValid() || ZNetScene.instance == null)
+            {
+                return false;
+            }
+
+            ZDO zdo = targetNview.GetZDO();
+            if (zdo == null)
+            {
+                return false;
+            }
+
+            // Enforce Open-World play radius
+            Vector3 origin = PropHuntState.ArenaOrigin;
+            if (origin.sqrMagnitude > 1f)
+            {
+                float playRadius = Mathf.Max(25f, Mathf.Max(PropHuntState.ActiveArenaRadius, PropHuntConfig.EffectiveOpenWorldRadius));
+                Vector3 pos = targetNview.transform.position;
+                float dx = pos.x - origin.x;
+                float dz = pos.z - origin.z;
+                if ((dx * dx + dz * dz) > (playRadius * playRadius))
+                {
+                    return false;
+                }
+            }
+
+            int prefabHash = zdo.GetPrefab();
+            GameObject prefab = ZNetScene.instance.GetPrefab(prefabHash);
+            if (prefab == null)
+            {
+                return false;
+            }
+
+            bool isCharacterOrPlayer =
+                targetNview.GetComponentInParent<Player>() != null ||
+                targetNview.GetComponentInParent<Character>() != null ||
+                targetNview.GetComponentInChildren<Character>(true) != null;
+            bool isDoorOrPortal =
+                targetNview.GetComponentInParent<Door>() != null ||
+                targetNview.GetComponentInChildren<Door>(true) != null ||
+                targetNview.GetComponentInParent<TeleportWorld>() != null ||
+                targetNview.GetComponentInChildren<TeleportWorld>(true) != null;
+
+            if (isCharacterOrPlayer || isDoorOrPortal ||
+                targetNview.GetComponentInParent<Bed>() != null ||
+                targetNview.GetComponentInChildren<Bed>(true) != null ||
+                targetNview.GetComponentInParent<Ship>() != null ||
+                targetNview.GetComponentInChildren<Ship>(true) != null ||
+                targetNview.GetComponentInParent<Vagon>() != null ||
+                targetNview.GetComponentInChildren<Vagon>(true) != null ||
+                targetNview.GetComponentInParent<TombStone>() != null ||
+                targetNview.GetComponentInChildren<TombStone>(true) != null ||
+                targetNview.GetComponentInParent<PrivateArea>() != null ||
+                targetNview.GetComponentInChildren<PrivateArea>(true) != null ||
+                targetNview.GetComponentInParent<MineRock5>() != null ||
+                targetNview.GetComponentInChildren<MineRock5>(true) != null)
+            {
+                return false;
+            }
+
+            if (!TryMeasureLivePropSize(targetNview.gameObject, out Vector3 size))
+            {
+                return false;
+            }
+
+            float maxAxis = Mathf.Max(size.x, Mathf.Max(size.y, size.z));
+            float minAxis = Mathf.Min(size.x, Mathf.Min(size.y, size.z));
+            if (!PropCatalog.IsSafeDynamicVillagePropNameAndBounds(
+                    prefab.name,
+                    maxAxis,
+                    minAxis,
+                    isCharacterOrPlayer,
+                    isDoorOrPortal))
+            {
+                return false;
+            }
+
+            PropSizeTier tier = PropCatalog.ClassifyDynamicPropTier(maxAxis);
+            if (!PropWhitelist.MatchesTierFilter(tier, PropHuntConfig.EffectivePropTierFilter))
+            {
+                return false;
+            }
+
+            float radiusHint = Mathf.Clamp(Mathf.Max(size.x, size.z) * 0.45f, 0.28f, 0.55f);
+            float heightHint = Mathf.Clamp(size.y, 0.50f, 1.80f);
+            entry = new PropWhitelistEntry(
+                prefab.name,
+                prefabHash,
+                tier,
+                PropCatalog.GetDefaultTierMaxHp(tier),
+                radiusHint,
+                heightHint);
+            PropWhitelist.RegisterDynamicOpenWorldEntry(entry);
+            return true;
+        }
+
+        private static bool TryMeasureLivePropSize(GameObject targetObj, out Vector3 size)
+        {
+            size = Vector3.zero;
+            if (targetObj == null)
+            {
+                return false;
+            }
+
+            bool hasBounds = false;
+            Bounds combined = default;
+
+            try
+            {
+                SharedSampleRenderers.Clear();
+                targetObj.GetComponentsInChildren(false, SharedSampleRenderers);
+                for (int i = 0; i < SharedSampleRenderers.Count; i++)
+                {
+                    Renderer r = SharedSampleRenderers[i];
+                    if (r == null || !r.enabled || r is ParticleSystemRenderer || r is TrailRenderer || r is LineRenderer)
+                    {
+                        continue;
+                    }
+
+                    Bounds rb = r.bounds;
+                    if (rb.size.sqrMagnitude <= 1e-5f)
+                    {
+                        continue;
+                    }
+
+                    if (!hasBounds)
+                    {
+                        combined = rb;
+                        hasBounds = true;
+                    }
+                    else
+                    {
+                        combined.Encapsulate(rb);
+                    }
+                }
+
+                if (!hasBounds)
+                {
+                    SharedSampleColliders.Clear();
+                    targetObj.GetComponentsInChildren(false, SharedSampleColliders);
+                    for (int i = 0; i < SharedSampleColliders.Count; i++)
+                    {
+                        Collider c = SharedSampleColliders[i];
+                        if (c == null || !c.enabled || c.isTrigger)
+                        {
+                            continue;
+                        }
+
+                        Bounds cb = c.bounds;
+                        if (cb.size.sqrMagnitude <= 1e-5f)
+                        {
+                            continue;
+                        }
+
+                        if (!hasBounds)
+                        {
+                            combined = cb;
+                            hasBounds = true;
+                        }
+                        else
+                        {
+                            combined.Encapsulate(cb);
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                SharedSampleRenderers.Clear();
+                SharedSampleColliders.Clear();
+            }
+
+            if (!hasBounds)
+            {
+                return false;
+            }
+
+            size = combined.size;
+            return size.sqrMagnitude > 1e-5f;
+        }
+
+        public static bool TryGetLookedAtWhitelistedProp(
+            Player local,
+            out PropWhitelistEntry entry,
+            out string displayName)
+        {
+            return TrySamplePropUnderCrosshair(local, out _, out _, out entry, out displayName);
         }
 
         public static bool TrySampleAndDisguiseLocalPlayer()
@@ -215,18 +448,23 @@ namespace ValheimPropHunt.Disguise
                 return false;
             }
 
-            if (!TryRaycastNearestZNetView(local, out ZNetView targetNview, out Collider targetCollider))
+            if (!TrySamplePropUnderCrosshair(
+                    local,
+                    out ZNetView targetNview,
+                    out Collider targetCollider,
+                    out PropWhitelistEntry entry,
+                    out _))
             {
+                if (TryRaycastNearestZNetView(local, out _, out _))
+                {
+                    local.Message(MessageHud.MessageType.TopLeft, "Cannot disguise as that object.", 0, null, false);
+                }
+
                 return false;
             }
 
             ZDO targetZdo = targetNview.GetZDO();
             int prefabHash = targetZdo.GetPrefab();
-            if (!PropWhitelist.TryGetEntry(prefabHash, out PropWhitelistEntry entry))
-            {
-                local.Message(MessageHud.MessageType.TopLeft, "Cannot disguise as that object.", 0, null, false);
-                return false;
-            }
 
             int propFlags = 0;
             Fireplace fp = targetNview.GetComponentInChildren<Fireplace>(true);
@@ -722,6 +960,7 @@ namespace ValheimPropHunt.Disguise
             PropHuntState.LocalDisguiseSwapsUsed = 0;
             _cachedColliderId = 0;
             _cachedWhitelistGen = -1;
+            _cachedOpenWorld = false;
             _cachedValid = false;
             _cachedEntry = default;
             _cachedDisplayName = string.Empty;

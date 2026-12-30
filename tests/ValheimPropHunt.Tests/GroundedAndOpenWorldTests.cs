@@ -673,6 +673,249 @@ namespace ValheimPropHunt.Tests
             Assert.Equal(expected, GroundedArenaLocator.IsShrubOrBushDestructibleName(name));
         }
 
+        // ------------------------------------------------------------------
+        // 7. Milestone M2: Dynamic Real-Village Prop Morphing & Runic Boundary Ring
+        // ------------------------------------------------------------------
+
+        [Theory]
+        [InlineData("dvergrprops_barrel", 1.0f, 0.65f, false, false, true)]
+        [InlineData("piece_chest_barrel(Clone)", 0.95f, 0.60f, false, false, true)]
+        [InlineData("Beehive", 0.90f, 0.55f, false, false, true)]
+        [InlineData("piece_beehive", 0.95f, 0.55f, false, false, true)]
+        [InlineData("piece_bench01", 1.60f, 0.45f, false, false, true)]
+        [InlineData("dvergrprops_stool", 0.60f, 0.40f, false, false, true)]
+        [InlineData("wood_stack", 1.80f, 0.75f, false, false, true)]
+        [InlineData("TreasureChest_meadows", 1.15f, 0.55f, false, false, true)]
+        [InlineData("dvergrprops_crate", 1.25f, 0.70f, false, false, true)]
+        [InlineData("piece_table_round", 1.50f, 0.85f, false, false, true)]
+        [InlineData("piece_banner01", 2.20f, 0.12f, false, false, true)]
+        [InlineData("piece_workbench_ext2", 1.90f, 0.60f, false, false, true)]
+        [InlineData("piece_cookingstation", 1.10f, 0.40f, false, false, true)]
+        [InlineData("piece_cauldron", 0.85f, 0.50f, false, false, true)]
+        [InlineData("piece_brazierfloor01", 0.95f, 0.55f, false, false, true)]
+        [InlineData("fire_pit", 1.30f, 0.35f, false, false, true)]
+        [InlineData("Rock_3", 1.40f, 0.60f, false, false, true)]
+        [InlineData("RaspberryBush", 1.20f, 0.70f, false, false, true)]
+        [InlineData("stubbe", 1.10f, 0.65f, false, false, true)]
+        [InlineData("dvergrprops_cart", 2.10f, 0.95f, false, false, true)]
+        [InlineData("dvergrprops_pot", 0.45f, 0.30f, false, false, true)]
+        [InlineData("wood_basket", 0.55f, 0.35f, false, false, true)]
+        // Rejected prefabs & bounds
+        [InlineData("Player", 1.80f, 0.50f, false, false, false)]
+        [InlineData("Character", 1.80f, 0.50f, false, false, false)]
+        [InlineData("dvergrprops_barrel", 1.0f, 0.65f, true, false, false)]
+        [InlineData("dvergrprops_barrel", 1.0f, 0.65f, false, true, false)]
+        [InlineData("wood_door", 2.10f, 0.20f, false, false, false)]
+        [InlineData("TeleportWorld", 2.60f, 0.45f, false, false, false)]
+        [InlineData("portal_wood", 2.60f, 0.45f, false, false, false)]
+        [InlineData("bed", 2.00f, 0.50f, false, false, false)]
+        [InlineData("piece_bed02", 2.10f, 0.55f, false, false, false)]
+        [InlineData("VikingShip", 5.00f, 2.00f, false, false, false)]
+        [InlineData("Karve", 4.50f, 1.80f, false, false, false)]
+        [InlineData("Vagon", 2.20f, 1.10f, false, false, false)]
+        [InlineData("TombStone", 0.90f, 0.35f, false, false, false)]
+        [InlineData("PrivateArea", 1.40f, 0.40f, false, false, false)]
+        [InlineData("MineRock5", 4.00f, 2.00f, false, false, false)]
+        [InlineData("WoodHouse1", 5.00f, 3.00f, false, false, false)]
+        [InlineData("wood_wall", 2.00f, 0.20f, false, false, false)]
+        [InlineData("wood_roof_45", 2.40f, 0.20f, false, false, false)]
+        [InlineData("wood_floor", 2.00f, 0.15f, false, false, false)]
+        [InlineData("stone_wall_4x2", 4.00f, 1.00f, false, false, false)]
+        [InlineData("stone_floor_2x2", 2.00f, 0.40f, false, false, false)]
+        [InlineData("grausten_wall_4x2", 4.00f, 0.80f, false, false, false)]
+        [InlineData("blackmarble_2x2x2", 2.00f, 2.00f, false, false, false)]
+        [InlineData("terrain_chunk", 4.00f, 1.00f, false, false, false)]
+        [InlineData("LocationProxy", 4.00f, 2.00f, false, false, false)]
+        [InlineData("Dungeon_sunkencrypt", 5.00f, 3.00f, false, false, false)]
+        // Out-of-bounds giant boulder & microscopic speck
+        [InlineData("Rock_4", 6.20f, 2.50f, false, false, false)]
+        [InlineData("Pickable_Stone", 0.20f, 0.10f, false, false, false)]
+        [InlineData("piece_banner01", 2.20f, 0.04f, false, false, false)]
+        [InlineData("", 1.00f, 0.50f, false, false, false)]
+        public void PropCatalog_IsSafeDynamicVillagePropNameAndBounds_ValidatesVillagePropsAndRejectsUnsafeTargets(
+            string prefabName,
+            float maxAxisMeters,
+            float minAxisMeters,
+            bool isCharacterOrPlayer,
+            bool isDoorOrPortal,
+            bool expected)
+        {
+            Assert.Equal(
+                expected,
+                PropCatalog.IsSafeDynamicVillagePropNameAndBounds(
+                    prefabName,
+                    maxAxisMeters,
+                    minAxisMeters,
+                    isCharacterOrPlayer,
+                    isDoorOrPortal));
+        }
+
+        [Fact]
+        public void PropCatalog_DefaultPropsCount_RemainsStrictly45AfterM2DynamicVillageMorphing()
+        {
+            Assert.Equal(45, PropCatalog.DefaultProps.Count);
+        }
+
+        [Fact]
+        public void GroundedArenaLocator_ComputeRunicBoundaryStoneRing_Generates16EvenlySpacedSnappedStones()
+        {
+            const float originX = 1200f;
+            const float originY = 42.5f;
+            const float originZ = -650f;
+            const float radius = 42f;
+
+            // Every even-indexed angle gets a terrain sample; odd indices return null and fall back to originY.
+            List<RunicBoundaryStonePlacement> ring = GroundedArenaLocator.ComputeRunicBoundaryStoneRing(
+                originX,
+                originY,
+                originZ,
+                radius,
+                GroundedArenaLocator.RunicBoundaryStoneCount,
+                (x, z) => (x > originX) ? 46.25f : (float?)null);
+
+            Assert.Equal(16, GroundedArenaLocator.RunicBoundaryStoneCount);
+            Assert.Equal(16, ring.Count);
+
+            for (int i = 0; i < ring.Count; i++)
+            {
+                RunicBoundaryStonePlacement p = ring[i];
+                Assert.Equal(i, p.Index);
+
+                float dx = p.X - originX;
+                float dz = p.Z - originZ;
+                float dist = (float)Math.Sqrt(dx * dx + dz * dz);
+                Assert.Equal(radius, dist, 2);
+
+                if (p.X > originX)
+                {
+                    Assert.Equal(46.25f, p.Y, 3);
+                }
+                else
+                {
+                    Assert.Equal(originY, p.Y, 3);
+                }
+
+                Assert.InRange(p.YawDeg, 0f, 360f);
+
+                // Verify even angular spacing against the next stone around the ring (chord length = 2*R*sin(pi/16))
+                RunicBoundaryStonePlacement next = ring[(i + 1) % ring.Count];
+                float cdx = next.X - p.X;
+                float cdz = next.Z - p.Z;
+                float chord = (float)Math.Sqrt(cdx * cdx + cdz * cdz);
+                float expectedChord = (float)(2.0 * radius * Math.Sin(Math.PI / 16.0));
+                Assert.Equal(expectedChord, chord, 2);
+            }
+
+            // Invalid radius or count returns empty cleanly
+            Assert.Empty(GroundedArenaLocator.ComputeRunicBoundaryStoneRing(0f, 40f, 0f, 0f));
+            Assert.Empty(GroundedArenaLocator.ComputeRunicBoundaryStoneRing(0f, 40f, 0f, 42f, count: 0));
+        }
+
+        [Fact]
+        public void CecilAudit_M2DiegeticOpenWorld_WiresDynamicMorphingAndZeroZdoRunicBoundaryStones()
+        {
+            using var modAssembly = LoadModAssembly();
+
+            // 1. PropSampler exposes TrySamplePropUnderCrosshair and invokes PropCatalog.IsSafeDynamicVillagePropNameAndBounds
+            TypeDefinition? samplerType = modAssembly.MainModule.GetType("ValheimPropHunt.Disguise.PropSampler");
+            Assert.NotNull(samplerType);
+            Assert.NotNull(samplerType!.Methods.FirstOrDefault(m => m.Name == "TrySamplePropUnderCrosshair"));
+
+            bool samplerCallsDynamicGuard = samplerType.Methods
+                .Where(m => m.HasBody)
+                .SelectMany(m => m.Body.Instructions)
+                .Any(instr => instr.Operand is MethodReference mr &&
+                              mr.DeclaringType?.Name == "PropCatalog" &&
+                              mr.Name == "IsSafeDynamicVillagePropNameAndBounds");
+            Assert.True(samplerCallsDynamicGuard, "PropSampler must invoke PropCatalog.IsSafeDynamicVillagePropNameAndBounds.");
+
+            // 2. PropCloneFactory.StripInDependencyOrder strips all M2-required village components before ZNetView
+            TypeDefinition? cloneType = modAssembly.MainModule.GetType("ValheimPropHunt.Disguise.PropCloneFactory");
+            Assert.NotNull(cloneType);
+            MethodDefinition? stripMethod = cloneType!.Methods.FirstOrDefault(m => m.Name == "StripInDependencyOrder" && m.HasBody);
+            Assert.NotNull(stripMethod);
+
+            var typeIndices = new Dictionary<string, int>(StringComparer.Ordinal);
+            var instrs = stripMethod!.Body.Instructions;
+            for (int i = 0; i < instrs.Count; i++)
+            {
+                if (instrs[i].OpCode == OpCodes.Isinst && instrs[i].Operand is TypeReference tr && !typeIndices.ContainsKey(tr.Name))
+                {
+                    typeIndices[tr.Name] = i;
+                }
+            }
+
+            Assert.True(typeIndices.TryGetValue("ZNetView", out int zNetViewIdx), "PropCloneFactory must strip ZNetView.");
+            string[] preZNetViewRequired =
+            {
+                "RandomMaterialValues",
+                "MaterialVariation",
+                "StaticPhysics",
+                "EffectArea",
+                "Piece",
+                "WearNTear",
+                "Fireplace",
+                "SmokeSpawner",
+                "Container",
+                "CraftingStation",
+                "Beehive"
+            };
+            foreach (string req in preZNetViewRequired)
+            {
+                Assert.True(
+                    typeIndices.TryGetValue(req, out int idx) && idx < zNetViewIdx,
+                    $"PropCloneFactory.StripInDependencyOrder must strip '{req}' before ZNetView.");
+            }
+
+            // 3. SkyArenaManager exposes SyncOpenWorldRunicBoundaryVisual & ClearOpenWorldRunicBoundaryVisual
+            //    and strips PrivateArea before ZNetView in StripVisualCloneComponents
+            TypeDefinition? skyType = modAssembly.MainModule.GetType("ValheimPropHunt.Arena.SkyArenaManager");
+            Assert.NotNull(skyType);
+            MethodDefinition? syncBoundary = skyType!.Methods.FirstOrDefault(m => m.Name == "SyncOpenWorldRunicBoundaryVisual" && m.HasBody);
+            MethodDefinition? clearBoundary = skyType.Methods.FirstOrDefault(m => m.Name == "ClearOpenWorldRunicBoundaryVisual" && m.HasBody);
+            Assert.NotNull(syncBoundary);
+            Assert.NotNull(clearBoundary);
+
+            var syncStrings = syncBoundary!.Body.Instructions
+                .Where(i => i.OpCode == OpCodes.Ldstr && i.Operand is string)
+                .Select(i => (string)i.Operand)
+                .ToList();
+            Assert.Contains("guard_stone", syncStrings);
+            Assert.Contains("stone_pillar", syncStrings);
+
+            MethodDefinition? visualStrip = skyType.Methods.FirstOrDefault(m => m.Name == "StripVisualCloneComponents" && m.HasBody);
+            Assert.NotNull(visualStrip);
+            var visualStripTypes = new Dictionary<string, int>(StringComparer.Ordinal);
+            var vInstrs = visualStrip!.Body.Instructions;
+            for (int i = 0; i < vInstrs.Count; i++)
+            {
+                if (vInstrs[i].OpCode == OpCodes.Isinst && vInstrs[i].Operand is TypeReference tr && !visualStripTypes.ContainsKey(tr.Name))
+                {
+                    visualStripTypes[tr.Name] = i;
+                }
+            }
+
+            Assert.True(visualStripTypes.TryGetValue("ZNetView", out int vZNetViewIdx));
+            string[] boundaryPreZNetView =
+            {
+                "RandomMaterialValues",
+                "MaterialVariation",
+                "StaticPhysics",
+                "EffectArea",
+                "PrivateArea",
+                "Piece",
+                "WearNTear"
+            };
+            foreach (string req in boundaryPreZNetView)
+            {
+                Assert.True(
+                    visualStripTypes.TryGetValue(req, out int idx) && idx < vZNetViewIdx,
+                    $"SkyArenaManager.StripVisualCloneComponents must strip '{req}' before ZNetView.");
+            }
+            Assert.True(visualStripTypes.ContainsKey("Collider"));
+            Assert.True(visualStripTypes.ContainsKey("Rigidbody"));
+        }
+
         private static AssemblyDefinition LoadModAssembly()
         {
             string repoRoot = FindRepoRoot();
