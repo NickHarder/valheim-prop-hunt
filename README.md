@@ -10,6 +10,17 @@ A crash-safe, Valheim 1.0 multiplayer **Prop Hunt** minigame mod designed for PC
 
 ---
 
+## Seamless Grounded, Open-World & Real-Village Valheim 1.0 Integration
+
+Prop Hunt now integrates natively onto real Valheim 1.0 worlds out of the box—no sky-box isolation required—while keeping every survival world 100% untouched:
+
+- **Grounded Biome Clearings (Default)**: Built-in arenas (`TavernCourtyard`, `VikingMeadhall`, `DeepNorthMeadhall`, and all other blueprints) automatically scout flat biome clearings on real Valheim terrain, seat cleanly with procedural stone/marble foundation skirts and exterior `stone_stair` entrance steps, and automatically hide and restore interior foliage (legacy `SkyPlatform` remains selectable via `ArenaPlacementMode`).
+- **Open-World & Real Valheim Villages**: Launch directly in the world from **`[F4]`** with 1-click **`Play Right Here (Open World)`** (`/ph here [radius]`) or **`Real Valheim Village`** (`OpenWorldRealVillage`, scanning genuine `WoodVillage1`, `WoodFarm1`, `DraugrVillage`, and `DvergrTown` world locations with a `150m` player-ward exclusion zone). Includes a live `2.0s`-cached biome, ward, and nearest-village readiness badge, dynamic real-village **`[E]`/`[G]`** prop morphing, and **16 zero-ZDO Runic Boundary Wisp Stones** marking the arena perimeter.
+- **100% Survival-Safe World Sandbox**: Active rounds suppress vanilla `RandEventSystem` raids, prevent death pins, skill drain, and tombstones, preserve crash-safe inventory/food/status-effect restoration, and protect tamed survival pets (`IsTamed`) alongside vanilla carts, ships, and player bases.
+- **Grounded Bot AI 3.0**: `ObjectDB`-validated `VisEquipment` Viking bots and *Guess Who* villagers navigate grounded terrain and multi-story structures using dual-layer floor/stair snapping, 3-ray whisker obstacle steering, stuck-unwedge rotation, and water recovery.
+
+---
+
 ## 5-Mod Party Suite Coexistence & `ValheimPartyHub` Integration
 
 `ValheimPropHunt v1.7.0` coexists cleanly side-by-side with `ValheimTTT`, `ValheimFlood`, `ValheimDeathrun`, and **`ValheimPartyHub` (`[F2]`)** in the **same r2modman/Gale profile or dedicated server** with zero DLL swapping:
@@ -182,7 +193,8 @@ Apply via **`F4`** or `/ph preset <name>` (exact values from `PropCatalog.cs`):
 ## Commands & Controls
 
 - `/ph menu` / **`F4`** — 3-tab Valheim woodpanel (`[1] Play & Loadout`, `[2] Rules & Mutators`, `[3] Guide & Controls` — switch tabs live with `1`/`2`/`3`).
-- `/ph start [arena|random]` — Launches the configured competitive mode across **9 built-in sky arenas** (`TavernCourtyard`, `BlackForestOutpost`, `VikingMeadhall`, `MountainKeep`, `DvergrDockyard`, `AshlandsCitadel`, `MistlandsLibrary`, `SunkenCryptCourtyard`, `DeepNorthMeadhall`) or custom captured bases.
+- `/ph start [arena|random]` — Launches the configured competitive mode across **9 built-in arenas** (`TavernCourtyard`, `BlackForestOutpost`, `VikingMeadhall`, `MountainKeep`, `DvergrDockyard`, `AshlandsCitadel`, `MistlandsLibrary`, `SunkenCryptCourtyard`, `DeepNorthMeadhall`) on grounded biome clearings (or legacy sky platforms) or custom captured bases.
+- `/ph here [radius]` — Starts an instant **Open-World** match right at your current location bordered by 16 zero-ZDO Runic Boundary Wisp Stones.
 - `/ph bots <0-4>` — Configures patrolling AI Seeker bots (`0` disables; solo starts automatically spawn 1 AI Seeker).
 - `/ph hiderbots <0-6>` — Configures disguised AI Hider bots (`0` disables; bots taunt, pop smoke, flee, and swap disguises for solo or co-op Seeker hunts).
 - `/ph spectate` — Opts a late-joining survival player into the active round as a Spectator.
