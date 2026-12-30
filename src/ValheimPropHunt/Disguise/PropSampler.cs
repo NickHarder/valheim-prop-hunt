@@ -5,6 +5,7 @@ using UnityEngine;
 using ValheimPropHunt.Camera;
 using ValheimPropHunt.Config;
 using ValheimPropHunt.Core;
+using ValheimPropHunt.UI;
 
 namespace ValheimPropHunt.Disguise
 {
@@ -78,7 +79,7 @@ namespace ValheimPropHunt.Disguise
                 return;
             }
 
-            if (!PropHuntState.IsAlive(local) || local.IsDead() || !local.TakeInput())
+            if (!PropHuntState.IsAlive(local) || local.IsDead() || !local.TakeInput() || IsUiBlockingInput())
             {
                 return;
             }
@@ -103,6 +104,17 @@ namespace ValheimPropHunt.Disguise
             return PropHuntState.IsInMatch &&
                    (PropHuntState.IsOpenWorldMatch ||
                     ValheimPropHunt.Arena.GroundedArenaLocator.IsOpenWorldArenaName(PropHuntState.ActiveArenaName));
+        }
+
+        private static bool IsUiBlockingInput()
+        {
+            return PropHuntMenuPanel.IsMenuOpen ||
+                   global::Console.IsVisible() ||
+                   TextInput.IsVisible() ||
+                   Menu.IsVisible() ||
+                   InventoryGui.IsVisible() ||
+                   Minimap.IsOpen() ||
+                   (Chat.instance != null && Chat.instance.HasFocus());
         }
 
         public static bool TrySamplePropUnderCrosshair(

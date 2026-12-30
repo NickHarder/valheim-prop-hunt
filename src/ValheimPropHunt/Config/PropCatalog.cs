@@ -645,6 +645,76 @@ namespace ValheimPropHunt.Config
             }
         }
 
+        /// <summary>
+        /// Pure-C# 1-line newcomer role, objective, and primary-keybind cue for round start &amp; HUD clarity
+        /// across all 12 <see cref="MatchMode"/> values for both Hider and Seeker roles.
+        /// </summary>
+        public static string FormatRoleObjectiveCue(MatchMode mode, bool isSeeker)
+        {
+            if (isSeeker)
+            {
+                switch (mode)
+                {
+                    case MatchMode.Standard:
+                        return "SEEKER — Hunt disguised props with your weapons & [R] Recon Ping! Beware decoy traps!";
+                    case MatchMode.PracticeHider:
+                        return "SEEKER PRACTICE — Test weapon swings, [2] utility & [R] Recon Ping around the arena!";
+                    case MatchMode.PracticeSeeker:
+                        return "SEEKER PRACTICE — Track taunting decoy props with weapons & [R] Recon Ping to clear them all!";
+                    case MatchMode.Infected:
+                        return "SEEKER (INFECTED) — Hunt props with weapons & [R] Recon Ping! Every catch grows the Seeker pack!";
+                    case MatchMode.PropRoulette:
+                        return "SEEKER (ROULETTE) — Watch for props auto-morphing on the timer! Sweep with weapons & [R] Recon Ping!";
+                    case MatchMode.Doppelganger:
+                        return "SEEKER (DOPPELGANGER) — Extra mimic props clutter the arena! Use [R] Recon Ping & watch for fake taunts!";
+                    case MatchMode.TagSwap:
+                        return "SEEKER (TAG SWAP) — Tag any disguised prop with weapons or [R] Recon Ping to swap into a Hider!";
+                    case MatchMode.FreezeTag:
+                        return "SEEKER (FREEZE TAG) — Freeze every Hider with weapons & [R] Recon Ping—guard statues from rescues!";
+                    case MatchMode.HunterRevenge:
+                        return "SEEKER (REVENGE) — Hunt props with weapons & [R] Recon Ping—watch out for small-prop [K] tackles!";
+                    case MatchMode.StormRoyale:
+                        return "SEEKER (STORM) — Odin's storm pushes props inward! Hunt inside the ring with weapons & [R] Recon Ping!";
+                    case MatchMode.WispHunt:
+                        return "SEEKER (WISPLIGHT) — Your Wisplight parts the fog! Hunt props with weapons & [R] Recon Ping!";
+                    case MatchMode.GuessWho:
+                        return "SEEKER (GUESS WHO) — Spot human players acting odd in the villager crowd! Use weapons & [R] Recon Ping!";
+                    default:
+                        return "SEEKER — Hunt disguised props with your weapons & [R] Recon Ping! Beware decoy traps!";
+                }
+            }
+
+            switch (mode)
+            {
+                case MatchMode.Standard:
+                    return "HIDER — Aim at any village prop & press [E]/[G] to disguise, [F] to lock! Outlast the Seekers!";
+                case MatchMode.PracticeHider:
+                    return "HIDER PRACTICE — Aim at any prop & press [E]/[G] to disguise, [Q]/[E] to rotate, [F] to lock!";
+                case MatchMode.PracticeSeeker:
+                    return "HIDER PRACTICE — Aim at any prop & press [E]/[G] to disguise, [F] to lock & test escape tools!";
+                case MatchMode.Infected:
+                    return "HIDER (INFECTED) — Disguise with [E]/[G] & [F] lock! Caught Hiders turn into Seekers—survive!";
+                case MatchMode.PropRoulette:
+                    return "HIDER (ROULETTE) — Your disguise auto-morphs on a timer! Use [F] lock & [C] smoke to reposition!";
+                case MatchMode.Doppelganger:
+                    return "HIDER (DOPPELGANGER) — Blend among mimic decoys with [E]/[G], [F] lock & [T] phantom taunts!";
+                case MatchMode.TagSwap:
+                    return "HIDER (TAG SWAP) — Disguise with [E]/[G] & evade tags—be a Hider when the clock hits zero!";
+                case MatchMode.FreezeTag:
+                    return "HIDER (FREEZE TAG) — Disguise with [E]/[G] & [F] lock! Stand near frozen allies for 2s to thaw them!";
+                case MatchMode.HunterRevenge:
+                    return "HIDER (REVENGE) — Morph into a small prop with [E]/[G] & press [K] to Ankle-Biter tackle Seekers!";
+                case MatchMode.StormRoyale:
+                    return "HIDER (STORM) — Disguise with [E]/[G] & stay inside Odin's shrinking storm ring! Outlast Seekers!";
+                case MatchMode.WispHunt:
+                    return "HIDER (WISPLIGHT) — Use the Mistlands fog, [E]/[G] disguise & [F] lock to slip past Seeker lanterns!";
+                case MatchMode.GuessWho:
+                    return "HIDER (GUESS WHO) — Blend into the villager crowd, press [G] to body-swap & [E] on Rune Tasks!";
+                default:
+                    return "HIDER — Aim at any village prop & press [E]/[G] to disguise, [F] to lock! Outlast the Seekers!";
+            }
+        }
+
         public static string GetPresetDescription(RulePreset preset)
         {
             switch (preset)

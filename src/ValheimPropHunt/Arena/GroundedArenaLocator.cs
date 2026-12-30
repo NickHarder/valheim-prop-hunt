@@ -281,6 +281,15 @@ namespace ValheimPropHunt.Arena
             out Vector3 villageCenter,
             out string locationName)
         {
+            return TryLocateRealValheimVillage(nearPos, out villageCenter, out locationName, logResult: true);
+        }
+
+        public static bool TryLocateRealValheimVillage(
+            Vector3 nearPos,
+            out Vector3 villageCenter,
+            out string locationName,
+            bool logResult)
+        {
             villageCenter = Vector3.zero;
             locationName = string.Empty;
 
@@ -338,8 +347,49 @@ namespace ValheimPropHunt.Arena
 
             villageCenter = new Vector3(best.X, best.Y, best.Z);
             locationName = best.LocationName;
-            Jotunn.Logger.LogInfo(
-                $"[GroundedArenaLocator] Located real vanilla Valheim village '{locationName}' at ({best.X:0.0}, {best.Y:0.0}, {best.Z:0.0}) [biome={best.Biome}, placed={best.IsPlaced}, score={bestScore:0.0}].");
+            if (logResult)
+            {
+                Jotunn.Logger.LogInfo(
+                    $"[GroundedArenaLocator] Located real vanilla Valheim village '{locationName}' at ({best.X:0.0}, {best.Y:0.0}, {best.Z:0.0}) [biome={best.Biome}, placed={best.IsPlaced}, score={bestScore:0.0}].");
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Lightweight active-ward clearance check within <paramref name="radiusMeters"/> (default 150m)
+        /// around <paramref name="worldPos"/> in XZ, scanning only loaded <see cref="PrivateArea.m_allAreas"/>.
+        /// </summary>
+        public static bool IsWardClearNear(Vector3 worldPos, float radiusMeters = PrivateAreaExclusionRadius)
+        {
+            if (PrivateArea.m_allAreas == null || PrivateArea.m_allAreas.Count == 0)
+            {
+                return true;
+            }
+
+            float safeRadius = radiusMeters > 0f ? radiusMeters : PrivateAreaExclusionRadius;
+            float radiusSq = safeRadius * safeRadius;
+            for (int i = 0; i < PrivateArea.m_allAreas.Count; i++)
+            {
+                PrivateArea area = PrivateArea.m_allAreas[i];
+                if (area == null)
+                {
+                    continue;
+                }
+
+                Vector3 p = area.transform.position;
+                if (p.y >= PropHuntState.SkyArenaMinAltitudeY)
+                {
+                    continue;
+                }
+
+                float dx = worldPos.x - p.x;
+                float dz = worldPos.z - p.z;
+                if ((dx * dx + dz * dz) <= radiusSq)
+                {
+                    return false;
+                }
+            }
+
             return true;
         }
 

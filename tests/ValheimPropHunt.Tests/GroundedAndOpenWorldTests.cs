@@ -7,6 +7,7 @@ using Mono.Cecil;
 using Mono.Cecil.Cil;
 using ValheimPropHunt.Arena;
 using ValheimPropHunt.Config;
+using ValheimPropHunt.Core;
 using Xunit;
 
 namespace ValheimPropHunt.Tests
@@ -914,6 +915,168 @@ namespace ValheimPropHunt.Tests
             }
             Assert.True(visualStripTypes.ContainsKey("Collider"));
             Assert.True(visualStripTypes.ContainsKey("Rigidbody"));
+        }
+
+        // ------------------------------------------------------------------
+        // 8. Milestone M4: Live Venue Readiness Badge, Role Objective Cues & Input Hygiene
+        // ------------------------------------------------------------------
+
+        [Fact]
+        public void GroundedArenaLocator_FormatLiveVenueReadinessLine_FormatsAllStatesCleanly()
+        {
+            string readyLine = GroundedArenaLocator.FormatLiveVenueReadinessLine(
+                biomeName: "Meadows",
+                elevationY: 34.2f,
+                wardClear: true,
+                nearestVillageName: "WoodVillage1",
+                nearestVillageDistMeters: 410.4f,
+                placementMode: "Grounded");
+
+            Assert.Equal(
+                "Here: Meadows (Y=34m, Ward-Clear) | Nearest Village: WoodVillage1 (410m) | Placement: Grounded",
+                readyLine);
+
+            string wardedLine = GroundedArenaLocator.FormatLiveVenueReadinessLine(
+                biomeName: "BlackForest",
+                elevationY: 51.6f,
+                wardClear: false,
+                nearestVillageName: "StoneTowerRuins03",
+                nearestVillageDistMeters: 185.0f,
+                placementMode: "OpenWorld");
+
+            Assert.Equal(
+                "Here: BlackForest (Y=52m, Ward-Blocked) | Nearest Village: StoneTowerRuins03 (185m) | Placement: OpenWorld",
+                wardedLine);
+
+            string noVillageLine = GroundedArenaLocator.FormatLiveVenueReadinessLine(
+                biomeName: "",
+                elevationY: float.NaN,
+                wardClear: true,
+                nearestVillageName: "",
+                nearestVillageDistMeters: -1f,
+                placementMode: "");
+
+            Assert.Equal(
+                "Here: Unknown (Y=?m, Ward-Clear) | Nearest Village: None | Placement: Grounded",
+                noVillageLine);
+
+            string villageNoDistLine = GroundedArenaLocator.FormatLiveVenueReadinessLine(
+                biomeName: "Plains",
+                elevationY: 39.0f,
+                wardClear: true,
+                nearestVillageName: "GoblinCamp2",
+                nearestVillageDistMeters: float.NaN,
+                placementMode: "SkyPlatform");
+
+            Assert.Equal(
+                "Here: Plains (Y=39m, Ward-Clear) | Nearest Village: GoblinCamp2 | Placement: SkyPlatform",
+                villageNoDistLine);
+        }
+
+        [Fact]
+        public void PropCatalog_FormatRoleObjectiveCue_CoversAll12MatchModesForBothHiderAndSeeker()
+        {
+            MatchMode[] allModes = (MatchMode[])Enum.GetValues(typeof(MatchMode));
+            Assert.Equal(12, allModes.Length);
+
+            var seenHiderCues = new HashSet<string>(StringComparer.Ordinal);
+            var seenSeekerCues = new HashSet<string>(StringComparer.Ordinal);
+
+            foreach (MatchMode mode in allModes)
+            {
+                string hiderCue = PropCatalog.FormatRoleObjectiveCue(mode, isSeeker: false);
+                string seekerCue = PropCatalog.FormatRoleObjectiveCue(mode, isSeeker: true);
+
+                Assert.False(string.IsNullOrWhiteSpace(hiderCue), $"Hider cue missing for {mode}.");
+                Assert.False(string.IsNullOrWhiteSpace(seekerCue), $"Seeker cue missing for {mode}.");
+
+                // Single crisp line, readable in 3 seconds
+                Assert.DoesNotContain("\n", hiderCue);
+                Assert.DoesNotContain("\r", hiderCue);
+                Assert.DoesNotContain("\n", seekerCue);
+                Assert.DoesNotContain("\r", seekerCue);
+                Assert.InRange(hiderCue.Length, 32, 130);
+                Assert.InRange(seekerCue.Length, 32, 130);
+
+                // Clear role prefix & primary keybind prompt
+                Assert.StartsWith("HIDER", hiderCue, StringComparison.Ordinal);
+                Assert.StartsWith("SEEKER", seekerCue, StringComparison.Ordinal);
+                Assert.Contains("[", hiderCue, StringComparison.Ordinal);
+                Assert.Contains("]", hiderCue, StringComparison.Ordinal);
+                Assert.Contains("[", seekerCue, StringComparison.Ordinal);
+                Assert.Contains("]", seekerCue, StringComparison.Ordinal);
+
+                // Hider and Seeker cues must differ
+                Assert.NotEqual(hiderCue, seekerCue);
+
+                seenHiderCues.Add(hiderCue);
+                seenSeekerCues.Add(seekerCue);
+            }
+
+            // Every single one of the 12 modes has a tailored Hider cue and a tailored Seeker cue
+            Assert.Equal(12, seenHiderCues.Count);
+            Assert.Equal(12, seenSeekerCues.Count);
+        }
+
+        [Fact]
+        public void CecilAudit_M4UxHygiene_WiresLiveReadinessRoleCuesAndFullModalInputGates()
+        {
+            using var modAssembly = LoadModAssembly();
+
+            // 1. PropHuntMenuPanel wires FormatLiveVenueReadinessLine, TryLocateRealValheimVillage, IsWardClearNear
+            TypeDefinition? menuType = modAssembly.MainModule.GetType("ValheimPropHunt.UI.PropHuntMenuPanel");
+            Assert.NotNull(menuType);
+
+            var menuCalls = menuType!.Methods
+                .Where(m => m.HasBody)
+                .SelectMany(m => m.Body.Instructions)
+                .Select(i => i.Operand as MethodReference)
+                .Where(mr => mr != null)
+                .ToList();
+
+            Assert.Contains(menuCalls, mr => mr!.DeclaringType?.Name == "GroundedArenaLocator" && mr.Name == "FormatLiveVenueReadinessLine");
+            Assert.Contains(menuCalls, mr => mr!.DeclaringType?.Name == "GroundedArenaLocator" && mr.Name == "TryLocateRealValheimVillage");
+            Assert.Contains(menuCalls, mr => mr!.DeclaringType?.Name == "GroundedArenaLocator" && mr.Name == "IsWardClearNear");
+
+            MethodDefinition? menuInputGate = menuType.Methods.FirstOrDefault(m => m.Name == "IsTextInputBlocking" && m.HasBody);
+            Assert.NotNull(menuInputGate);
+            AssertModalInputGateCoversAllFiveModals(menuInputGate!, "PropHuntMenuPanel.IsTextInputBlocking");
+
+            // 2. PropHuntHud wires FormatRoleObjectiveCue and full 5-modal input gate
+            TypeDefinition? hudType = modAssembly.MainModule.GetType("ValheimPropHunt.UI.PropHuntHud");
+            Assert.NotNull(hudType);
+            bool hudCallsRoleCue = hudType!.Methods
+                .Where(m => m.HasBody)
+                .SelectMany(m => m.Body.Instructions)
+                .Any(i => i.Operand is MethodReference mr &&
+                          mr.DeclaringType?.Name == "PropCatalog" &&
+                          mr.Name == "FormatRoleObjectiveCue");
+            Assert.True(hudCallsRoleCue, "PropHuntHud must invoke PropCatalog.FormatRoleObjectiveCue.");
+
+            MethodDefinition? hudInputGate = hudType.Methods.FirstOrDefault(m => m.Name == "IsTextInputBlocking" && m.HasBody);
+            Assert.NotNull(hudInputGate);
+            AssertModalInputGateCoversAllFiveModals(hudInputGate!, "PropHuntHud.IsTextInputBlocking");
+
+            // 3. PropSampler also enforces full 5-modal input gate
+            TypeDefinition? samplerType = modAssembly.MainModule.GetType("ValheimPropHunt.Disguise.PropSampler");
+            Assert.NotNull(samplerType);
+            MethodDefinition? samplerInputGate = samplerType!.Methods.FirstOrDefault(m => m.Name == "IsUiBlockingInput" && m.HasBody);
+            Assert.NotNull(samplerInputGate);
+            AssertModalInputGateCoversAllFiveModals(samplerInputGate!, "PropSampler.IsUiBlockingInput");
+        }
+
+        private static void AssertModalInputGateCoversAllFiveModals(MethodDefinition gateMethod, string label)
+        {
+            var calls = gateMethod.Body.Instructions
+                .Select(i => i.Operand as MethodReference)
+                .Where(mr => mr != null)
+                .ToList();
+
+            Assert.True(calls.Any(mr => mr!.DeclaringType?.Name == "Console" && mr.Name == "IsVisible"), $"{label} must check Console.IsVisible().");
+            Assert.True(calls.Any(mr => mr!.DeclaringType?.Name == "Chat" && mr.Name == "HasFocus"), $"{label} must check Chat.HasFocus().");
+            Assert.True(calls.Any(mr => mr!.DeclaringType?.Name == "TextInput" && mr.Name == "IsVisible"), $"{label} must check TextInput.IsVisible().");
+            Assert.True(calls.Any(mr => mr!.DeclaringType?.Name == "Minimap" && mr.Name == "IsOpen"), $"{label} must check Minimap.IsOpen().");
+            Assert.True(calls.Any(mr => mr!.DeclaringType?.Name == "Menu" && mr.Name == "IsVisible"), $"{label} must check Menu.IsVisible().");
         }
 
         private static AssemblyDefinition LoadModAssembly()

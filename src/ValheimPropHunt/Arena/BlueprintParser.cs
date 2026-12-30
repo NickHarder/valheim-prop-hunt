@@ -2219,6 +2219,56 @@ namespace ValheimPropHunt.Arena
             return result;
         }
 
+        /// <summary>
+        /// Pure-C# formatter for the live 2.0s-cached venue readiness strip in the [F4] lobby panel.
+        /// Example: "Here: Meadows (Y=34m, Ward-Clear) | Nearest Village: WoodVillage1 (410m) | Placement: Grounded"
+        /// </summary>
+        public static string FormatLiveVenueReadinessLine(
+            string biomeName,
+            float elevationY,
+            bool wardClear,
+            string nearestVillageName,
+            float nearestVillageDistMeters,
+            string placementMode)
+        {
+            string safeBiome = string.IsNullOrWhiteSpace(biomeName) ? "Unknown" : biomeName.Trim();
+            string elevText = (!float.IsNaN(elevationY) && !float.IsInfinity(elevationY))
+                ? string.Format(CultureInfo.InvariantCulture, "Y={0}m", (int)Math.Round(elevationY, MidpointRounding.AwayFromZero))
+                : "Y=?m";
+            string wardText = wardClear ? "Ward-Clear" : "Ward-Blocked";
+
+            string villageText;
+            if (!string.IsNullOrWhiteSpace(nearestVillageName))
+            {
+                string trimmedVillage = nearestVillageName.Trim();
+                if (!float.IsNaN(nearestVillageDistMeters) &&
+                    !float.IsInfinity(nearestVillageDistMeters) &&
+                    nearestVillageDistMeters >= 0f)
+                {
+                    int roundedDist = (int)Math.Round(nearestVillageDistMeters, MidpointRounding.AwayFromZero);
+                    villageText = string.Format(CultureInfo.InvariantCulture, "{0} ({1}m)", trimmedVillage, roundedDist);
+                }
+                else
+                {
+                    villageText = trimmedVillage;
+                }
+            }
+            else
+            {
+                villageText = "None";
+            }
+
+            string safePlacement = string.IsNullOrWhiteSpace(placementMode) ? "Grounded" : placementMode.Trim();
+            return string.Format(
+                CultureInfo.InvariantCulture,
+                "Here: {0} ({1}, {2}) | Nearest Village: {3} | Placement: {4}",
+                safeBiome,
+                elevText,
+                wardText,
+                villageText,
+                safePlacement);
+        }
+
         private static string NormalizeArenaToken(string raw)
         {
             if (string.IsNullOrWhiteSpace(raw))

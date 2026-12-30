@@ -37,9 +37,12 @@ namespace ValheimPropHunt.UI
         private static readonly Color AbilityPillBgCooldown = new Color(0.05f, 0.05f, 0.08f, 0.64f);
         private static readonly Color AbilityCooldownTextColor = new Color(0.76f, 0.78f, 0.82f, 0.85f);
         private static readonly Color RadarLegendTextColor = new Color(0.90f, 0.90f, 0.86f, 0.94f);
+        private static readonly Color RoleCueHiderColor = new Color(0.62f, 0.96f, 0.72f, 1f);
+        private static readonly Color RoleCueSeekerColor = new Color(1.0f, 0.76f, 0.42f, 1f);
 
         private const int MaxAbilityPillSlots = 8;
         private const int RadarLegendCount = 7;
+        private const float RoleCueDisplayDurationSec = 9.0f;
 
         private struct AbilityPillSlot
         {
@@ -67,6 +70,8 @@ namespace ValheimPropHunt.UI
         private static Text _topBarText;
         private static GameObject _statusPillObj;
         private static Text _statusPillText;
+        private static GameObject _roleCueBannerObj;
+        private static Text _roleCueBannerText;
         private static GameObject _abilityStripObj;
         private static readonly AbilityPillSlot[] AbilityPills = new AbilityPillSlot[MaxAbilityPillSlots];
         private static GameObject _radarLegendObj;
@@ -148,9 +153,15 @@ namespace ValheimPropHunt.UI
 
         // Dirty-state caches for HUD texts
         private static int _lastBlindfoldSec = -1;
+        private static MatchMode _lastBlindfoldMode = (MatchMode)(-1);
         private static SeekerLoadoutClass _lastBlindfoldLoadout = (SeekerLoadoutClass)(-1);
         private static int _lastBlindfoldPrimaryDmg = -1;
         private static int _lastBlindfoldWhiffHp = -1;
+
+        private static PropHuntPhase _lastRoleCuePhase = (PropHuntPhase)(-1);
+        private static PlayerRole _lastRoleCueRole = (PlayerRole)(-1);
+        private static MatchMode _lastRoleCueMode = (MatchMode)(-1);
+        private static float _roleCueVisibleUntil;
 
         private static PropHuntPhase _lastTopBarPhase = (PropHuntPhase)(-1);
         private static int _lastTopBarSec = -1;
@@ -370,6 +381,7 @@ namespace ValheimPropHunt.UI
                 SetActiveSafe(_blindfoldObj, false);
                 SetActiveSafe(_topBarObj, false);
                 SetActiveSafe(_statusPillObj, false);
+                SetActiveSafe(_roleCueBannerObj, false);
                 SetActiveSafe(_abilityStripObj, false);
                 SetActiveSafe(_radarLegendObj, false);
                 SetActiveSafe(_beehiveVignetteObj, false);
@@ -437,11 +449,13 @@ namespace ValheimPropHunt.UI
                 int whiffHp = Mathf.RoundToInt(SeekerWeaponCatalog.ScaleWhiffPenalty(kitStats.BaseWhiffPenaltyHp, PropHuntConfig.EffectiveWrongHitPenaltyHp));
 
                 if (_lastBlindfoldSec != wholeSec ||
+                    _lastBlindfoldMode != mode ||
                     _lastBlindfoldLoadout != activeKit ||
                     _lastBlindfoldPrimaryDmg != primaryDmg ||
                     _lastBlindfoldWhiffHp != whiffHp)
                 {
                     _lastBlindfoldSec = wholeSec;
+                    _lastBlindfoldMode = mode;
                     _lastBlindfoldLoadout = activeKit;
                     _lastBlindfoldPrimaryDmg = primaryDmg;
                     _lastBlindfoldWhiffHp = whiffHp;
@@ -449,7 +463,9 @@ namespace ValheimPropHunt.UI
                     BlindfoldSb.Clear();
                     BlindfoldSb.Append("SEEKERS BLINDFOLDED\nSEEKERS RELEASE IN ");
                     AppendFormattedTime(BlindfoldSb, wholeSec);
-                    BlindfoldSb.Append("\n\nHiders are choosing props...\n\nPress [1-4] to swap Weapon Kit: ");
+                    BlindfoldSb.Append("\n\n");
+                    BlindfoldSb.Append(PropCatalog.FormatRoleObjectiveCue(mode, isSeeker: true));
+                    BlindfoldSb.Append("\n\nPress [1-4] to swap Weapon Kit: ");
                     BlindfoldSb.Append(kitStats.DisplayName);
                     BlindfoldSb.Append(" (");
                     BlindfoldSb.Append(primaryDmg);
@@ -643,6 +659,9 @@ namespace ValheimPropHunt.UI
 
             // 2b. Compact Twist Status Pill (Forsaken Surge, Mead Buff, Wisplight Shroud, Portal CD)
             UpdateTwistStatusPill(phase, mode, local, localRole);
+
+            // 2c. Concise 1-Line Newcomer Role & Objective Cue Banner on round start / role swap
+            UpdateRoleObjectiveCueBanner(phase, mode, local, localRole, showBlindfold);
 
             // 3. Bottom-Left Hider / Seeker / Spectator Controls Hint
             KeyCode scoreboardKey = PropHuntConfig.ScoreboardKey != null ? PropHuntConfig.ScoreboardKey.Value : KeyCode.F3;
@@ -1555,6 +1574,52 @@ namespace ValheimPropHunt.UI
             _statusPillText.text = StatusPillSb.ToString();
         }
 
+        private static void UpdateRoleObjectiveCueBanner(
+            PropHuntPhase phase,
+            MatchMode mode,
+            Player local,
+            PlayerRole localRole,
+            bool showBlindfold)
+        {
+            if (_roleCueBannerObj == null || _roleCueBannerText == null)
+            {
+                return;
+            }
+
+            bool isActiveRole =
+                PropHuntState.IsLocalParticipant &&
+                (phase == PropHuntPhase.PreHide || phase == PropHuntPhase.ActiveHunt) &&
+                (localRole == PlayerRole.Hider || localRole == PlayerRole.Seeker) &&
+                local != null &&
+                PropHuntState.IsAlive(local);
+
+            if (!isActiveRole)
+            {
+                _lastRoleCuePhase = (PropHuntPhase)(-1);
+                _lastRoleCueRole = (PlayerRole)(-1);
+                _lastRoleCueMode = (MatchMode)(-1);
+                _roleCueVisibleUntil = 0f;
+                SetActiveSafe(_roleCueBannerObj, false);
+                return;
+            }
+
+            if (_lastRoleCuePhase != phase || _lastRoleCueRole != localRole || _lastRoleCueMode != mode)
+            {
+                _lastRoleCuePhase = phase;
+                _lastRoleCueRole = localRole;
+                _lastRoleCueMode = mode;
+                _roleCueVisibleUntil = Time.unscaledTime + RoleCueDisplayDurationSec;
+
+                bool isSeeker = localRole == PlayerRole.Seeker;
+                _roleCueBannerText.text = PropCatalog.FormatRoleObjectiveCue(mode, isSeeker);
+                _roleCueBannerText.color = isSeeker ? RoleCueSeekerColor : RoleCueHiderColor;
+            }
+
+            bool beehiveActive = _beehiveVignetteObj != null && _beehiveVignetteObj.activeSelf;
+            bool visible = !showBlindfold && !beehiveActive && Time.unscaledTime < _roleCueVisibleUntil;
+            SetActiveSafe(_roleCueBannerObj, visible);
+        }
+
         private static bool IsStormOrWetWeatherActive()
         {
             ArenaWeatherPreset preset = PropHuntConfig.EffectiveWeatherPreset;
@@ -1632,6 +1697,7 @@ namespace ValheimPropHunt.UI
             SetActiveSafe(_blindfoldObj, false);
             SetActiveSafe(_topBarObj, false);
             SetActiveSafe(_statusPillObj, false);
+            SetActiveSafe(_roleCueBannerObj, false);
             SetActiveSafe(_abilityStripObj, false);
             SetActiveSafe(_radarLegendObj, false);
             SetActiveSafe(_beehiveVignetteObj, false);
@@ -1659,9 +1725,15 @@ namespace ValheimPropHunt.UI
         private static void ResetDirtyTextCaches()
         {
             _lastBlindfoldSec = -1;
+            _lastBlindfoldMode = (MatchMode)(-1);
             _lastBlindfoldLoadout = (SeekerLoadoutClass)(-1);
             _lastBlindfoldPrimaryDmg = -1;
             _lastBlindfoldWhiffHp = -1;
+
+            _lastRoleCuePhase = (PropHuntPhase)(-1);
+            _lastRoleCueRole = (PlayerRole)(-1);
+            _lastRoleCueMode = (MatchMode)(-1);
+            _roleCueVisibleUntil = 0f;
 
             _lastTopBarPhase = (PropHuntPhase)(-1);
             _lastTopBarSec = -1;
@@ -1747,6 +1819,10 @@ namespace ValheimPropHunt.UI
             _lastCountdownWholeSec = -1;
             _overdriveNotifiedThisRound = false;
             _nextStormOutsideAlertTime = 0f;
+            _lastRoleCuePhase = (PropHuntPhase)(-1);
+            _lastRoleCueRole = (PlayerRole)(-1);
+            _lastRoleCueMode = (MatchMode)(-1);
+            _roleCueVisibleUntil = 0f;
         }
 
         private static bool IsTextInputBlocking()
@@ -1754,6 +1830,8 @@ namespace ValheimPropHunt.UI
             return PropHuntMenuPanel.IsMenuOpen ||
                    global::Console.IsVisible() ||
                    TextInput.IsVisible() ||
+                   Menu.IsVisible() ||
+                   Minimap.IsOpen() ||
                    (Chat.instance != null && Chat.instance.HasFocus());
         }
 
@@ -1863,6 +1941,30 @@ namespace ValheimPropHunt.UI
             _statusPillText.resizeTextForBestFit = true;
             _statusPillText.resizeTextMinSize = 11;
             _statusPillText.resizeTextMaxSize = 15;
+
+            // Concise top-center round-start newcomer role & objective cue banner (non-overlapping below status pill)
+            _roleCueBannerObj = CreatePanel(
+                "PropHuntRoleObjectiveCueBanner",
+                _rootObj.transform,
+                new Vector2(0.5f, 1f),
+                new Vector2(0.5f, 1f),
+                new Vector2(-480f, -118f),
+                new Vector2(480f, -88f),
+                new Color(0.05f, 0.06f, 0.10f, 0.80f));
+            _roleCueBannerText = CreateTextElement(
+                "RoleObjectiveCueText",
+                _roleCueBannerObj.transform,
+                font,
+                15,
+                RoleCueHiderColor,
+                TextAnchor.MiddleCenter,
+                Vector2.zero,
+                Vector2.one,
+                new Vector2(12f, 2f),
+                new Vector2(-12f, -2f));
+            _roleCueBannerText.resizeTextForBestFit = true;
+            _roleCueBannerText.resizeTextMinSize = 11;
+            _roleCueBannerText.resizeTextMaxSize = 15;
 
             // Amber buzzing screen-edge vignette overlay for Beehive Booby-Decoy distraction
             _beehiveVignetteObj = new GameObject("PropHuntBeehiveVignette", typeof(RectTransform));
@@ -2046,6 +2148,8 @@ namespace ValheimPropHunt.UI
             _topBarText = null;
             _statusPillObj = null;
             _statusPillText = null;
+            _roleCueBannerObj = null;
+            _roleCueBannerText = null;
             _abilityStripObj = null;
             for (int i = 0; i < MaxAbilityPillSlots; i++)
             {
@@ -2770,6 +2874,7 @@ namespace ValheimPropHunt.UI
             {
                 if (PropHuntState.IsLocalParticipant &&
                     container == null &&
+                    !IsTextInputBlocking() &&
                     (PropHuntConfig.ScoreboardKey?.Value ?? KeyCode.F3) == KeyCode.Tab &&
                     Input.GetKey(KeyCode.Tab))
                 {

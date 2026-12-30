@@ -18,6 +18,7 @@ namespace ValheimPropHunt.UI
     {
         private const int MaxVoteSlots = 4;
         private const int KitCount = 4;
+        private const float VenueReadinessProbeIntervalSec = 2.0f;
         private const string DefaultCustomProfileName = "PartyCustom";
 
         private static readonly string[] DefaultProfileSlots =
@@ -204,6 +205,7 @@ namespace ValheimPropHunt.UI
         private static StepperControl _lobbyHiderBotsStepper;
         private static LabelRef _lobbyPlacementButtonText;
         private static LabelRef _lobbyDescriptionText;
+        private static LabelRef _lobbyVenueReadinessText;
         private static Button _spectateButton;
         private static LabelRef _spectateButtonText;
         private static readonly List<Button> AdminButtons = new List<Button>(32);
@@ -296,6 +298,14 @@ namespace ValheimPropHunt.UI
         private static string _lastRenderedPlacementMode;
         private static int _lastRenderedBotCount = -1;
         private static int _lastRenderedHiderBotCount = -1;
+        private static float _nextVenueReadinessProbeTime = float.NegativeInfinity;
+        private static string _cachedProbeBiome = "Unknown";
+        private static float _cachedProbeElevationY = float.NaN;
+        private static bool _cachedProbeWardClear = true;
+        private static string _cachedProbeVillageName = string.Empty;
+        private static float _cachedProbeVillageDistMeters = -1f;
+        private static string _lastRenderedVenueReadinessLine;
+        private static bool _lastRenderedVenueWardClear = true;
         private static bool _hasRenderedSpectate;
         private static bool _lastRenderedShowSpectate;
 
@@ -411,6 +421,7 @@ namespace ValheimPropHunt.UI
 
             _cachedInlineBannerVersion = -1;
             _cachedInlineBannerLine = string.Empty;
+            _nextVenueReadinessProbeTime = float.NegativeInfinity;
 
             ResetDirtyCaches();
         }
@@ -482,6 +493,12 @@ namespace ValheimPropHunt.UI
 
             if (_isOpen)
             {
+                if (Menu.IsVisible())
+                {
+                    CloseMenu();
+                    return;
+                }
+
                 if (!textBlocked && (Input.GetKeyDown(KeyCode.Escape) || (menuKey != KeyCode.None && Input.GetKeyDown(menuKey))))
                 {
                     CloseMenu();
@@ -825,7 +842,7 @@ namespace ValheimPropHunt.UI
                 center,
                 Vector2.zero,
                 740f,
-                650f,
+                672f,
                 false);
 
             if (_panelObj == null)
@@ -923,7 +940,7 @@ namespace ValheimPropHunt.UI
                 "FooterHint",
                 "Host/admin rules are validated by server authority and synced to all players.",
                 _panelObj.transform,
-                new Vector2(0f, -296f),
+                new Vector2(0f, -312f),
                 680f,
                 20f,
                 font,
@@ -946,7 +963,7 @@ namespace ValheimPropHunt.UI
             rt.anchorMax = new Vector2(0.5f, 0.5f);
             rt.pivot = new Vector2(0.5f, 0.5f);
             rt.anchoredPosition = Vector2.zero;
-            rt.sizeDelta = new Vector2(740f, 650f);
+            rt.sizeDelta = new Vector2(740f, 672f);
             return go;
         }
 
@@ -1153,9 +1170,9 @@ namespace ValheimPropHunt.UI
                 "LobbyModePresetDescription",
                 string.Empty,
                 root,
-                new Vector2(0f, -132f),
+                new Vector2(0f, -131f),
                 680f,
-                22f,
+                20f,
                 font,
                 11,
                 SubtitleColor,
@@ -1167,9 +1184,9 @@ namespace ValheimPropHunt.UI
                 "ActionStartMatchButton",
                 "Start Match",
                 root,
-                new Vector2(-230f, -162f),
+                new Vector2(-230f, -158f),
                 220f,
-                30f,
+                28f,
                 13,
                 OnStartMatchClicked,
                 trackStaticLabel: true);
@@ -1178,9 +1195,9 @@ namespace ValheimPropHunt.UI
                 "ActionPracticeHiderButton",
                 "Practice Hider",
                 root,
-                new Vector2(0f, -162f),
+                new Vector2(0f, -158f),
                 220f,
-                30f,
+                28f,
                 13,
                 OnPracticeHiderClicked,
                 trackStaticLabel: true);
@@ -1189,20 +1206,47 @@ namespace ValheimPropHunt.UI
                 "ActionPracticeSeekerButton",
                 "Practice Seeker",
                 root,
-                new Vector2(230f, -162f),
+                new Vector2(230f, -158f),
                 220f,
-                30f,
+                28f,
                 13,
                 OnPracticeSeekerClicked,
                 trackStaticLabel: true);
+
+            // Live 2.0s-cached biome, ward-clearance & nearest real Valheim village readiness strip
+            var readinessBgGo = new GameObject("LobbyLiveVenueReadinessBadge", typeof(RectTransform), typeof(Image));
+            readinessBgGo.transform.SetParent(root, false);
+            RectTransform readinessRt = readinessBgGo.GetComponent<RectTransform>();
+            readinessRt.anchorMin = new Vector2(0.5f, 0.5f);
+            readinessRt.anchorMax = new Vector2(0.5f, 0.5f);
+            readinessRt.pivot = new Vector2(0.5f, 0.5f);
+            readinessRt.anchoredPosition = new Vector2(0f, -185f);
+            readinessRt.sizeDelta = new Vector2(680f, 20f);
+            Image readinessImg = readinessBgGo.GetComponent<Image>();
+            readinessImg.color = StepperBgColor;
+            readinessImg.raycastTarget = false;
+
+            _lobbyVenueReadinessText = CreateMenuLabel(
+                "LobbyLiveVenueReadinessText",
+                string.Empty,
+                readinessBgGo.transform,
+                Vector2.zero,
+                668f,
+                18f,
+                font,
+                11,
+                EnabledToggleTextColor,
+                TextAnchor.MiddleCenter,
+                bestFit: true,
+                minFontSize: 8);
 
             CreateAdminButton(
                 "ActionPlayRightHereButton",
                 "Play Right Here (Open World)",
                 root,
-                new Vector2(-173f, -196f),
+                new Vector2(-173f, -212f),
                 334f,
-                30f,
+                28f,
                 13,
                 OnPlayRightHereClicked,
                 trackStaticLabel: true);
@@ -1211,9 +1255,9 @@ namespace ValheimPropHunt.UI
                 "ActionPlayRealVillageButton",
                 "Real Valheim Village",
                 root,
-                new Vector2(173f, -196f),
+                new Vector2(173f, -212f),
                 334f,
-                30f,
+                28f,
                 13,
                 OnPlayRealVillageClicked,
                 trackStaticLabel: true);
@@ -1222,9 +1266,9 @@ namespace ValheimPropHunt.UI
                 "ActionCaptureBaseButton",
                 "Capture Base (28m)",
                 root,
-                new Vector2(-173f, -230f),
+                new Vector2(-173f, -244f),
                 334f,
-                28f,
+                26f,
                 12,
                 OnCaptureBaseClicked,
                 trackStaticLabel: true);
@@ -1233,9 +1277,9 @@ namespace ValheimPropHunt.UI
                 "ActionStopMatchButton",
                 "Stop Match",
                 root,
-                new Vector2(173f, -230f),
+                new Vector2(173f, -244f),
                 334f,
-                28f,
+                26f,
                 12,
                 () => RequestHostCommand("stop", closeAfter: true),
                 trackStaticLabel: true);
@@ -1244,9 +1288,9 @@ namespace ValheimPropHunt.UI
                 "ActionSpectateActiveRoundButton",
                 "Spectate Active Round  (Join as Observer)",
                 root,
-                new Vector2(0f, -264f),
+                new Vector2(0f, -275f),
                 680f,
-                30f,
+                28f,
                 13,
                 OnSpectateActiveRoundClicked);
             _spectateButtonText = ExtractLabelRef(_spectateButton != null ? _spectateButton.gameObject : null);
@@ -2219,6 +2263,8 @@ namespace ValheimPropHunt.UI
             _lobbyHiderBotsStepper = default;
             _lobbyPlacementButtonText = default;
             _lobbyDescriptionText = default;
+            _lobbyVenueReadinessText = default;
+            _nextVenueReadinessProbeTime = float.NegativeInfinity;
             _spectateButton = null;
             _spectateButtonText = default;
 
@@ -2925,6 +2971,7 @@ namespace ValheimPropHunt.UI
                 RefreshLoadoutAndUtilityButtons();
                 RefreshVoteButtons();
                 RefreshLobbySetupButtons(isAdmin);
+                RefreshLiveVenueReadinessBadge();
                 RefreshSpectateButton();
             }
             else if (_activeTab == 1)
@@ -3405,6 +3452,90 @@ namespace ValheimPropHunt.UI
             }
 
             _hasRenderedLobbySetup = true;
+        }
+
+        private static void RefreshLiveVenueReadinessBadge()
+        {
+            if (!_lobbyVenueReadinessText.IsValid)
+            {
+                return;
+            }
+
+            float now = Time.unscaledTime;
+            if (now >= _nextVenueReadinessProbeTime)
+            {
+                _nextVenueReadinessProbeTime = now + VenueReadinessProbeIntervalSec;
+                SampleLiveVenueReadiness();
+            }
+
+            string placementMode = PropHuntConfig.EffectiveArenaPlacementMode;
+            string line = GroundedArenaLocator.FormatLiveVenueReadinessLine(
+                _cachedProbeBiome,
+                _cachedProbeElevationY,
+                _cachedProbeWardClear,
+                _cachedProbeVillageName,
+                _cachedProbeVillageDistMeters,
+                placementMode);
+
+            if (!string.Equals(_lastRenderedVenueReadinessLine, line, StringComparison.Ordinal) ||
+                _lastRenderedVenueWardClear != _cachedProbeWardClear)
+            {
+                _lastRenderedVenueReadinessLine = line;
+                _lastRenderedVenueWardClear = _cachedProbeWardClear;
+                _lobbyVenueReadinessText.SetText(line);
+                _lobbyVenueReadinessText.SetColor(_cachedProbeWardClear ? EnabledToggleTextColor : AdminNoteColor);
+            }
+        }
+
+        private static void SampleLiveVenueReadiness()
+        {
+            Player local = Player.m_localPlayer;
+            if (local == null)
+            {
+                _cachedProbeBiome = "Unknown";
+                _cachedProbeElevationY = float.NaN;
+                _cachedProbeWardClear = true;
+                _cachedProbeVillageName = string.Empty;
+                _cachedProbeVillageDistMeters = -1f;
+                return;
+            }
+
+            Vector3 pos = local.transform.position;
+            Heightmap.Biome biome = WorldGenerator.instance != null
+                ? WorldGenerator.instance.GetBiome(pos.x, pos.z)
+                : local.GetCurrentBiome();
+            _cachedProbeBiome = biome.ToString();
+
+            if (pos.y < PropHuntState.SkyArenaMinAltitudeY &&
+                GroundedArenaLocator.TrySampleGroundHeight(pos, out float sampledY))
+            {
+                _cachedProbeElevationY = sampledY;
+            }
+            else
+            {
+                _cachedProbeElevationY = pos.y;
+            }
+
+            _cachedProbeWardClear = GroundedArenaLocator.IsWardClearNear(
+                pos,
+                GroundedArenaLocator.PrivateAreaExclusionRadius);
+
+            if (GroundedArenaLocator.TryLocateRealValheimVillage(
+                    pos,
+                    out Vector3 villageCenter,
+                    out string villageName,
+                    logResult: false))
+            {
+                float dx = villageCenter.x - pos.x;
+                float dz = villageCenter.z - pos.z;
+                _cachedProbeVillageName = villageName ?? string.Empty;
+                _cachedProbeVillageDistMeters = Mathf.Sqrt(dx * dx + dz * dz);
+            }
+            else
+            {
+                _cachedProbeVillageName = string.Empty;
+                _cachedProbeVillageDistMeters = -1f;
+            }
         }
 
         private static void RefreshSpectateButton()
@@ -4173,6 +4304,7 @@ namespace ValheimPropHunt.UI
             _lastRenderedPlacementMode = null;
             _lastRenderedBotCount = -1;
             _lastRenderedHiderBotCount = -1;
+            _lastRenderedVenueReadinessLine = null;
             _hasRenderedSpectate = false;
             _lastRenderedShowSpectate = false;
 
@@ -4480,6 +4612,7 @@ namespace ValheimPropHunt.UI
             return global::Console.IsVisible() ||
                    TextInput.IsVisible() ||
                    Menu.IsVisible() ||
+                   Minimap.IsOpen() ||
                    (Chat.instance != null && Chat.instance.HasFocus());
         }
 
