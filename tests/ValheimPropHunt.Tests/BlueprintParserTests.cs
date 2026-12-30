@@ -191,7 +191,7 @@ Barrel;Misc;1.25;-2.5;3.75;0;0.7071068;0;0.7071068;;1.5;2.5;0.5;0.75_g;g
 ";
                 BlueprintDefinition def = BlueprintParser.Parse(bp);
 
-                Assert.Equal(1, def.Pieces.Count);
+                Assert.Single(def.Pieces);
                 Assert.Equal(1.25f, def.Pieces[0].Position.X, 3);
                 Assert.Equal(-2.5f, def.Pieces[0].Position.Y, 3);
                 Assert.Equal(3.75f, def.Pieces[0].Position.Z, 3);
@@ -225,7 +225,7 @@ Barrel;;0;0;0;0;0;0;1;;;;;;
 ";
             BlueprintDefinition def = BlueprintParser.Parse(bp);
 
-            Assert.Equal(1, def.Pieces.Count);
+            Assert.Single(def.Pieces);
             BlueprintPiece piece = def.Pieces[0];
             Assert.Equal(15, piece.ColumnCount);
             Assert.Equal(string.Empty, piece.AdditionalInfo);
@@ -275,7 +275,7 @@ piece_stool;Misc;0;0;0;0;0;0;1;;1;1;1;0.8_a;a
             for (int seed = 0; seed < 200; seed++)
             {
                 var resolved = BlueprintParser.ResolvePieces(def, new Random(seed));
-                Assert.Equal(1, resolved.Count);
+                Assert.Single(resolved);
                 if (resolved[0].Prefab == "Barrel") barrelCount++;
                 else if (resolved[0].Prefab == "piece_stool") stoolCount++;
             }

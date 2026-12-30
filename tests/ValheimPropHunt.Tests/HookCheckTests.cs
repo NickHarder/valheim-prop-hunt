@@ -14,12 +14,12 @@ namespace ValheimPropHunt.Tests
     {
         private sealed class HarmonyPatchSpec
         {
-            public TypeReference DeclaringType { get; set; }
-            public string DeclaringTypeName { get; set; }
-            public string MethodName { get; set; }
+            public TypeReference? DeclaringType { get; set; }
+            public string? DeclaringTypeName { get; set; }
+            public string? MethodName { get; set; }
             public int? MethodType { get; set; } // 0=Normal, 1=Getter, 2=Setter, 3=Constructor, 4=StaticConstructor, 5=Enumerator, 6=Async
-            public TypeReference[] ArgumentTypes { get; set; }
-            public int[] ArgumentVariations { get; set; } // 0=Normal, 1=Ref, 2=Out, 3=Pointer
+            public TypeReference[]? ArgumentTypes { get; set; }
+            public int[]? ArgumentVariations { get; set; } // 0=Normal, 1=Ref, 2=Out, 3=Pointer
 
             public HarmonyPatchSpec Clone() => new HarmonyPatchSpec
             {
@@ -90,7 +90,7 @@ namespace ValheimPropHunt.Tests
                 {
                     _cache[name.Name] = resolved;
                 }
-                return resolved;
+                return resolved!;
             }
 
             protected override void Dispose(bool disposing)
@@ -127,7 +127,7 @@ namespace ValheimPropHunt.Tests
 
                 var classPatchAttrs = GetHarmonyPatchSpecs(type.CustomAttributes);
                 bool classHasPatchAttr = classPatchAttrs.Count > 0;
-                HarmonyPatchSpec classMerged = MergeSpecs(classPatchAttrs);
+                HarmonyPatchSpec? classMerged = MergeSpecs(classPatchAttrs);
                 bool hasNestedPatchType = type.NestedTypes.Any(nt => GetHarmonyPatchSpecs(nt.CustomAttributes).Count > 0);
                 int handlerMethodCount = 0;
 
@@ -183,7 +183,7 @@ namespace ValheimPropHunt.Tests
                         continue;
                     }
 
-                    TypeDefinition targetType = ResolveTargetType(effectiveSpec, managedDir, resolver, errors, $"{type.FullName}.{method.Name}");
+                    TypeDefinition? targetType = ResolveTargetType(effectiveSpec, managedDir, resolver, errors, $"{type.FullName}.{method.Name}");
                     if (targetType == null)
                     {
                         continue;

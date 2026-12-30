@@ -385,6 +385,8 @@ namespace ValheimPropHunt.Disguise
         private static readonly List<Component> Stage4Physics = new List<Component>(32);
 
         private static GameObject _stagingHolder;
+        private static GameObject _dummyNetViewHolder;
+        private static ZNetView _dummyZeroZdoNetView;
 
         public static ClonedVikingVisual CreateVillagerClone(byte variantId, Transform parent = null)
         {
@@ -554,7 +556,7 @@ namespace ValheimPropHunt.Disguise
                 return true;
             }
 
-            rig.VisEquipment.m_nview = null;
+            BindDummyZeroZdoNetView(rig.VisEquipment);
             rig.VisEquipment.m_isPlayer = true;
             rig.VisEquipment.SetRightItem(HashOrZero(normalized), variant);
             rig.VisEquipment.UpdateVisuals();
@@ -770,77 +772,93 @@ namespace ValheimPropHunt.Disguise
                 return null;
             }
 
-            clone.name = instanceName;
-            StripPlayerCloneInDependencyOrder(clone);
-
-            VisEquipment visEq = clone.GetComponent<VisEquipment>() ?? clone.GetComponentInChildren<VisEquipment>(true);
-            if (visEq != null)
+            try
             {
-                visEq.m_nview = null;
-                visEq.m_isPlayer = true;
-                ApplyOutfitPreset(visEq, preset);
-            }
+                clone.name = instanceName;
+                StripPlayerCloneInDependencyOrder(clone);
+                Character.s_characters?.RemoveAll(c => c == null);
 
-            Animator[] allAnimators = clone.GetComponentsInChildren<Animator>(true);
-            Animator animator = null;
-            for (int i = 0; i < allAnimators.Length; i++)
-            {
-                Animator anim = allAnimators[i];
-                if (anim == null)
+                VisEquipment visEq = clone.GetComponent<VisEquipment>() ?? clone.GetComponentInChildren<VisEquipment>(true);
+                if (visEq != null)
                 {
-                    continue;
+                    BindDummyZeroZdoNetView(visEq);
+                    visEq.m_isPlayer = true;
+                    ApplyOutfitPreset(visEq, preset);
                 }
 
-                anim.fireEvents = false;
-                anim.applyRootMotion = false;
-                anim.cullingMode = AnimatorCullingMode.CullUpdateTransforms;
-                if (animator == null)
+                Animator[] allAnimators = clone.GetComponentsInChildren<Animator>(true);
+                Animator animator = null;
+                for (int i = 0; i < allAnimators.Length; i++)
                 {
-                    animator = anim;
+                    Animator anim = allAnimators[i];
+                    if (anim == null)
+                    {
+                        continue;
+                    }
+
+                    anim.fireEvents = false;
+                    anim.applyRootMotion = false;
+                    anim.cullingMode = AnimatorCullingMode.CullUpdateTransforms;
+                    if (animator == null)
+                    {
+                        animator = anim;
+                    }
                 }
+
+                // Detach and activate before calling UpdateVisuals() so attached armor/weapons bind cleanly
+                // without triggering Player-parented VisEquipmentPatches suppression prematurely.
+                clone.transform.SetParent(null, false);
+                clone.SetActive(true);
+
+                if (visEq != null)
+                {
+                    BindDummyZeroZdoNetView(visEq);
+                    visEq.UpdateVisuals();
+                }
+
+                if (parent != null)
+                {
+                    clone.transform.SetParent(parent, false);
+                    clone.transform.localPosition = Vector3.zero;
+                    clone.transform.localRotation = Quaternion.identity;
+                    clone.transform.localScale = Vector3.one;
+                }
+
+                Transform headBone = ResolveHeadBone(clone, animator);
+                string rightItem = preset.RightItem ?? string.Empty;
+                int initialStance = ResolveWeaponStance(rightItem);
+
+                var visual = new ClonedVikingVisual
+                {
+                    Root = clone,
+                    Animator = animator,
+                    VisEquipment = visEq,
+                    HeadBone = headBone,
+                    IsRealPlayerMesh = true,
+                    EquippedRightItem = rightItem,
+                    WeaponStance = initialStance,
+                    SmoothedWeaponStance = initialStance
+                };
+
+                if (animator != null)
+                {
+                    HashSet<int> validParams = EnsureAnimatorParams(visual);
+                    ApplyWeaponStanceToAnimator(visual, validParams, snapFloat: true);
+                }
+
+                return visual;
             }
-
-            // Detach and activate before calling UpdateVisuals() so attached armor/weapons bind cleanly
-            // without triggering Player-parented VisEquipmentPatches suppression prematurely.
-            clone.transform.SetParent(null, false);
-            clone.SetActive(true);
-
-            if (visEq != null)
+            catch (Exception ex)
             {
-                visEq.UpdateVisuals();
+                Jotunn.Logger.LogWarning(
+                    $"[VikingVisualCloneFactory] Failed to configure Viking clone '{instanceName}': {ex.Message}");
+                if (clone != null)
+                {
+                    UnityEngine.Object.Destroy(clone);
+                }
+
+                return null;
             }
-
-            if (parent != null)
-            {
-                clone.transform.SetParent(parent, false);
-                clone.transform.localPosition = Vector3.zero;
-                clone.transform.localRotation = Quaternion.identity;
-                clone.transform.localScale = Vector3.one;
-            }
-
-            Transform headBone = ResolveHeadBone(clone, animator);
-            string rightItem = preset.RightItem ?? string.Empty;
-            int initialStance = ResolveWeaponStance(rightItem);
-
-            var visual = new ClonedVikingVisual
-            {
-                Root = clone,
-                Animator = animator,
-                VisEquipment = visEq,
-                HeadBone = headBone,
-                IsRealPlayerMesh = true,
-                EquippedRightItem = rightItem,
-                WeaponStance = initialStance,
-                SmoothedWeaponStance = initialStance
-            };
-
-            if (animator != null)
-            {
-                HashSet<int> validParams = EnsureAnimatorParams(visual);
-                ApplyWeaponStanceToAnimator(visual, validParams, snapFloat: true);
-            }
-
-            return visual;
         }
 
         private static ClonedVikingVisual CreateFallbackVillagerVisual(string name, byte variantId, Transform parent)
@@ -982,7 +1000,7 @@ namespace ValheimPropHunt.Disguise
                 return;
             }
 
-            visEq.m_nview = null;
+            BindDummyZeroZdoNetView(visEq);
             visEq.m_isPlayer = true;
             visEq.SetModel(preset.ModelIndex);
             visEq.SetSkinColor(preset.SkinColor);
@@ -1187,6 +1205,49 @@ namespace ValheimPropHunt.Disguise
             }
 
             rig.ActiveLoopEmote = string.Empty;
+        }
+
+        private static ZNetView EnsureDummyZeroZdoNetView()
+        {
+            if (_dummyNetViewHolder == null)
+            {
+                _dummyNetViewHolder = new GameObject("PH_ZeroZdoNetViewHolder");
+                _dummyNetViewHolder.hideFlags = HideFlags.HideAndDontSave;
+                _dummyNetViewHolder.SetActive(false);
+                _dummyZeroZdoNetView = null;
+            }
+            else if (_dummyNetViewHolder.activeSelf)
+            {
+                _dummyNetViewHolder.SetActive(false);
+            }
+
+            if (_dummyZeroZdoNetView == null)
+            {
+                ZNetView.m_forceDisableInit = true;
+                try
+                {
+                    _dummyZeroZdoNetView = _dummyNetViewHolder.GetComponent<ZNetView>()
+                                           ?? _dummyNetViewHolder.AddComponent<ZNetView>();
+                }
+                finally
+                {
+                    ZNetView.m_forceDisableInit = false;
+                }
+            }
+
+            return _dummyZeroZdoNetView;
+        }
+
+        private static void BindDummyZeroZdoNetView(VisEquipment visEq)
+        {
+            if (visEq == null)
+            {
+                return;
+            }
+
+            ZNetView dummy = EnsureDummyZeroZdoNetView();
+            visEq.m_nViewOverride = dummy;
+            visEq.m_nview = dummy;
         }
 
         private static GameObject EnsureStagingHolder()

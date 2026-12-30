@@ -1193,4 +1193,974 @@ namespace ValheimPropHunt.Arena
             return value;
         }
     }
+
+    public enum GroundedBiomeKind
+    {
+        Other = 0,
+        Meadows = 1,
+        BlackForest = 2,
+        Swamp = 3,
+        Mountain = 4,
+        Plains = 5,
+        Mistlands = 6,
+        AshLands = 7
+    }
+
+    public readonly struct ArenaBiomeProfile
+    {
+        public ArenaBiomeProfile(
+            GroundedBiomeKind primaryBiome,
+            GroundedBiomeKind fallbackBiome,
+            bool preferCoastal = false,
+            float minGroundY = GroundedArenaLocator.MinSafeGroundY,
+            float maxGroundY = 500f,
+            bool preferHighland = false,
+            bool useBlackMarbleSkirt = false)
+        {
+            PrimaryBiome = primaryBiome;
+            FallbackBiome = fallbackBiome;
+            PreferCoastal = preferCoastal;
+            MinGroundY = minGroundY;
+            MaxGroundY = maxGroundY;
+            PreferHighland = preferHighland;
+            UseBlackMarbleSkirt = useBlackMarbleSkirt;
+        }
+
+        public GroundedBiomeKind PrimaryBiome { get; }
+        public GroundedBiomeKind FallbackBiome { get; }
+        public bool PreferCoastal { get; }
+        public float MinGroundY { get; }
+        public float MaxGroundY { get; }
+        public bool PreferHighland { get; }
+        public bool UseBlackMarbleSkirt { get; }
+    }
+
+    public readonly struct SiteCandidateEvaluation
+    {
+        public SiteCandidateEvaluation(bool accepted, float score, float minY, float maxY, float slopeRange)
+        {
+            Accepted = accepted;
+            Score = score;
+            MinY = minY;
+            MaxY = maxY;
+            SlopeRange = slopeRange;
+        }
+
+        public bool Accepted { get; }
+        public float Score { get; }
+        public float MinY { get; }
+        public float MaxY { get; }
+        public float SlopeRange { get; }
+    }
+
+    public readonly struct FootprintBounds
+    {
+        public FootprintBounds(float minX, float maxX, float minZ, float maxZ, bool valid)
+        {
+            MinX = minX;
+            MaxX = maxX;
+            MinZ = minZ;
+            MaxZ = maxZ;
+            Valid = valid;
+        }
+
+        public float MinX { get; }
+        public float MaxX { get; }
+        public float MinZ { get; }
+        public float MaxZ { get; }
+        public bool Valid { get; }
+
+        public float HalfExtentMax => Math.Max(Math.Max(Math.Abs(MinX), Math.Abs(MaxX)), Math.Max(Math.Abs(MinZ), Math.Abs(MaxZ)));
+    }
+
+    public readonly struct SkirtPiecePlacement
+    {
+        public SkirtPiecePlacement(string prefab, float x, float y, float z, float rotYawDeg)
+        {
+            Prefab = prefab;
+            X = x;
+            Y = y;
+            Z = z;
+            RotYawDeg = rotYawDeg;
+        }
+
+        public string Prefab { get; }
+        public float X { get; }
+        public float Y { get; }
+        public float Z { get; }
+        public float RotYawDeg { get; }
+    }
+
+    public readonly struct RealVillageCandidate
+    {
+        public RealVillageCandidate(
+            string locationName,
+            float x,
+            float y,
+            float z,
+            GroundedBiomeKind biome,
+            bool isPlaced,
+            bool hasNearbyPrivateArea)
+        {
+            LocationName = locationName ?? string.Empty;
+            X = x;
+            Y = y;
+            Z = z;
+            Biome = biome;
+            IsPlaced = isPlaced;
+            HasNearbyPrivateArea = hasNearbyPrivateArea;
+        }
+
+        public string LocationName { get; }
+        public float X { get; }
+        public float Y { get; }
+        public float Z { get; }
+        public GroundedBiomeKind Biome { get; }
+        public bool IsPlaced { get; }
+        public bool HasNearbyPrivateArea { get; }
+    }
+
+    /// <summary>
+    /// Pure-math site scouting, footprint calculation, foundation skirt generation,
+    /// bottom-pivot wall compensation, open-world arena recognition, and tag-safe ZDO cleanup rules.
+    /// Runtime Valheim WorldGenerator / ZoneSystem integration lives in GroundedArenaLocator.cs.
+    /// </summary>
+    public static partial class GroundedArenaLocator
+    {
+        public const string OpenWorldHereName = "OpenWorldHere";
+        public const string OpenWorldRealVillageName = "OpenWorldRealVillage";
+        public const string OpenWorldMeadowsName = "OpenWorldMeadows";
+        public const string OpenWorldBlackForestName = "OpenWorldBlackForest";
+        public const string OpenWorldPlainsName = "OpenWorldPlains";
+
+        public static readonly string[] OpenWorldArenaNames =
+        {
+            OpenWorldHereName,
+            OpenWorldRealVillageName,
+            OpenWorldMeadowsName,
+            OpenWorldBlackForestName,
+            OpenWorldPlainsName
+        };
+
+        public static readonly string[] RealValheimVillageLocationNames =
+        {
+            "WoodVillage1",
+            "WoodFarm1",
+            "DraugrVillage",
+            "GoblinCamp2",
+            "StoneTowerRuins03",
+            "StoneTowerRuins07",
+            "StoneTowerRuins08",
+            "DvergrTown",
+            "Mistlands_Harbor1"
+        };
+
+        public static readonly string[] OpenWorldCampPropPrefabs =
+        {
+            "fire_pit",
+            "piece_workbench",
+            "piece_chest_barrel",
+            "piece_chair",
+            "piece_table_round",
+            "wood_stack",
+            "stone_pile",
+            "piece_bench01"
+        };
+
+        public const float NeScanMinCoord = 1500f;
+        public const float NeScanMaxCoord = 6200f;
+        public const float SiteSlopeSampleHalfSpan = 18f;
+        public const float MinSafeGroundY = 32.5f;
+        public const float WaterAvoidanceY = 30.5f;
+        public const float BotWaterAvoidanceY = 30.4f;
+        public const float PrivateAreaExclusionRadius = 150f;
+        public const float GroundedOriginClearanceY = 0.48f;
+        public const float FootprintGridStepMeters = 4f;
+        public const float FoliageHideMarginMeters = 1.5f;
+        public const float MaxSlopeRangeMeters = 14f;
+        public const float PreferredFlatReliefMeters = 6f;
+
+        public static bool IsOpenWorldArenaName(string arenaName)
+        {
+            if (string.IsNullOrWhiteSpace(arenaName))
+            {
+                return false;
+            }
+
+            string normalized = NormalizeArenaToken(arenaName);
+            return normalized == "openworldhere" ||
+                   normalized == "openworldrealvillage" ||
+                   normalized == "openworldmeadows" ||
+                   normalized == "openworldblackforest" ||
+                   normalized == "openworldplains";
+        }
+
+        public static bool IsRealValheimVillageLocationName(string locationName)
+        {
+            if (string.IsNullOrWhiteSpace(locationName))
+            {
+                return false;
+            }
+
+            string trimmed = locationName.Trim();
+            for (int i = 0; i < RealValheimVillageLocationNames.Length; i++)
+            {
+                if (string.Equals(trimmed, RealValheimVillageLocationNames[i], StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            return trimmed.StartsWith("DraugrVillage", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static bool ScoreRealVillageCandidate(
+            RealVillageCandidate candidate,
+            float nearX,
+            float nearZ,
+            out float score)
+        {
+            score = float.NegativeInfinity;
+            if (candidate.HasNearbyPrivateArea ||
+                !IsRealValheimVillageLocationName(candidate.LocationName) ||
+                float.IsNaN(candidate.X) || float.IsInfinity(candidate.X) ||
+                float.IsNaN(candidate.Y) || float.IsInfinity(candidate.Y) ||
+                float.IsNaN(candidate.Z) || float.IsInfinity(candidate.Z) ||
+                candidate.Y < WaterAvoidanceY)
+            {
+                return false;
+            }
+
+            float typeScore = GetRealVillageLocationWeight(candidate.LocationName);
+            float biomeScore;
+            switch (candidate.Biome)
+            {
+                case GroundedBiomeKind.Meadows:
+                    biomeScore = 60f;
+                    break;
+                case GroundedBiomeKind.BlackForest:
+                    biomeScore = 45f;
+                    break;
+                case GroundedBiomeKind.Plains:
+                    biomeScore = 35f;
+                    break;
+                case GroundedBiomeKind.Mistlands:
+                    biomeScore = 10f;
+                    break;
+                default:
+                    biomeScore = 0f;
+                    break;
+            }
+
+            float placedBonus = candidate.IsPlaced ? 15f : 0f;
+            float dx = candidate.X - nearX;
+            float dz = candidate.Z - nearZ;
+            float distXz = (float)Math.Sqrt(dx * dx + dz * dz);
+            float distancePenalty = Math.Min(40f, distXz / 200f);
+
+            score = typeScore + biomeScore + placedBonus - distancePenalty;
+            return true;
+        }
+
+        public static bool TrySelectBestRealVillage(
+            IReadOnlyList<RealVillageCandidate> candidates,
+            float nearX,
+            float nearZ,
+            out RealVillageCandidate bestCandidate,
+            out float bestScore)
+        {
+            bestCandidate = default;
+            bestScore = float.NegativeInfinity;
+            if (candidates == null || candidates.Count == 0)
+            {
+                return false;
+            }
+
+            bool found = false;
+            for (int i = 0; i < candidates.Count; i++)
+            {
+                RealVillageCandidate candidate = candidates[i];
+                if (ScoreRealVillageCandidate(candidate, nearX, nearZ, out float score) &&
+                    (!found || score > bestScore))
+                {
+                    found = true;
+                    bestScore = score;
+                    bestCandidate = candidate;
+                }
+            }
+
+            return found;
+        }
+
+        private static float GetRealVillageLocationWeight(string locationName)
+        {
+            string trimmed = (locationName ?? string.Empty).Trim();
+            if (string.Equals(trimmed, "WoodVillage1", StringComparison.OrdinalIgnoreCase))
+            {
+                return 120f;
+            }
+
+            if (string.Equals(trimmed, "DraugrVillage", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.StartsWith("DraugrVillage", StringComparison.OrdinalIgnoreCase))
+            {
+                return 110f;
+            }
+
+            if (string.Equals(trimmed, "WoodFarm1", StringComparison.OrdinalIgnoreCase))
+            {
+                return 105f;
+            }
+
+            if (string.Equals(trimmed, "GoblinCamp2", StringComparison.OrdinalIgnoreCase))
+            {
+                return 95f;
+            }
+
+            if (string.Equals(trimmed, "DvergrTown", StringComparison.OrdinalIgnoreCase))
+            {
+                return 85f;
+            }
+
+            if (string.Equals(trimmed, "Mistlands_Harbor1", StringComparison.OrdinalIgnoreCase))
+            {
+                return 75f;
+            }
+
+            if (string.Equals(trimmed, "StoneTowerRuins03", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(trimmed, "StoneTowerRuins07", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(trimmed, "StoneTowerRuins08", StringComparison.OrdinalIgnoreCase))
+            {
+                return 65f;
+            }
+
+            return 50f;
+        }
+
+        public static bool IsZoneGridBlockedByLocation(
+            int centerZoneX,
+            int centerZoneZ,
+            Func<int, int, bool> zoneHasLocation)
+        {
+            if (zoneHasLocation == null)
+            {
+                return false;
+            }
+
+            for (int dx = -1; dx <= 1; dx++)
+            {
+                for (int dz = -1; dz <= 1; dz++)
+                {
+                    if (zoneHasLocation(centerZoneX + dx, centerZoneZ + dz))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        public static ArenaBiomeProfile GetBiomeProfileForArena(string arenaName)
+        {
+            string normalized = NormalizeArenaToken(arenaName);
+            switch (normalized)
+            {
+                case "taverncourtyard":
+                case "vikingmeadhall":
+                case "openworldmeadows":
+                case "openworldhere":
+                case "openworldrealvillage":
+                    return new ArenaBiomeProfile(GroundedBiomeKind.Meadows, GroundedBiomeKind.Meadows);
+
+                case "blackforestoutpost":
+                case "openworldblackforest":
+                    return new ArenaBiomeProfile(GroundedBiomeKind.BlackForest, GroundedBiomeKind.Meadows);
+
+                case "dvergrdockyard":
+                    return new ArenaBiomeProfile(
+                        GroundedBiomeKind.BlackForest,
+                        GroundedBiomeKind.Meadows,
+                        preferCoastal: true,
+                        minGroundY: 31.0f,
+                        maxGroundY: 36.0f);
+
+                case "sunkencryptcourtyard":
+                    return new ArenaBiomeProfile(GroundedBiomeKind.Swamp, GroundedBiomeKind.BlackForest);
+
+                case "mountainkeep":
+                case "deepnorthmeadhall":
+                    return new ArenaBiomeProfile(
+                        GroundedBiomeKind.Mountain,
+                        GroundedBiomeKind.Meadows,
+                        preferHighland: true);
+
+                case "mistlandslibrary":
+                    return new ArenaBiomeProfile(
+                        GroundedBiomeKind.Mistlands,
+                        GroundedBiomeKind.BlackForest,
+                        useBlackMarbleSkirt: true);
+
+                case "ashlandscitadel":
+                    return new ArenaBiomeProfile(
+                        GroundedBiomeKind.Plains,
+                        GroundedBiomeKind.AshLands,
+                        useBlackMarbleSkirt: true);
+
+                case "openworldplains":
+                    return new ArenaBiomeProfile(GroundedBiomeKind.Plains, GroundedBiomeKind.Meadows);
+
+                default:
+                    return new ArenaBiomeProfile(GroundedBiomeKind.Meadows, GroundedBiomeKind.BlackForest);
+            }
+        }
+
+        public static SiteCandidateEvaluation EvaluateSiteCandidate(
+            float centerY,
+            IReadOnlyList<float> sampleHeights,
+            bool matchesPrimaryBiome,
+            bool matchesFallbackBiome,
+            bool hasNearbyPrivateArea,
+            ArenaBiomeProfile profile)
+        {
+            if (hasNearbyPrivateArea ||
+                (!matchesPrimaryBiome && !matchesFallbackBiome) ||
+                float.IsNaN(centerY) ||
+                float.IsInfinity(centerY) ||
+                centerY < profile.MinGroundY ||
+                centerY > profile.MaxGroundY)
+            {
+                return new SiteCandidateEvaluation(false, float.NegativeInfinity, centerY, centerY, float.PositiveInfinity);
+            }
+
+            float minY = centerY;
+            float maxY = centerY;
+            float sum = centerY;
+            int count = 1;
+
+            if (sampleHeights != null)
+            {
+                for (int i = 0; i < sampleHeights.Count; i++)
+                {
+                    float h = sampleHeights[i];
+                    if (float.IsNaN(h) || float.IsInfinity(h))
+                    {
+                        return new SiteCandidateEvaluation(false, float.NegativeInfinity, minY, maxY, float.PositiveInfinity);
+                    }
+
+                    if (h < WaterAvoidanceY)
+                    {
+                        return new SiteCandidateEvaluation(false, float.NegativeInfinity, h, maxY, float.PositiveInfinity);
+                    }
+
+                    if (h < minY) minY = h;
+                    if (h > maxY) maxY = h;
+                    sum += h;
+                    count++;
+                }
+            }
+
+            float slopeRange = maxY - minY;
+            if (slopeRange > MaxSlopeRangeMeters)
+            {
+                return new SiteCandidateEvaluation(false, float.NegativeInfinity, minY, maxY, slopeRange);
+            }
+
+            float mean = sum / count;
+            float variance = (centerY - mean) * (centerY - mean);
+            if (sampleHeights != null)
+            {
+                for (int i = 0; i < sampleHeights.Count; i++)
+                {
+                    float diff = sampleHeights[i] - mean;
+                    variance += diff * diff;
+                }
+            }
+
+            float stdDev = (float)Math.Sqrt(variance / count);
+            float score = 100f;
+            score += matchesPrimaryBiome ? 45f : 15f;
+
+            if (slopeRange <= PreferredFlatReliefMeters)
+            {
+                score += 65f + (PreferredFlatReliefMeters - slopeRange) * 6f;
+            }
+            else
+            {
+                score -= (slopeRange - PreferredFlatReliefMeters) * 24f;
+            }
+
+            if (profile.PreferCoastal)
+            {
+                float coastalTarget = 33.5f;
+                score += Math.Max(0f, 25f - Math.Abs(centerY - coastalTarget) * 6f);
+            }
+            else if (profile.PreferHighland)
+            {
+                score += Math.Min(25f, Math.Max(0f, (centerY - 38f) * 0.35f));
+            }
+
+            score -= slopeRange * 12f;
+            score -= stdDev * 10f;
+
+            return new SiteCandidateEvaluation(true, score, minY, maxY, slopeRange);
+        }
+
+        public static bool TrySelectBestSite(
+            float minCoord,
+            float maxCoord,
+            float step,
+            ArenaBiomeProfile profile,
+            Func<float, float, GroundedBiomeKind> biomeSampler,
+            Func<float, float, float> heightSampler,
+            Func<float, float, bool> privateAreaBlocked,
+            out float bestX,
+            out float bestY,
+            out float bestZ,
+            out float bestScore)
+        {
+            return TrySelectBestSite(
+                minCoord,
+                maxCoord,
+                step,
+                profile,
+                biomeSampler,
+                heightSampler,
+                privateAreaBlocked,
+                locationBlocked: null,
+                out bestX,
+                out bestY,
+                out bestZ,
+                out bestScore);
+        }
+
+        public static bool TrySelectBestSite(
+            float minCoord,
+            float maxCoord,
+            float step,
+            ArenaBiomeProfile profile,
+            Func<float, float, GroundedBiomeKind> biomeSampler,
+            Func<float, float, float> heightSampler,
+            Func<float, float, bool> privateAreaBlocked,
+            Func<float, float, bool> locationBlocked,
+            out float bestX,
+            out float bestY,
+            out float bestZ,
+            out float bestScore)
+        {
+            bestX = 0f;
+            bestY = 0f;
+            bestZ = 0f;
+            bestScore = float.NegativeInfinity;
+
+            if (biomeSampler == null || heightSampler == null || step <= 0f || maxCoord < minCoord)
+            {
+                return false;
+            }
+
+            float[] samples = new float[8];
+            const float half = SiteSlopeSampleHalfSpan;
+            const float diag = SiteSlopeSampleHalfSpan * 0.7071068f;
+            bool found = false;
+
+            for (float x = minCoord; x <= maxCoord + 0.01f; x += step)
+            {
+                for (float z = minCoord; z <= maxCoord + 0.01f; z += step)
+                {
+                    GroundedBiomeKind biome = biomeSampler(x, z);
+                    bool primary = biome == profile.PrimaryBiome;
+                    bool fallback = biome == profile.FallbackBiome;
+                    if (!primary && !fallback)
+                    {
+                        continue;
+                    }
+
+                    if ((privateAreaBlocked != null && privateAreaBlocked(x, z)) ||
+                        (locationBlocked != null && locationBlocked(x, z)))
+                    {
+                        continue;
+                    }
+
+                    float centerY = heightSampler(x, z);
+                    if (centerY < profile.MinGroundY || centerY > profile.MaxGroundY)
+                    {
+                        continue;
+                    }
+
+                    samples[0] = heightSampler(x + half, z);
+                    samples[1] = heightSampler(x - half, z);
+                    samples[2] = heightSampler(x, z + half);
+                    samples[3] = heightSampler(x, z - half);
+                    samples[4] = heightSampler(x + diag, z + diag);
+                    samples[5] = heightSampler(x - diag, z + diag);
+                    samples[6] = heightSampler(x + diag, z - diag);
+                    samples[7] = heightSampler(x - diag, z - diag);
+
+                    SiteCandidateEvaluation eval = EvaluateSiteCandidate(
+                        centerY,
+                        samples,
+                        primary,
+                        fallback,
+                        hasNearbyPrivateArea: false,
+                        profile);
+
+                    if (eval.Accepted && eval.Score > bestScore)
+                    {
+                        bestScore = eval.Score;
+                        bestX = x;
+                        bestY = centerY;
+                        bestZ = z;
+                        found = true;
+                    }
+                }
+            }
+
+            return found;
+        }
+
+        public static FootprintBounds ComputeBlueprintFootprint(BlueprintDefinition definition)
+        {
+            if (definition == null || definition.Pieces == null || definition.Pieces.Count == 0)
+            {
+                return new FootprintBounds(-16f, 16f, -16f, 16f, false);
+            }
+
+            float minX = float.MaxValue;
+            float maxX = float.MinValue;
+            float minZ = float.MaxValue;
+            float maxZ = float.MinValue;
+            bool foundFloor = false;
+
+            for (int i = 0; i < definition.Pieces.Count; i++)
+            {
+                BlueprintPiece p = definition.Pieces[i];
+                if (p == null || !BlueprintParser.IsFloorLikePrefab(p.Prefab) || p.Position.Y > 0.75f)
+                {
+                    continue;
+                }
+
+                if (p.Position.X < minX) minX = p.Position.X;
+                if (p.Position.X > maxX) maxX = p.Position.X;
+                if (p.Position.Z < minZ) minZ = p.Position.Z;
+                if (p.Position.Z > maxZ) maxZ = p.Position.Z;
+                foundFloor = true;
+            }
+
+            if (foundFloor)
+            {
+                return new FootprintBounds(minX - 1.0f, maxX + 1.0f, minZ - 1.0f, maxZ + 1.0f, true);
+            }
+
+            for (int i = 0; i < definition.Pieces.Count; i++)
+            {
+                BlueprintPiece p = definition.Pieces[i];
+                if (p == null)
+                {
+                    continue;
+                }
+
+                if (p.Position.X < minX) minX = p.Position.X;
+                if (p.Position.X > maxX) maxX = p.Position.X;
+                if (p.Position.Z < minZ) minZ = p.Position.Z;
+                if (p.Position.Z > maxZ) maxZ = p.Position.Z;
+            }
+
+            if (minX > maxX || minZ > maxZ)
+            {
+                return new FootprintBounds(-16f, 16f, -16f, 16f, false);
+            }
+
+            return new FootprintBounds(minX, maxX, minZ, maxZ, true);
+        }
+
+        public static float ComputeGroundedOriginY(float maxFootprintGroundY)
+        {
+            return maxFootprintGroundY + GroundedOriginClearanceY;
+        }
+
+        public static List<SkirtPiecePlacement> ComputeFoundationSkirtPieces(
+            FootprintBounds footprint,
+            float originY,
+            float minFootprintGroundY,
+            bool useBlackMarble)
+        {
+            var results = new List<SkirtPiecePlacement>(96);
+            if (!footprint.Valid || footprint.MaxX <= footprint.MinX || footprint.MaxZ <= footprint.MinZ)
+            {
+                return results;
+            }
+
+            float topRowY = originY - 1.0f;
+            float bottomLimitY = minFootprintGroundY - 2.0f;
+            const int maxSkirtRows = 8;
+
+            string wallPrefab = useBlackMarble ? "blackmarble_2x2x2" : "stone_wall_4x2";
+            string cornerPrefab = useBlackMarble ? "blackmarble_2x2x2" : "stone_pillar";
+            float spanStep = useBlackMarble ? 2.0f : 4.0f;
+
+            int rowIndex = 0;
+            for (float rowY = topRowY; rowY >= bottomLimitY && rowIndex < maxSkirtRows; rowY -= 2.0f, rowIndex++)
+            {
+                // South (minZ) and North (maxZ) edges along X
+                EmitSkirtEdge(results, wallPrefab, footprint.MinX, footprint.MaxX, footprint.MinZ, rowY, spanStep, alongX: true);
+                EmitSkirtEdge(results, wallPrefab, footprint.MinX, footprint.MaxX, footprint.MaxZ, rowY, spanStep, alongX: true);
+
+                // West (minX) and East (maxX) edges along Z
+                EmitSkirtEdge(results, wallPrefab, footprint.MinZ, footprint.MaxZ, footprint.MinX, rowY, spanStep, alongX: false);
+                EmitSkirtEdge(results, wallPrefab, footprint.MinZ, footprint.MaxZ, footprint.MaxX, rowY, spanStep, alongX: false);
+
+                // Four corners
+                results.Add(new SkirtPiecePlacement(cornerPrefab, footprint.MinX, rowY, footprint.MinZ, 0f));
+                results.Add(new SkirtPiecePlacement(cornerPrefab, footprint.MaxX, rowY, footprint.MinZ, 0f));
+                results.Add(new SkirtPiecePlacement(cornerPrefab, footprint.MinX, rowY, footprint.MaxZ, 0f));
+                results.Add(new SkirtPiecePlacement(cornerPrefab, footprint.MaxX, rowY, footprint.MaxZ, 0f));
+            }
+
+            return results;
+        }
+
+        public static List<SkirtPiecePlacement> ComputeExteriorEntranceSteps(
+            FootprintBounds footprint,
+            float originX,
+            float originY,
+            float originZ,
+            Func<float, float, float> groundHeightSampler)
+        {
+            var results = new List<SkirtPiecePlacement>(16);
+            if (!footprint.Valid || groundHeightSampler == null || footprint.MaxX <= footprint.MinX || footprint.MaxZ <= footprint.MinZ)
+            {
+                return results;
+            }
+
+            float centerLocalX = (footprint.MinX + footprint.MaxX) * 0.5f;
+            EmitExteriorStairRun(
+                results,
+                centerLocalX,
+                startLocalZ: footprint.MinZ - 1.0f,
+                stepDeltaZ: -2.0f,
+                yawDeg: 0f,
+                originX,
+                originY,
+                originZ,
+                groundHeightSampler);
+
+            EmitExteriorStairRun(
+                results,
+                centerLocalX,
+                startLocalZ: footprint.MaxZ + 1.0f,
+                stepDeltaZ: 2.0f,
+                yawDeg: 180f,
+                originX,
+                originY,
+                originZ,
+                groundHeightSampler);
+
+            return results;
+        }
+
+        private static void EmitExteriorStairRun(
+            List<SkirtPiecePlacement> target,
+            float localX,
+            float startLocalZ,
+            float stepDeltaZ,
+            float yawDeg,
+            float originX,
+            float originY,
+            float originZ,
+            Func<float, float, float> groundHeightSampler)
+        {
+            const int maxSteps = 6;
+            for (int step = 0; step < maxSteps; step++)
+            {
+                float localZ = startLocalZ + step * stepDeltaZ;
+                float stepY = originY - 1.0f - step * 1.0f;
+                float groundY = groundHeightSampler(originX + localX, originZ + localZ);
+                if (float.IsNaN(groundY) || float.IsInfinity(groundY) || groundY < WaterAvoidanceY)
+                {
+                    break;
+                }
+
+                target.Add(new SkirtPiecePlacement("stone_stair", localX, stepY, localZ, yawDeg));
+                if (stepY <= groundY + 0.15f)
+                {
+                    break;
+                }
+            }
+        }
+
+        private static void EmitSkirtEdge(
+            List<SkirtPiecePlacement> target,
+            string prefab,
+            float start,
+            float end,
+            float fixedCoord,
+            float rowY,
+            float step,
+            bool alongX)
+        {
+            float halfStep = step * 0.5f;
+            float yaw = alongX ? 0f : 90f;
+            for (float cursor = start; cursor < end - 0.05f; cursor += step)
+            {
+                float center = Math.Min(cursor + halfStep, end - halfStep);
+                if (center < start + halfStep)
+                {
+                    center = (start + end) * 0.5f;
+                }
+
+                target.Add(alongX
+                    ? new SkirtPiecePlacement(prefab, center, rowY, fixedCoord, yaw)
+                    : new SkirtPiecePlacement(prefab, fixedCoord, rowY, center, yaw));
+            }
+        }
+
+        /// <summary>
+        /// Runtime bottom-pivot wall seal: Valheim's bottom-pivoted timber walls
+        /// ("woodwall", "wood_wall_half", "ashwood_wall_2x2") placed at odd center-Y rows
+        /// (1, 3, 5, 7) in blueprints need a -1.0m Y shift at spawn time so 1.0m slits seal cleanly
+        /// without mutating the .blueprint files.
+        /// </summary>
+        public static float ComputeBottomPivotWallYOffset(string prefabName, float pieceLocalY)
+        {
+            if (string.IsNullOrWhiteSpace(prefabName) || float.IsNaN(pieceLocalY) || float.IsInfinity(pieceLocalY))
+            {
+                return 0f;
+            }
+
+            bool isBottomPivotTimberWall =
+                string.Equals(prefabName, "woodwall", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(prefabName, "wood_wall_half", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(prefabName, "ashwood_wall_2x2", StringComparison.OrdinalIgnoreCase);
+
+            if (!isBottomPivotTimberWall)
+            {
+                return 0f;
+            }
+
+            int rounded = (int)Math.Round(pieceLocalY, MidpointRounding.AwayFromZero);
+            if ((rounded == 1 || rounded == 3 || rounded == 5 || rounded == 7) &&
+                Math.Abs(pieceLocalY - rounded) <= 0.15f)
+            {
+                return -1.0f;
+            }
+
+            return 0f;
+        }
+
+        /// <summary>
+        /// Tag-safe ZDO cleanup predicate:
+        /// - Destroys HashArenaTag != 0 (matching targetArenaInstanceId or any when 0) or HashDecoyTag != 0 at ANY altitude.
+        /// - Requires posY >= skyMinAltY before destroying untagged non-persistent or transient sky debris ZDOs,
+        ///   so grounded and open-world matches NEVER delete untagged world ZDOs.
+        /// </summary>
+        public static bool ShouldDestroyZdoInArenaCleanup(
+            bool isProtectedPlayer,
+            bool hasRoleTag,
+            bool isPlayerPrefab,
+            int zdoArenaTag,
+            int zdoDecoyTag,
+            int targetArenaInstanceId,
+            bool isPersistent,
+            float posY,
+            float skyMinAltY,
+            bool withinCleanupRadius,
+            bool isTransientSkyDebris)
+        {
+            if (isProtectedPlayer || hasRoleTag || isPlayerPrefab)
+            {
+                return false;
+            }
+
+            bool matchesArenaTag = zdoArenaTag != 0 &&
+                                   (targetArenaInstanceId == 0 || zdoArenaTag == targetArenaInstanceId);
+            bool matchesDecoyTag = zdoDecoyTag != 0;
+
+            if (matchesArenaTag || matchesDecoyTag)
+            {
+                return true;
+            }
+
+            if (posY < skyMinAltY)
+            {
+                return false;
+            }
+
+            if (!isPersistent)
+            {
+                return withinCleanupRadius;
+            }
+
+            return withinCleanupRadius && isTransientSkyDebris;
+        }
+
+        public static bool ShouldDestroyOrphanedArenaZdo(
+            bool isProtectedPlayer,
+            bool hasRoleTag,
+            bool isPlayerPrefab,
+            bool isPersistent,
+            int zdoArenaTag,
+            int zdoDecoyTag)
+        {
+            if (isProtectedPlayer || hasRoleTag || isPlayerPrefab || isPersistent)
+            {
+                return false;
+            }
+
+            return zdoArenaTag != 0 || zdoDecoyTag != 0;
+        }
+
+        public static bool IsShrubOrBushDestructibleName(string rawName)
+        {
+            if (string.IsNullOrWhiteSpace(rawName))
+            {
+                return false;
+            }
+
+            string lower = rawName.Trim().ToLowerInvariant();
+            if (lower.StartsWith("piece_", StringComparison.Ordinal) ||
+                lower.Contains("guard_stone") ||
+                lower.Contains("portal") ||
+                lower.Contains("ward"))
+            {
+                return false;
+            }
+
+            return lower.Contains("bush") ||
+                   lower.Contains("shrub") ||
+                   lower.Contains("stub") ||
+                   lower.Contains("sapling") ||
+                   lower.Contains("fern") ||
+                   lower.Contains("briar") ||
+                   lower.Contains("vine") ||
+                   lower.Contains("bracken") ||
+                   lower.Contains("reed") ||
+                   lower.Contains("root") ||
+                   lower.Contains("tree") ||
+                   lower.Contains("log") ||
+                   lower.Contains("rock") ||
+                   lower.Contains("boulder") ||
+                   lower.Contains("stone_") ||
+                   lower.Contains("heath");
+        }
+
+        private static string NormalizeArenaToken(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                return string.Empty;
+            }
+
+            char[] buf = new char[raw.Length];
+            int count = 0;
+            for (int i = 0; i < raw.Length; i++)
+            {
+                char c = raw[i];
+                if (char.IsLetterOrDigit(c))
+                {
+                    buf[count++] = char.ToLowerInvariant(c);
+                }
+            }
+
+            return new string(buf, 0, count);
+        }
+    }
 }

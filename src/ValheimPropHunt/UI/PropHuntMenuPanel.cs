@@ -79,6 +79,13 @@ namespace ValheimPropHunt.UI
             PropTierFilter.MediumAndLarge
         };
 
+        private static readonly string[] PlacementModeCycle =
+        {
+            "Grounded",
+            "OpenWorld",
+            "SkyPlatform"
+        };
+
         private static readonly int[] DisguiseSwapPresets = { -1, 0, 1, 2, 3, 5, 10 };
         private static readonly int[] SeekerCountPresets = { 0, 1, 2, 3, 4, 5, 6 };
         private static readonly int[] BotSeekerCountPresets = { 0, 1, 2, 3, 4 };
@@ -195,6 +202,7 @@ namespace ValheimPropHunt.UI
         private static StepperControl _lobbyArenaStepper;
         private static StepperControl _lobbyBotsStepper;
         private static StepperControl _lobbyHiderBotsStepper;
+        private static LabelRef _lobbyPlacementButtonText;
         private static LabelRef _lobbyDescriptionText;
         private static Button _spectateButton;
         private static LabelRef _spectateButtonText;
@@ -285,6 +293,7 @@ namespace ValheimPropHunt.UI
         private static MatchMode _lastRenderedSelectedMode = (MatchMode)(-1);
         private static string _lastRenderedActivePreset;
         private static string _lastRenderedLobbyArena;
+        private static string _lastRenderedPlacementMode;
         private static int _lastRenderedBotCount = -1;
         private static int _lastRenderedHiderBotCount = -1;
         private static bool _hasRenderedSpectate;
@@ -1045,10 +1054,10 @@ namespace ValheimPropHunt.UI
                 VoteButtonTexts[i] = ExtractLabelRef(btn != null ? btn.gameObject : null);
             }
 
-            // Section 3 — Lobby Match Setup & Quick Actions (admin-gated)
+            // Section 3 — Grounded & Open-World Venues & Quick Actions (admin-gated)
             _tab0SetupHeaderText = CreateMenuLabel(
                 "LobbySetupSectionHeader",
-                "LOBBY MATCH SETUP & QUICK ACTIONS",
+                "GROUNDED & OPEN-WORLD VENUES — MATCH SETUP",
                 root,
                 new Vector2(0f, -42f),
                 680f,
@@ -1091,7 +1100,7 @@ namespace ValheimPropHunt.UI
 
             _lobbyArenaStepper = CreateStepperControl(
                 "LobbyArena",
-                "Arena: Auto-Rotation",
+                "Venue: Auto-Rotation",
                 root,
                 new Vector2(230f, -72f),
                 220f,
@@ -1104,35 +1113,49 @@ namespace ValheimPropHunt.UI
 
             _lobbyBotsStepper = CreateStepperControl(
                 "LobbyBots",
-                "Bots (Seekers): 0",
+                "Seeker Bots: 0",
                 root,
-                new Vector2(-173f, -104f),
-                334f,
+                new Vector2(-230f, -104f),
+                220f,
                 28f,
                 font,
-                12,
+                11,
                 () => OnStepBotSeekersClicked(-1),
-                () => OnStepBotSeekersClicked(1));
+                () => OnStepBotSeekersClicked(1),
+                buttonWidth: 26f);
 
             _lobbyHiderBotsStepper = CreateStepperControl(
                 "LobbyHiderBots",
                 "Hider Bots: 0",
                 root,
-                new Vector2(173f, -104f),
-                334f,
+                new Vector2(0f, -104f),
+                220f,
                 28f,
                 font,
-                12,
+                11,
                 () => OnStepBotHidersClicked(-1),
-                () => OnStepBotHidersClicked(1));
+                () => OnStepBotHidersClicked(1),
+                buttonWidth: 26f);
+
+            Button placementBtn = CreateAdminButton(
+                "LobbyPlacementModeButton",
+                "Placement: Grounded",
+                root,
+                new Vector2(230f, -104f),
+                220f,
+                28f,
+                11,
+                OnCyclePlacementModeClicked,
+                trackStaticLabel: false);
+            _lobbyPlacementButtonText = ExtractLabelRef(placementBtn != null ? placementBtn.gameObject : null);
 
             _lobbyDescriptionText = CreateMenuLabel(
                 "LobbyModePresetDescription",
                 string.Empty,
                 root,
-                new Vector2(0f, -133f),
+                new Vector2(0f, -132f),
                 680f,
-                24f,
+                22f,
                 font,
                 11,
                 SubtitleColor,
@@ -1144,10 +1167,10 @@ namespace ValheimPropHunt.UI
                 "ActionStartMatchButton",
                 "Start Match",
                 root,
-                new Vector2(-230f, -166f),
+                new Vector2(-230f, -162f),
                 220f,
-                32f,
-                14,
+                30f,
+                13,
                 OnStartMatchClicked,
                 trackStaticLabel: true);
 
@@ -1155,10 +1178,10 @@ namespace ValheimPropHunt.UI
                 "ActionPracticeHiderButton",
                 "Practice Hider",
                 root,
-                new Vector2(0f, -166f),
+                new Vector2(0f, -162f),
                 220f,
-                32f,
-                14,
+                30f,
+                13,
                 OnPracticeHiderClicked,
                 trackStaticLabel: true);
 
@@ -1166,21 +1189,43 @@ namespace ValheimPropHunt.UI
                 "ActionPracticeSeekerButton",
                 "Practice Seeker",
                 root,
-                new Vector2(230f, -166f),
+                new Vector2(230f, -162f),
                 220f,
-                32f,
-                14,
+                30f,
+                13,
                 OnPracticeSeekerClicked,
+                trackStaticLabel: true);
+
+            CreateAdminButton(
+                "ActionPlayRightHereButton",
+                "Play Right Here (Open World)",
+                root,
+                new Vector2(-173f, -196f),
+                334f,
+                30f,
+                13,
+                OnPlayRightHereClicked,
+                trackStaticLabel: true);
+
+            CreateAdminButton(
+                "ActionPlayRealVillageButton",
+                "Real Valheim Village",
+                root,
+                new Vector2(173f, -196f),
+                334f,
+                30f,
+                13,
+                OnPlayRealVillageClicked,
                 trackStaticLabel: true);
 
             CreateAdminButton(
                 "ActionCaptureBaseButton",
                 "Capture Base (28m)",
                 root,
-                new Vector2(-173f, -204f),
+                new Vector2(-173f, -230f),
                 334f,
-                32f,
-                13,
+                28f,
+                12,
                 OnCaptureBaseClicked,
                 trackStaticLabel: true);
 
@@ -1188,10 +1233,10 @@ namespace ValheimPropHunt.UI
                 "ActionStopMatchButton",
                 "Stop Match",
                 root,
-                new Vector2(173f, -204f),
+                new Vector2(173f, -230f),
                 334f,
-                32f,
-                13,
+                28f,
+                12,
                 () => RequestHostCommand("stop", closeAfter: true),
                 trackStaticLabel: true);
 
@@ -1199,10 +1244,10 @@ namespace ValheimPropHunt.UI
                 "ActionSpectateActiveRoundButton",
                 "Spectate Active Round  (Join as Observer)",
                 root,
-                new Vector2(0f, -246f),
+                new Vector2(0f, -264f),
                 680f,
-                34f,
-                14,
+                30f,
+                13,
                 OnSpectateActiveRoundClicked);
             _spectateButtonText = ExtractLabelRef(_spectateButton != null ? _spectateButton.gameObject : null);
             if (_spectateButtonText.IsValid)
@@ -1913,7 +1958,7 @@ namespace ValheimPropHunt.UI
                 "• Tag Swap / Freeze Tag: Swap roles on tag before 0:00, or petrify Hiders while teammates stand near for 2s to rescue.\n" +
                 "• Hunter Revenge / Odin's Storm / Wisplight Hunt: Small-prop Ankle-Biter tackles, shrinking lightning ring, or Mistlands shroud + Wisplight lanterns!\n" +
                 "• Guess Who: Blend into wandering Viking NPCs! Press [G] to Body-Swap with an NPC, complete [E] Rune-Touch Tasks; Seekers suffer 1.5x Innocent NPC Whiff penalty!\n" +
-                "• Odin's Ravens, Forsaken Surges, Portals/Mead & Bots: Toggle Valheim twists & tune profiles in [2] Live Balance Studio; spawn 1-6 Hider Bots or 1-4 Seeker Bots!",
+                "• Grounded & Open-World Venues: Launch Grounded compounds on real terrain, Play Right Here in the open world, Real Valheim Villages, or SkyPlatform via [1]!",
                 root,
                 new Vector2(0f, 114f),
                 680f,
@@ -2172,6 +2217,7 @@ namespace ValheimPropHunt.UI
             _lobbyArenaStepper = default;
             _lobbyBotsStepper = default;
             _lobbyHiderBotsStepper = default;
+            _lobbyPlacementButtonText = default;
             _lobbyDescriptionText = default;
             _spectateButton = null;
             _spectateButtonText = default;
@@ -2256,6 +2302,38 @@ namespace ValheimPropHunt.UI
             else
             {
                 RequestHostCommand($"practice seeker {selectedArena.Trim()}", closeAfter: true);
+            }
+        }
+
+        private static void OnPlayRightHereClicked()
+        {
+            RequestHostCommand("here", closeAfter: true);
+        }
+
+        private static void OnPlayRealVillageClicked()
+        {
+            RequestHostCommand($"start {GroundedArenaLocator.OpenWorldRealVillageName}", closeAfter: true);
+        }
+
+        private static void OnCyclePlacementModeClicked()
+        {
+            string current = PropHuntConfig.EffectiveArenaPlacementMode;
+            int idx = 0;
+            for (int i = 0; i < PlacementModeCycle.Length; i++)
+            {
+                if (string.Equals(PlacementModeCycle[i], current, StringComparison.OrdinalIgnoreCase))
+                {
+                    idx = i;
+                    break;
+                }
+            }
+
+            string next = PlacementModeCycle[(idx + 1) % PlacementModeCycle.Length];
+            RequestHostCommand($"set placement {next}", closeAfter: false);
+            if (_isOpen && _panelObj != null && _panelObj.activeSelf)
+            {
+                _lastRenderedPlacementMode = null;
+                RefreshLobbySetupButtons(IsLocalPlayerAdmin());
             }
         }
 
@@ -2933,8 +3011,8 @@ namespace ValheimPropHunt.UI
             if (_tab0SetupHeaderText.IsValid)
             {
                 _tab0SetupHeaderText.SetText(isAdmin
-                    ? "LOBBY MATCH SETUP & QUICK ACTIONS"
-                    : "LOBBY MATCH SETUP & QUICK ACTIONS  (Admin-Controlled)");
+                    ? "GROUNDED & OPEN-WORLD VENUES — MATCH SETUP"
+                    : "GROUNDED & OPEN-WORLD VENUES — MATCH SETUP  (Admin-Controlled)");
                 _tab0SetupHeaderText.SetColor(isAdmin ? SectionGoldColor : AdminNoteColor);
             }
 
@@ -3267,7 +3345,7 @@ namespace ValheimPropHunt.UI
                 int arenaCount = arenas != null ? arenas.Count : 0;
                 int arenaIdx = GetLobbyArenaIndex(arenas, lobbyArena);
                 MenuSb.Clear();
-                MenuSb.Append("Arena: ");
+                MenuSb.Append("Venue: ");
                 MenuSb.Append(lobbyArena.Length > 0 ? lobbyArena : "Auto-Rotation");
                 UpdateStepperVisual(
                     _lobbyArenaStepper,
@@ -3282,7 +3360,7 @@ namespace ValheimPropHunt.UI
             {
                 _lastRenderedBotCount = botCount;
                 MenuSb.Clear();
-                MenuSb.Append("Bots (Seekers): ");
+                MenuSb.Append("Seeker Bots: ");
                 MenuSb.Append(botCount);
                 UpdateStepperVisual(
                     _lobbyBotsStepper,
@@ -3306,6 +3384,24 @@ namespace ValheimPropHunt.UI
                     canStepDown: hiderBotCount > BotHiderCountPresets[0],
                     canStepUp: hiderBotCount < BotHiderCountPresets[BotHiderCountPresets.Length - 1],
                     activeColor: hiderBotCount > 0 ? ActiveRuleTextColor : DefaultButtonTextColor);
+            }
+
+            string placementMode = PropHuntConfig.EffectiveArenaPlacementMode;
+            if (!_hasRenderedLobbySetup || !string.Equals(_lastRenderedPlacementMode, placementMode, StringComparison.Ordinal))
+            {
+                _lastRenderedPlacementMode = placementMode;
+                if (_lobbyPlacementButtonText.IsValid)
+                {
+                    MenuSb.Clear();
+                    MenuSb.Append("Placement: ");
+                    MenuSb.Append(placementMode);
+                    _lobbyPlacementButtonText.SetText(MenuSb.ToString());
+                    _lobbyPlacementButtonText.SetColor(!isAdmin
+                        ? DisabledButtonTextColor
+                        : (string.Equals(placementMode, "Grounded", StringComparison.OrdinalIgnoreCase)
+                            ? EnabledToggleTextColor
+                            : ActiveRuleTextColor));
+                }
             }
 
             _hasRenderedLobbySetup = true;
@@ -4074,6 +4170,7 @@ namespace ValheimPropHunt.UI
             _lastRenderedSelectedMode = (MatchMode)(-1);
             _lastRenderedActivePreset = null;
             _lastRenderedLobbyArena = null;
+            _lastRenderedPlacementMode = null;
             _lastRenderedBotCount = -1;
             _lastRenderedHiderBotCount = -1;
             _hasRenderedSpectate = false;

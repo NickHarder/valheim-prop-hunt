@@ -36,15 +36,7 @@ namespace ValheimPropHunt.Arena
                     continue;
                 }
 
-                if (!zdo.IsOwner())
-                {
-                    zdo.SetOwner(myUid);
-                }
-
-                zdo.Set(PropHuntState.HashArenaTag, 0);
-                zdo.Set(PropHuntState.HashDecoyTag, 0);
-                zdo.Set(PropHuntState.HashDecoyOwner, 0L);
-                ZDOMan.instance.DestroyZDO(zdo);
+                DestroySingleZdoCleanly(zdo, myUid);
                 count++;
             }
 
@@ -70,44 +62,35 @@ namespace ValheimPropHunt.Arena
                     continue;
                 }
 
-                Vector3 pos = zdo.GetPosition();
-                if (pos.y < PropHuntState.SkyArenaMinAltitudeY)
-                {
-                    continue;
-                }
-
-                if (protectedPlayerZdos.Contains(zdo.m_uid))
-                {
-                    continue;
-                }
-
-                if (zdo.GetInt(PropHuntState.HashRole, 0) != 0)
-                {
-                    continue;
-                }
-
+                bool isProtectedPlayer = protectedPlayerZdos.Contains(zdo.m_uid);
+                bool hasRoleTag = zdo.GetInt(PropHuntState.HashRole, 0) != 0;
                 int prefabHash = zdo.GetPrefab();
-                if (prefabHash == PlayerPrefabHash)
-                {
-                    continue;
-                }
+                bool isPlayerPrefab = prefabHash == PlayerPrefabHash;
+                int zdoArenaTag = zdo.GetInt(PropHuntState.HashArenaTag, 0);
+                int zdoDecoyTag = zdo.GetInt(PropHuntState.HashDecoyTag, 0);
+                Vector3 pos = zdo.GetPosition();
 
-                bool matchesTag = arenaInstanceId != 0 && zdo.GetInt(PropHuntState.HashArenaTag, 0) == arenaInstanceId;
                 float dx = pos.x - center.x;
                 float dz = pos.z - center.z;
-                bool matchesSkyBounds = (dx * dx + dz * dz) <= radiusSq;
+                bool withinCleanupRadius = (dx * dx + dz * dz) <= radiusSq;
 
-                if (!zdo.Persistent)
-                {
-                    if (matchesTag || matchesSkyBounds)
-                    {
-                        toDestroy.Add(zdo);
-                    }
+                bool isTransientSkyDebris = pos.y >= PropHuntState.SkyArenaMinAltitudeY &&
+                                            zdo.Persistent &&
+                                            withinCleanupRadius &&
+                                            IsTransientSkyDebrisPrefab(prefabHash, transientPrefabCache);
 
-                    continue;
-                }
-
-                if (matchesSkyBounds && IsTransientSkyDebrisPrefab(prefabHash, transientPrefabCache))
+                if (GroundedArenaLocator.ShouldDestroyZdoInArenaCleanup(
+                        isProtectedPlayer,
+                        hasRoleTag,
+                        isPlayerPrefab,
+                        zdoArenaTag,
+                        zdoDecoyTag,
+                        arenaInstanceId,
+                        zdo.Persistent,
+                        pos.y,
+                        PropHuntState.SkyArenaMinAltitudeY,
+                        withinCleanupRadius,
+                        isTransientSkyDebris))
                 {
                     toDestroy.Add(zdo);
                 }
@@ -128,35 +111,24 @@ namespace ValheimPropHunt.Arena
 
             foreach (ZDO zdo in ZDOMan.instance.m_objectsByID.Values)
             {
-                if (zdo == null || !zdo.IsValid() || zdo.Persistent)
+                if (zdo == null || !zdo.IsValid())
                 {
                     continue;
                 }
 
-                if (zdo.GetPosition().y < PropHuntState.SkyArenaMinAltitudeY)
-                {
-                    continue;
-                }
+                bool isProtectedPlayer = protectedPlayerZdos.Contains(zdo.m_uid);
+                bool hasRoleTag = zdo.GetInt(PropHuntState.HashRole, 0) != 0;
+                bool isPlayerPrefab = zdo.GetPrefab() == PlayerPrefabHash;
+                int zdoArenaTag = zdo.GetInt(PropHuntState.HashArenaTag, 0);
+                int zdoDecoyTag = zdo.GetInt(PropHuntState.HashDecoyTag, 0);
 
-                if (protectedPlayerZdos.Contains(zdo.m_uid))
-                {
-                    continue;
-                }
-
-                if (zdo.GetInt(PropHuntState.HashRole, 0) != 0)
-                {
-                    continue;
-                }
-
-                if (zdo.GetPrefab() == PlayerPrefabHash)
-                {
-                    continue;
-                }
-
-                bool hasArenaTag = zdo.GetInt(PropHuntState.HashArenaTag, 0) != 0;
-                bool hasDecoyTag = zdo.GetInt(PropHuntState.HashDecoyTag, 0) != 0;
-
-                if (hasArenaTag || hasDecoyTag)
+                if (GroundedArenaLocator.ShouldDestroyOrphanedArenaZdo(
+                        isProtectedPlayer,
+                        hasRoleTag,
+                        isPlayerPrefab,
+                        zdo.Persistent,
+                        zdoArenaTag,
+                        zdoDecoyTag))
                 {
                     toDestroy.Add(zdo);
                 }
@@ -165,7 +137,7 @@ namespace ValheimPropHunt.Arena
             int destroyed = DestroyZdosWithOwnershipClaim(toDestroy);
             if (destroyed > 0)
             {
-                Jotunn.Logger.LogInfo($"[ZdoArenaCleaner] Swept {destroyed} sky arena ZDO(s).");
+                Jotunn.Logger.LogInfo($"[ZdoArenaCleaner] Swept {destroyed} orphaned arena ZDO(s).");
             }
 
             return destroyed;
@@ -224,19 +196,41 @@ namespace ValheimPropHunt.Arena
                     continue;
                 }
 
-                if (!zdo.IsOwner())
-                {
-                    zdo.SetOwner(myUid);
-                }
-
-                zdo.Set(PropHuntState.HashArenaTag, 0);
-                zdo.Set(PropHuntState.HashDecoyTag, 0);
-                zdo.Set(PropHuntState.HashDecoyOwner, 0L);
-                ZDOMan.instance.DestroyZDO(zdo);
+                DestroySingleZdoCleanly(zdo, myUid);
                 count++;
             }
 
             return count;
+        }
+
+        private static void DestroySingleZdoCleanly(ZDO zdo, long myUid)
+        {
+            if (zdo == null || !zdo.IsValid() || ZDOMan.instance == null)
+            {
+                return;
+            }
+
+            if (!zdo.IsOwner())
+            {
+                zdo.SetOwner(myUid);
+            }
+
+            zdo.Set(PropHuntState.HashArenaTag, 0);
+            zdo.Set(PropHuntState.HashDecoyTag, 0);
+            zdo.Set(PropHuntState.HashDecoyOwner, 0L);
+
+            if (ZNetScene.instance != null &&
+                ZNetScene.instance.m_instances != null &&
+                ZNetScene.instance.m_instances.TryGetValue(zdo, out ZNetView nv))
+            {
+                ZNetScene.instance.m_instances.Remove(zdo);
+                if (nv != null)
+                {
+                    UnityEngine.Object.Destroy(nv.gameObject);
+                }
+            }
+
+            ZDOMan.instance.DestroyZDO(zdo);
         }
 
         private static HashSet<ZDOID> CollectProtectedPlayerZdos()

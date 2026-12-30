@@ -76,6 +76,11 @@ namespace ValheimPropHunt.Stealth
 
         private static bool IsHiddenFromAi(Player player)
         {
+            return PropHuntState.IsParticipant(player);
+        }
+
+        private static bool IsHiderOrSpectator(Player player)
+        {
             if (player == null)
             {
                 return false;
@@ -451,7 +456,7 @@ namespace ValheimPropHunt.Stealth
             Player p = go != null ? go.GetComponent<Player>() : null;
             if (p != null)
             {
-                isHiddenParticipant = IsHiddenFromAi(p);
+                isHiddenParticipant = IsHiderOrSpectator(p);
             }
             else
             {
@@ -484,7 +489,7 @@ namespace ValheimPropHunt.Stealth
                             Player candidate = allPlayers[i];
                             if (candidate != null &&
                                 string.Equals(candidate.GetPlayerName(), senderName, StringComparison.Ordinal) &&
-                                IsHiddenFromAi(candidate))
+                                IsHiderOrSpectator(candidate))
                             {
                                 isHiddenParticipant = true;
                                 break;

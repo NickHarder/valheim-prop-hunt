@@ -220,12 +220,16 @@ namespace ValheimPropHunt.Disguise
                     {
                         Stage1a.Add(comp);
                     }
-                    // Stage 1b: Core ZNetView dependents (Destructible/WearNTear/Piece/ZSync)
+                    // Stage 1b: Core ZNetView dependents (Destructible/WearNTear/Piece/ZSync/MaterialVariation/RandomMaterialValues/EffectArea/StaticPhysics)
                     else if (comp is Destructible ||
                              comp is WearNTear ||
                              comp is Piece ||
                              comp is ZSyncTransform ||
-                             comp is ZSyncAnimation)
+                             comp is ZSyncAnimation ||
+                             comp is MaterialVariation ||
+                             comp is RandomMaterialValues ||
+                             comp is EffectArea ||
+                             comp is StaticPhysics)
                     {
                         Stage1b.Add(comp);
                     }
@@ -243,13 +247,11 @@ namespace ValheimPropHunt.Disguise
                              comp is VisEquipment ||
                              comp is FootStep ||
                              comp is Ragdoll ||
-                             comp is StaticPhysics ||
                              comp is Floating ||
                              comp is Ship ||
                              comp is Vagon ||
                              comp is SpawnArea ||
                              comp is CreatureSpawner ||
-                             comp is EffectArea ||
                              comp is GuidePoint ||
                              comp is SmokeSpawner ||
                              comp is Aoe ||

@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Text;
 using System.Text.RegularExpressions;
 using HarmonyLib;
 using UnityEngine;
@@ -20,6 +21,15 @@ namespace ValheimPropHunt.Match
         {
             public int NameHash;
             public float RemainingTime;
+        }
+
+        public struct SavedFoodEntry
+        {
+            public string PrefabName;
+            public float RemainingTime;
+            public float Health;
+            public float Stamina;
+            public float Eitr;
         }
 
         public sealed class PlayerSnapshot
@@ -42,7 +52,12 @@ namespace ValheimPropHunt.Match
             public Dictionary<ItemDrop.ItemData, float> ItemDurabilitiesByRef = new Dictionary<ItemDrop.ItemData, float>();
             public Dictionary<string, float> ItemDurabilitiesBySlotAndName = new Dictionary<string, float>(StringComparer.Ordinal);
             public List<SavedStatusEffect> StatusEffects = new List<SavedStatusEffect>();
+            public List<SavedFoodEntry> Foods = new List<SavedFoodEntry>();
         }
+
+        private static readonly int s_hashSeWet = "Wet".GetStableHashCode();
+        private static readonly int s_hashSeCold = "Cold".GetStableHashCode();
+        private static readonly int s_hashSeFreezing = "Freezing".GetStableHashCode();
 
         private static PlayerSnapshot _localSnapshot;
         private static Coroutine _warpHoldCoroutine;
@@ -152,6 +167,34 @@ namespace ValheimPropHunt.Match
                 }
             }
 
+            List<Player.Food> activeFoods = player.GetFoods();
+            if (activeFoods != null)
+            {
+                for (int i = 0; i < activeFoods.Count; i++)
+                {
+                    Player.Food food = activeFoods[i];
+                    if (food == null || food.m_time <= 0.1f)
+                    {
+                        continue;
+                    }
+
+                    string prefabName = food.m_item?.m_dropPrefab?.name ?? food.m_name;
+                    if (string.IsNullOrWhiteSpace(prefabName))
+                    {
+                        continue;
+                    }
+
+                    snap.Foods.Add(new SavedFoodEntry
+                    {
+                        PrefabName = prefabName,
+                        RemainingTime = food.m_time,
+                        Health = food.m_health,
+                        Stamina = food.m_stamina,
+                        Eitr = food.m_eitr
+                    });
+                }
+            }
+
             SEMan seman = player.GetSEMan();
             if (seman != null)
             {
@@ -187,6 +230,8 @@ namespace ValheimPropHunt.Match
                 seman.RemoveAllStatusEffects(true);
             }
 
+            ClearMatchWeatherDebuffs(player);
+
             // Unequip survival gear immediately after snapshot capture so cape/armor/trinket
             // passives (e.g. Feather Cape slow-fall, set bonuses) never leak into sky-arena rounds.
             player.UnequipAllItems();
@@ -199,6 +244,29 @@ namespace ValheimPropHunt.Match
 
             _localSnapshot = snap;
             TryWriteRecoveryCache(_localSnapshot);
+        }
+
+        /// <summary>
+        /// Clears survival weather debuffs ("Wet", "Cold", "Freezing") quietly when entering an active
+        /// Prop Hunt round so match movement/stamina are normalized. Pre-match status effects captured in
+        /// the snapshot are still restored cleanly on match exit.
+        /// </summary>
+        public static void ClearMatchWeatherDebuffs(Player player)
+        {
+            if (player == null)
+            {
+                return;
+            }
+
+            SEMan seman = player.GetSEMan();
+            if (seman == null)
+            {
+                return;
+            }
+
+            seman.RemoveStatusEffect(s_hashSeWet, true);
+            seman.RemoveStatusEffect(s_hashSeCold, true);
+            seman.RemoveStatusEffect(s_hashSeFreezing, true);
         }
 
         public static void CancelWarpHold()
@@ -232,12 +300,25 @@ namespace ValheimPropHunt.Match
             player.m_teleportCooldown = 10f;
 
             player.m_maxAirAltitude = pos.y;
-            if (player.m_body != null && !player.m_body.isKinematic)
+            player.transform.SetPositionAndRotation(pos, rot);
+            if (player.m_body != null)
             {
-                player.m_body.linearVelocity = Vector3.zero;
+                player.m_body.position = pos;
+                player.m_body.rotation = rot;
+                if (!player.m_body.isKinematic)
+                {
+                    player.m_body.linearVelocity = Vector3.zero;
+                    player.m_body.angularVelocity = Vector3.zero;
+                }
             }
 
-            player.transform.SetPositionAndRotation(pos, rot);
+            Physics.SyncTransforms();
+
+            ZDO playerZdo = player.m_nview != null ? player.m_nview.GetZDO() : null;
+            if (playerZdo != null && playerZdo.IsValid())
+            {
+                playerZdo.SetPosition(pos);
+            }
 
             if (player == Player.m_localPlayer && ZNet.instance != null)
             {
@@ -258,9 +339,10 @@ namespace ValheimPropHunt.Match
 
         private static IEnumerator HoldPlayerUntilFloorReadyRoutine(Player player, Vector3 pos)
         {
-            const float maxHoldSec = 3.5f;
+            const float maxHoldSec = 5.0f;
             int floorMask = ~((1 << 9) | (1 << 26));
             bool isSkyTarget = pos.y >= PropHuntState.SkyArenaMinAltitudeY;
+            Vector2s centerZone = ZoneSystem.GetZone(pos);
             float elapsed = 0f;
 
             try
@@ -276,41 +358,145 @@ namespace ValheimPropHunt.Match
 
                     if (ZoneSystem.instance != null)
                     {
-                        ZoneSystem.instance.PokeLocalZone(ZoneSystem.GetZone(pos));
-                    }
-
-                    bool areaReady = ZNetScene.instance == null || ZNetScene.instance.IsAreaReady(pos);
-                    bool floorReady;
-                    if (isSkyTarget)
-                    {
-                        floorReady = Physics.Raycast(pos + Vector3.up * 0.5f, Vector3.down, 4f, floorMask);
-                    }
-                    else
-                    {
-                        floorReady = ZoneSystem.instance == null ||
-                                     ZoneSystem.instance.IsZoneLoaded(ZoneSystem.GetZone(pos));
-                    }
-
-                    if (areaReady && floorReady)
-                    {
-                        player.m_maxAirAltitude = pos.y;
-                        if (player.m_body != null && !player.m_body.isKinematic)
+                        for (int dx = -1; dx <= 1; dx++)
                         {
-                            player.m_body.linearVelocity = Vector3.zero;
+                            for (int dz = -1; dz <= 1; dz++)
+                            {
+                                var zone = new Vector2s((short)(centerZone.x + dx), (short)(centerZone.y + dz));
+                                ZoneSystem.instance.PokeLocalZone(zone);
+                            }
+                        }
+                    }
+
+                    bool zoneLoaded = ZoneSystem.instance == null || ZoneSystem.instance.IsZoneLoaded(centerZone);
+                    bool areaReady = ZNetScene.instance == null || ZNetScene.instance.IsAreaReady(pos);
+
+                    bool hasGroundHeight = false;
+                    float groundY = pos.y;
+                    if (!isSkyTarget &&
+                        ZoneSystem.instance != null &&
+                        ZoneSystem.instance.GetGroundHeight(pos, out float sampledGroundY) &&
+                        !float.IsNaN(sampledGroundY) &&
+                        !float.IsInfinity(sampledGroundY) &&
+                        sampledGroundY > -500f)
+                    {
+                        hasGroundHeight = true;
+                        groundY = sampledGroundY;
+                    }
+
+                    bool hasPieceFloor = false;
+                    if (Physics.Raycast(pos + Vector3.up * 1.0f, Vector3.down, out RaycastHit hit, 5f, floorMask) &&
+                        hit.collider != null)
+                    {
+                        hasPieceFloor = isSkyTarget
+                            ? (hit.collider.GetComponentInParent<Piece>() != null || hit.point.y >= PropHuntState.SkyArenaMinAltitudeY - 10f)
+                            : hit.collider.GetComponentInParent<Piece>() != null;
+                    }
+
+                    Vector3 holdPos = pos;
+                    if (!isSkyTarget && hasGroundHeight)
+                    {
+                        holdPos.y = Mathf.Max(pos.y, groundY + 0.35f);
+                    }
+
+                    bool floorReady = isSkyTarget
+                        ? hasPieceFloor
+                        : (hasPieceFloor || hasGroundHeight || ZoneSystem.instance == null);
+
+                    ZDO zdo = player.m_nview != null ? player.m_nview.GetZDO() : null;
+                    if (zoneLoaded && areaReady && floorReady)
+                    {
+                        player.transform.position = holdPos;
+                        if (player.m_body != null)
+                        {
+                            player.m_body.position = holdPos;
+                            if (!player.m_body.isKinematic)
+                            {
+                                player.m_body.linearVelocity = Vector3.zero;
+                            }
                         }
 
+                        Physics.SyncTransforms();
+                        if (zdo != null && zdo.IsValid())
+                        {
+                            zdo.SetPosition(holdPos);
+                        }
+
+                        if (ZNet.instance != null)
+                        {
+                            ZNet.instance.SetReferencePosition(holdPos);
+                        }
+
+                        player.m_maxAirAltitude = holdPos.y;
                         yield break;
                     }
 
-                    player.transform.position = pos;
-                    player.m_maxAirAltitude = pos.y;
-                    if (player.m_body != null && !player.m_body.isKinematic)
+                    player.transform.position = holdPos;
+                    if (player.m_body != null)
                     {
-                        player.m_body.linearVelocity = Vector3.zero;
+                        player.m_body.position = holdPos;
+                        if (!player.m_body.isKinematic)
+                        {
+                            player.m_body.linearVelocity = Vector3.zero;
+                        }
                     }
+
+                    Physics.SyncTransforms();
+                    if (zdo != null && zdo.IsValid())
+                    {
+                        zdo.SetPosition(holdPos);
+                    }
+
+                    if (ZNet.instance != null)
+                    {
+                        ZNet.instance.SetReferencePosition(holdPos);
+                    }
+
+                    player.m_maxAirAltitude = holdPos.y;
 
                     elapsed += Time.unscaledDeltaTime;
                     yield return null;
+                }
+
+                // Final ground-arrival safety clamp on timeout so newly streamed terrain never buries the player.
+                if (player != null &&
+                    player == Player.m_localPlayer &&
+                    !(Game.instance != null && Game.instance.m_shuttingDown))
+                {
+                    Vector3 finalPos = pos;
+                    if (!isSkyTarget &&
+                        ZoneSystem.instance != null &&
+                        ZoneSystem.instance.GetGroundHeight(pos, out float gy) &&
+                        !float.IsNaN(gy) &&
+                        !float.IsInfinity(gy) &&
+                        gy > -500f)
+                    {
+                        finalPos.y = Mathf.Max(pos.y, gy + 0.35f);
+                    }
+
+                    player.transform.position = finalPos;
+                    if (player.m_body != null)
+                    {
+                        player.m_body.position = finalPos;
+                        if (!player.m_body.isKinematic)
+                        {
+                            player.m_body.linearVelocity = Vector3.zero;
+                        }
+                    }
+
+                    Physics.SyncTransforms();
+                    ZDO finalZdo = player.m_nview != null ? player.m_nview.GetZDO() : null;
+                    if (finalZdo != null && finalZdo.IsValid())
+                    {
+                        finalZdo.SetPosition(finalPos);
+                    }
+
+                    if (ZNet.instance != null)
+                    {
+                        ZNet.instance.SetReferencePosition(finalPos);
+                    }
+
+                    player.m_maxAirAltitude = finalPos.y;
                 }
             }
             finally
@@ -381,6 +567,8 @@ namespace ValheimPropHunt.Match
             {
                 ZNet.instance.SetPublicReferencePosition(snap.PublicRefPosition);
             }
+
+            RestoreFoodsFromSnapshot(player, snap);
 
             if (snap.MaxHealth > 0f)
             {
@@ -507,6 +695,129 @@ namespace ValheimPropHunt.Match
             }
 
             SeekerLoadoutService.StripTemporaryKitItems(player);
+        }
+
+        private static void RestoreFoodsFromSnapshot(Player player, PlayerSnapshot snap)
+        {
+            if (player == null || snap == null || snap.Foods == null)
+            {
+                return;
+            }
+
+            if (snap.Foods.Count == 0)
+            {
+                if (player.m_foods != null)
+                {
+                    player.m_foods.Clear();
+                }
+
+                return;
+            }
+
+            ObjectDB odb = ObjectDB.instance;
+            if (odb == null)
+            {
+                return;
+            }
+
+            if (player.m_foods == null)
+            {
+                return;
+            }
+
+            player.m_foods.Clear();
+
+            int maxSlots = Math.Max(1, Player.m_maxFoods);
+            for (int i = 0; i < snap.Foods.Count && player.m_foods.Count < maxSlots; i++)
+            {
+                SavedFoodEntry entry = snap.Foods[i];
+                if (string.IsNullOrWhiteSpace(entry.PrefabName) || entry.RemainingTime <= 0.1f)
+                {
+                    continue;
+                }
+
+                GameObject prefab = ResolveFoodPrefab(odb, entry.PrefabName);
+                ItemDrop itemDrop = prefab != null ? prefab.GetComponent<ItemDrop>() : null;
+                if (itemDrop == null || itemDrop.m_itemData == null)
+                {
+                    continue;
+                }
+
+                ItemDrop.ItemData cloned = itemDrop.m_itemData.Clone();
+                if (cloned == null)
+                {
+                    continue;
+                }
+
+                cloned.m_dropPrefab = prefab;
+                ItemDrop.ItemData.SharedData shared = cloned.m_shared;
+                float maxTime = shared != null && shared.m_foodBurnTime > 0f
+                    ? shared.m_foodBurnTime
+                    : Mathf.Max(entry.RemainingTime, 1f);
+                float maxHealth = shared != null && shared.m_food > 0f
+                    ? shared.m_food
+                    : Mathf.Max(entry.Health, 0f);
+                float maxStamina = shared != null && shared.m_foodStamina > 0f
+                    ? shared.m_foodStamina
+                    : Mathf.Max(entry.Stamina, 0f);
+                float maxEitr = shared != null && shared.m_foodEitr > 0f
+                    ? shared.m_foodEitr
+                    : Mathf.Max(entry.Eitr, 0f);
+
+                float clampedTime = Mathf.Clamp(entry.RemainingTime, 0f, maxTime);
+                if (clampedTime <= 0.1f)
+                {
+                    continue;
+                }
+
+                player.m_foods.Add(new Player.Food
+                {
+                    m_name = shared != null && !string.IsNullOrEmpty(shared.m_name)
+                        ? shared.m_name
+                        : entry.PrefabName,
+                    m_item = cloned,
+                    m_time = clampedTime,
+                    m_health = Mathf.Clamp(entry.Health, 0f, maxHealth),
+                    m_stamina = Mathf.Clamp(entry.Stamina, 0f, maxStamina),
+                    m_eitr = Mathf.Clamp(entry.Eitr, 0f, maxEitr)
+                });
+            }
+        }
+
+        private static GameObject ResolveFoodPrefab(ObjectDB odb, string prefabOrSharedName)
+        {
+            if (odb == null || string.IsNullOrWhiteSpace(prefabOrSharedName))
+            {
+                return null;
+            }
+
+            GameObject direct = odb.GetItemPrefab(prefabOrSharedName);
+            if (direct != null)
+            {
+                return direct;
+            }
+
+            List<GameObject> items = odb.m_items;
+            if (items != null)
+            {
+                for (int i = 0; i < items.Count; i++)
+                {
+                    GameObject go = items[i];
+                    if (go == null)
+                    {
+                        continue;
+                    }
+
+                    ItemDrop drop = go.GetComponent<ItemDrop>();
+                    if (drop?.m_itemData?.m_shared != null &&
+                        string.Equals(drop.m_itemData.m_shared.m_name, prefabOrSharedName, StringComparison.Ordinal))
+                    {
+                        return go;
+                    }
+                }
+            }
+
+            return null;
         }
 
         /// <summary>
@@ -660,6 +971,7 @@ namespace ValheimPropHunt.Match
                 if (recovered != null)
                 {
                     ForcedPvpPatches.EnsureLocalPvp(recovered.PvpEnabled);
+                    RestoreFoodsFromSnapshot(__instance, recovered);
 
                     if (recovered.MaxHealth > 0f)
                     {
@@ -759,10 +1071,11 @@ namespace ValheimPropHunt.Match
                 ? Convert.ToBase64String(snap.InventoryData)
                 : string.Empty;
             string escapedName = EscapeJsonString(snap.PlayerName ?? string.Empty);
+            string foodsJson = SerializeFoodsToJsonArray(snap.Foods);
 
             return string.Format(
                 CultureInfo.InvariantCulture,
-                "{{\"worldUid\":{0},\"playerId\":{1},\"playerName\":\"{2}\",\"x\":{3:F3},\"y\":{4:F3},\"z\":{5:F3},\"qx\":{6:F5},\"qy\":{7:F5},\"qz\":{8:F5},\"qw\":{9:F5},\"hp\":{10:F2},\"maxHp\":{11:F2},\"stam\":{12:F2},\"maxStam\":{13:F2},\"eitr\":{14:F2},\"maxEitr\":{15:F2},\"pvp\":{16},\"publicRefPos\":{17},\"inventoryBase64\":\"{18}\"}}",
+                "{{\"worldUid\":{0},\"playerId\":{1},\"playerName\":\"{2}\",\"x\":{3:F3},\"y\":{4:F3},\"z\":{5:F3},\"qx\":{6:F5},\"qy\":{7:F5},\"qz\":{8:F5},\"qw\":{9:F5},\"hp\":{10:F2},\"maxHp\":{11:F2},\"stam\":{12:F2},\"maxStam\":{13:F2},\"eitr\":{14:F2},\"maxEitr\":{15:F2},\"pvp\":{16},\"publicRefPos\":{17},\"inventoryBase64\":\"{18}\",\"foods\":{19}}}",
                 snap.WorldUid,
                 snap.PlayerId,
                 escapedName,
@@ -781,7 +1094,102 @@ namespace ValheimPropHunt.Match
                 snap.MaxEitr,
                 snap.PvpEnabled ? "true" : "false",
                 snap.PublicRefPosition ? "true" : "false",
-                invBase64);
+                invBase64,
+                foodsJson);
+        }
+
+        private static string SerializeFoodsToJsonArray(List<SavedFoodEntry> foods)
+        {
+            if (foods == null || foods.Count == 0)
+            {
+                return "[]";
+            }
+
+            var sb = new StringBuilder(foods.Count * 80);
+            sb.Append('[');
+            bool wroteAny = false;
+            for (int i = 0; i < foods.Count; i++)
+            {
+                SavedFoodEntry f = foods[i];
+                if (string.IsNullOrWhiteSpace(f.PrefabName) || f.RemainingTime <= 0f)
+                {
+                    continue;
+                }
+
+                if (wroteAny)
+                {
+                    sb.Append(',');
+                }
+
+                sb.AppendFormat(
+                    CultureInfo.InvariantCulture,
+                    "{{\"prefab\":\"{0}\",\"time\":{1:F2},\"hp\":{2:F2},\"stam\":{3:F2},\"eitr\":{4:F2}}}",
+                    EscapeJsonString(f.PrefabName),
+                    f.RemainingTime,
+                    f.Health,
+                    f.Stamina,
+                    f.Eitr);
+                wroteAny = true;
+            }
+
+            sb.Append(']');
+            return sb.ToString();
+        }
+
+        private static List<SavedFoodEntry> DeserializeFoodsFromJson(string json)
+        {
+            var result = new List<SavedFoodEntry>();
+            if (string.IsNullOrWhiteSpace(json))
+            {
+                return result;
+            }
+
+            System.Text.RegularExpressions.Match arrayMatch = Regex.Match(
+                json,
+                "\"foods\"\\s*:\\s*\\[([^\\]]*)\\]",
+                RegexOptions.Singleline);
+            if (!arrayMatch.Success)
+            {
+                return result;
+            }
+
+            string inner = arrayMatch.Groups[1].Value;
+            if (string.IsNullOrWhiteSpace(inner))
+            {
+                return result;
+            }
+
+            MatchCollection entryMatches = Regex.Matches(inner, "\\{[^\\}]*\\}");
+            for (int i = 0; i < entryMatches.Count; i++)
+            {
+                string obj = entryMatches[i].Value;
+                if (!TryExtractJsonString(obj, "prefab", out string rawPrefab) ||
+                    string.IsNullOrWhiteSpace(rawPrefab))
+                {
+                    continue;
+                }
+
+                TryExtractJsonFloat(obj, "time", out float time);
+                if (time <= 0f)
+                {
+                    continue;
+                }
+
+                TryExtractJsonFloat(obj, "hp", out float hp);
+                TryExtractJsonFloat(obj, "stam", out float stam);
+                TryExtractJsonFloat(obj, "eitr", out float eitr);
+
+                result.Add(new SavedFoodEntry
+                {
+                    PrefabName = UnescapeJsonString(rawPrefab),
+                    RemainingTime = time,
+                    Health = Math.Max(0f, hp),
+                    Stamina = Math.Max(0f, stam),
+                    Eitr = Math.Max(0f, eitr)
+                });
+            }
+
+            return result;
         }
 
         internal static bool TryDeserializeRecoverySnapshotFromJson(string json, out PlayerSnapshot snap)
@@ -854,7 +1262,8 @@ namespace ValheimPropHunt.Match
                 MaxEitr = maxEitr,
                 PvpEnabled = pvp,
                 PublicRefPosition = publicRefPos,
-                InventoryData = inventoryData
+                InventoryData = inventoryData,
+                Foods = DeserializeFoodsFromJson(json)
             };
 
             return true;

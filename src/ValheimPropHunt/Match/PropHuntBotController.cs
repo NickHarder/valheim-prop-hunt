@@ -2343,18 +2343,47 @@ namespace ValheimPropHunt.Match
 
         private static Vector3 PickRandomWaypoint(Vector3 arenaCenter, float arenaRadius)
         {
-            float angle = (float)(BotRng.NextDouble() * Math.PI * 2.0);
-            float dist = (float)(Math.Sqrt(BotRng.NextDouble()) * arenaRadius * 0.72);
-            Vector3 candidate = new Vector3(
-                arenaCenter.x + Mathf.Cos(angle) * dist,
-                arenaCenter.y,
-                arenaCenter.z + Mathf.Sin(angle) * dist);
-            return SnapToArenaFloor(candidate, arenaCenter.y);
+            bool isGrounded = arenaCenter.y < PropHuntState.SkyArenaMinAltitudeY;
+            Vector3 fallback = SnapToArenaFloor(arenaCenter, arenaCenter.y);
+
+            for (int attempt = 0; attempt < 8; attempt++)
+            {
+                float angle = (float)(BotRng.NextDouble() * Math.PI * 2.0);
+                float dist = (float)(Math.Sqrt(BotRng.NextDouble()) * arenaRadius * 0.72);
+                Vector3 candidate = new Vector3(
+                    arenaCenter.x + Mathf.Cos(angle) * dist,
+                    arenaCenter.y,
+                    arenaCenter.z + Mathf.Sin(angle) * dist);
+                Vector3 snapped = SnapToArenaFloor(candidate, arenaCenter.y);
+                if (!isGrounded || snapped.y >= GroundedArenaLocator.BotWaterAvoidanceY)
+                {
+                    return snapped;
+                }
+            }
+
+            return fallback;
         }
 
         private static Vector3 SnapToArenaFloor(Vector3 pos, float fallbackY)
         {
             int floorMask = ~((1 << 9) | (1 << 26));
+            if (fallbackY < PropHuntState.SkyArenaMinAltitudeY)
+            {
+                bool hasGround = GroundedArenaLocator.TrySampleGroundHeight(pos, out float groundY);
+                float refY = hasGround ? groundY : fallbackY;
+                float rayStartY = Mathf.Max(pos.y, refY) + 15.0f;
+                if (Physics.Raycast(new Vector3(pos.x, rayStartY, pos.z), Vector3.down, out RaycastHit groundHit, 40.0f, floorMask))
+                {
+                    if (groundHit.point.y >= refY - 2.0f && groundHit.point.y >= GroundedArenaLocator.BotWaterAvoidanceY)
+                    {
+                        return new Vector3(pos.x, groundHit.point.y, pos.z);
+                    }
+                }
+
+                float clampedY = Mathf.Max(refY, GroundedArenaLocator.BotWaterAvoidanceY);
+                return new Vector3(pos.x, clampedY, pos.z);
+            }
+
             if (Physics.Raycast(pos + Vector3.up * 2.5f, Vector3.down, out RaycastHit hit, 6.0f, floorMask))
             {
                 if (hit.point.y >= fallbackY - 2.5f)
@@ -2707,10 +2736,11 @@ namespace ValheimPropHunt.Match
                 maxFactor = 0.85f;
             }
 
-            Vector3 bestCandidate = arenaCenter;
+            Vector3 bestCandidate = SnapToArenaFloor(arenaCenter, arenaCenter.y);
             float bestScore = float.MinValue;
+            bool isGrounded = arenaCenter.y < PropHuntState.SkyArenaMinAltitudeY;
 
-            for (int attempt = 0; attempt < 8; attempt++)
+            for (int attempt = 0; attempt < 12; attempt++)
             {
                 float angle = (float)(BotRng.NextDouble() * Math.PI * 2.0);
                 float radiusFactor = minFactor + (float)BotRng.NextDouble() * (maxFactor - minFactor);
@@ -2719,6 +2749,13 @@ namespace ValheimPropHunt.Match
                     arenaCenter.x + Mathf.Cos(angle) * dist,
                     arenaCenter.y,
                     arenaCenter.z + Mathf.Sin(angle) * dist);
+                if (isGrounded &&
+                    GroundedArenaLocator.TrySampleGroundHeight(candidate, out float rawGroundY) &&
+                    rawGroundY < GroundedArenaLocator.BotWaterAvoidanceY)
+                {
+                    continue;
+                }
+
                 candidate = SnapToArenaFloor(candidate, arenaCenter.y);
 
                 float score = HorizontalDistSq(candidate, avoidOrigin);

@@ -42,6 +42,8 @@ namespace ValheimPropHunt.Config
         public static ConfigEntry<float> ArenaCenterX { get; private set; }
         public static ConfigEntry<float> ArenaCenterZ { get; private set; }
         public static ConfigEntry<float> ArenaAltitudeY { get; private set; }
+        public static ConfigEntry<string> ArenaPlacementMode { get; private set; }
+        public static ConfigEntry<float> OpenWorldRadius { get; private set; }
 
         public static ConfigEntry<bool> PenalizeAirSwings { get; private set; }
         public static ConfigEntry<bool> InfectedMode { get; private set; }
@@ -481,6 +483,58 @@ namespace ValheimPropHunt.Config
 
         public static bool EffectiveWisplightActive =>
             EffectiveSelectedMatchMode == MatchMode.WispHunt || EffectiveWisplightHuntEnabled;
+
+        public static string EffectiveArenaPlacementMode =>
+            NormalizePlacementMode(ArenaPlacementMode?.Value);
+
+        public static bool IsGroundedPlacementMode =>
+            string.Equals(EffectiveArenaPlacementMode, "Grounded", StringComparison.OrdinalIgnoreCase);
+
+        public static bool IsOpenWorldPlacementMode =>
+            string.Equals(EffectiveArenaPlacementMode, "OpenWorld", StringComparison.OrdinalIgnoreCase);
+
+        public static bool IsSkyPlatformPlacementMode =>
+            string.Equals(EffectiveArenaPlacementMode, "SkyPlatform", StringComparison.OrdinalIgnoreCase);
+
+        public static float EffectiveOpenWorldRadius =>
+            Mathf.Clamp(OpenWorldRadius?.Value ?? 42f, 25f, 65f);
+
+        public static string NormalizePlacementMode(string raw)
+        {
+            return TryParsePlacementMode(raw, out string canonical) ? canonical : "Grounded";
+        }
+
+        public static bool TryParsePlacementMode(string raw, out string canonical)
+        {
+            canonical = "Grounded";
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                return false;
+            }
+
+            switch (PropCatalog.NormalizeToken(raw))
+            {
+                case "grounded":
+                case "ground":
+                case "terrain":
+                case "biome":
+                    canonical = "Grounded";
+                    return true;
+                case "openworld":
+                case "open":
+                case "natural":
+                case "world":
+                    canonical = "OpenWorld";
+                    return true;
+                case "skyplatform":
+                case "sky":
+                case "platform":
+                    canonical = "SkyPlatform";
+                    return true;
+                default:
+                    return false;
+            }
+        }
 
         private static ConfigurationManagerAttributes AdminOnlyTag() =>
             new ConfigurationManagerAttributes { IsAdminOnly = true };
@@ -1096,6 +1150,24 @@ namespace ValheimPropHunt.Config
                 new ConfigDescription(
                     "World Y altitude for sky arenas (must stay safely above Y=5000m vanilla dungeons).",
                     new AcceptableValueRange<float>(5500f, 6500f),
+                    AdminOnlyTag()));
+
+            ArenaPlacementMode = config.Bind(
+                "Arena",
+                "ArenaPlacementMode",
+                "Grounded",
+                new ConfigDescription(
+                    "Arena placement mode: Grounded (built-in arenas on real Valheim terrain), OpenWorld (natural Valheim terrain with Viking camp props), or SkyPlatform (legacy sky altitude).",
+                    new AcceptableValueList<string>("Grounded", "OpenWorld", "SkyPlatform"),
+                    AdminOnlyTag()));
+
+            OpenWorldRadius = config.Bind(
+                "Arena",
+                "OpenWorldRadius",
+                42f,
+                new ConfigDescription(
+                    "Playable Storm Ring radius (meters) for OpenWorld and /ph here matches.",
+                    new AcceptableValueRange<float>(25f, 65f),
                     AdminOnlyTag()));
 
             // Keybinds (Client-Local — NOT AdminOnly)
@@ -1737,8 +1809,17 @@ namespace ValheimPropHunt.Config
                 case "arenay":
                     return TryApplyFloatSetting(ArenaAltitudeY, "ArenaAltitudeY", normVal, 5500f, 6500f, "m", out feedback, marksCustom: false);
 
+                case "arenaplacementmode":
+                case "placementmode":
+                case "placement":
+                    return TryApplyPlacementModeSetting(normVal, out feedback);
+
+                case "openworldradius":
+                case "owradius":
+                    return TryApplyFloatSetting(OpenWorldRadius, "OpenWorldRadius", normVal, 25f, 65f, "m", out feedback, marksCustom: false);
+
                 default:
-                    feedback = $"Unknown setting '{key}'. Supported: mode, weather, seekers, tierfilter, maxswaps, hiderjump, hidersprint, loadoutmode, roulettesec, mimics, autochain, infected, huntsec, prehidesec, roundendsec, autotaunt, forceautotaunt, whiff, airwhiff, smallhp, mediumhp, largehp, seekerdmg, seekerhp, hitheal, killheal, seekerstam, hiderstam, seekerspeed, decoycharges, smokecharges, disguisecd, tauntcd, tauntheal, climaxsec, overdrivetaunt, overdrivespeed, possess, boobydecoys, echocd, bots, hiderbots, anklebiter, anklebitercd, anklebiterstun, stormring, stormstart, stormradius, stormdps, odinravens, muninsec, forsakensurge, surgesec, wisphunt, portalsmead, maxspeed, maxhiderspeed, guesswhonpcs, weatherfootprints, mirageswap, beehivedecoys, wardbell, tacticalradar, musicstingers, arenax, arenaz, arenay.";
+                    feedback = $"Unknown setting '{key}'. Supported: mode, weather, seekers, tierfilter, maxswaps, hiderjump, hidersprint, loadoutmode, roulettesec, mimics, autochain, infected, huntsec, prehidesec, roundendsec, autotaunt, forceautotaunt, whiff, airwhiff, smallhp, mediumhp, largehp, seekerdmg, seekerhp, hitheal, killheal, seekerstam, hiderstam, seekerspeed, decoycharges, smokecharges, disguisecd, tauntcd, tauntheal, climaxsec, overdrivetaunt, overdrivespeed, possess, boobydecoys, echocd, bots, hiderbots, anklebiter, anklebitercd, anklebiterstun, stormring, stormstart, stormradius, stormdps, odinravens, muninsec, forsakensurge, surgesec, wisphunt, portalsmead, maxspeed, maxhiderspeed, guesswhonpcs, weatherfootprints, mirageswap, beehivedecoys, wardbell, tacticalradar, musicstingers, arenax, arenaz, arenay, arenaplacementmode, openworldradius.";
                     return false;
             }
         }
@@ -2193,6 +2274,26 @@ namespace ValheimPropHunt.Config
             MarkSelfDiskWrite();
             LoadoutMode.Value = (int)parsed;
             feedback = $"LoadoutMode = {parsed}";
+            return true;
+        }
+
+        private static bool TryApplyPlacementModeSetting(string rawValue, out string feedback)
+        {
+            if (ArenaPlacementMode == null)
+            {
+                feedback = "ArenaPlacementMode config is not bound yet.";
+                return false;
+            }
+
+            if (!TryParsePlacementMode(rawValue, out string canonical))
+            {
+                feedback = $"Invalid ArenaPlacementMode '{rawValue}'. Supported: Grounded, OpenWorld, SkyPlatform.";
+                return false;
+            }
+
+            MarkSelfDiskWrite();
+            ArenaPlacementMode.Value = canonical;
+            feedback = $"ArenaPlacementMode = {canonical}";
             return true;
         }
 

@@ -807,6 +807,11 @@ namespace ValheimPropHunt.Combat
             }
 
             Character attacker = hit?.GetAttacker();
+            if (attacker != null && attacker.GetComponent<MonsterAI>() != null)
+            {
+                return false;
+            }
+
             if (!(attacker is Player attackerPlayer))
             {
                 return false;
@@ -980,6 +985,11 @@ namespace ValheimPropHunt.Combat
             }
 
             Character attacker = hit?.GetAttacker();
+            if (attacker != null && attacker.GetComponent<MonsterAI>() != null)
+            {
+                return false;
+            }
+
             if (!(attacker is Player attackerPlayer))
             {
                 return false;

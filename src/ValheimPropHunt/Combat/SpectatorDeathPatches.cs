@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using HarmonyLib;
+using Splatform;
 using UnityEngine;
 using ValheimPropHunt.Camera;
 using ValheimPropHunt.Config;
@@ -579,13 +580,23 @@ namespace ValheimPropHunt.Combat
         }
 
         // -----------------------------------------------------------------
-        // Death, Tombstone & Skill Loss Interception
+        // Death, Tombstone, Death-Pin & Skill Loss Interception
         // -----------------------------------------------------------------
+
+        private static bool IsSurvivalDeathShieldActive()
+        {
+            return PropHuntState.IsMatchActive || CharacterSnapshotService.HasActiveSnapshot;
+        }
 
         [HarmonyPatch(typeof(Player), nameof(Player.CreateTombStone), new Type[0])]
         [HarmonyPrefix]
         private static bool Player_CreateTombStone_Prefix(Player __instance)
         {
+            if (IsSurvivalDeathShieldActive())
+            {
+                return false;
+            }
+
             return !PropHuntState.IsParticipant(__instance);
         }
 
@@ -593,7 +604,56 @@ namespace ValheimPropHunt.Combat
         [HarmonyPrefix]
         private static bool Skills_OnDeath_Prefix(Skills __instance)
         {
+            if (IsSurvivalDeathShieldActive())
+            {
+                return false;
+            }
+
             return !(__instance != null && __instance.m_player != null && PropHuntState.IsParticipant(__instance.m_player));
+        }
+
+        [HarmonyPatch(typeof(Skills), nameof(Skills.Clear), new Type[0])]
+        [HarmonyPrefix]
+        private static bool Skills_Clear_Prefix(Skills __instance)
+        {
+            if (IsSurvivalDeathShieldActive())
+            {
+                return false;
+            }
+
+            return !(__instance != null && __instance.m_player != null && PropHuntState.IsParticipant(__instance.m_player));
+        }
+
+        [HarmonyPatch(typeof(PlayerProfile), nameof(PlayerProfile.SetDeathPoint), new[] { typeof(Vector3) })]
+        [HarmonyPrefix]
+        private static bool PlayerProfile_SetDeathPoint_Prefix()
+        {
+            return !IsSurvivalDeathShieldActive();
+        }
+
+        [HarmonyPatch(
+            typeof(Minimap),
+            nameof(Minimap.AddPin),
+            new[]
+            {
+                typeof(Vector3),
+                typeof(Minimap.PinType),
+                typeof(string),
+                typeof(bool),
+                typeof(bool),
+                typeof(long),
+                typeof(PlatformUserID)
+            })]
+        [HarmonyPrefix]
+        private static bool Minimap_AddPin_Prefix(Minimap.PinType type, ref Minimap.PinData __result)
+        {
+            if (type == Minimap.PinType.Death && IsSurvivalDeathShieldActive())
+            {
+                __result = null;
+                return false;
+            }
+
+            return true;
         }
 
         [HarmonyPatch(typeof(Player), nameof(Player.OnDeath), new Type[0])]

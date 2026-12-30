@@ -13,6 +13,7 @@ namespace ValheimPropHunt.Disguise
         // Include: layer 10 (piece), layer 15 (Default_small), layer 20 (static_solid)
         // Exclude: layer 9 (character), 11 (terrain), 21 (piece_nonsolid), 26 (character_trigger)
         private const int SampleLayerMask = (1 << 10) | (1 << 15) | (1 << 20);
+        private const int OpenWorldSampleLayerMask = (1 << 0) | (1 << 10) | (1 << 12) | (1 << 15) | (1 << 20);
         private const float MaxSampleDistance = 8.0f;
 
         private static readonly RaycastHit[] HitBuffer = new RaycastHit[24];
@@ -638,12 +639,16 @@ namespace ValheimPropHunt.Disguise
             }
 
             Transform camTransform = GameCamera.instance.transform;
+            int mask = (PropHuntState.IsOpenWorldMatch ||
+                        ValheimPropHunt.Arena.GroundedArenaLocator.IsOpenWorldArenaName(PropHuntState.ActiveArenaName))
+                ? OpenWorldSampleLayerMask
+                : SampleLayerMask;
             int hitCount = Physics.RaycastNonAlloc(
                 camTransform.position,
                 camTransform.forward,
                 HitBuffer,
                 MaxSampleDistance,
-                SampleLayerMask,
+                mask,
                 QueryTriggerInteraction.Ignore);
 
             if (hitCount <= 1)

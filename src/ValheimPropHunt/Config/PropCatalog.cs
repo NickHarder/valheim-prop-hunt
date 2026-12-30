@@ -179,6 +179,54 @@ namespace ValheimPropHunt.Config
             new PropSeedDefinition("piece_cartographytable", PropSizeTier.Large, 150f, 0.55f, 1.30f),
         });
 
+        public static readonly IReadOnlyList<PropSeedDefinition> NaturalOpenWorldProps = Array.AsReadOnly(new[]
+        {
+            new PropSeedDefinition("BlueberryBush", PropSizeTier.Medium, 100f, 0.45f, 1.05f),
+            new PropSeedDefinition("CloudberryBush", PropSizeTier.Small, 60f, 0.36f, 0.65f),
+            new PropSeedDefinition("stubbe", PropSizeTier.Medium, 100f, 0.45f, 0.85f),
+            new PropSeedDefinition("FirTree_small", PropSizeTier.Large, 150f, 0.50f, 1.85f),
+            new PropSeedDefinition("FirTree_oldLog", PropSizeTier.Large, 150f, 0.52f, 1.15f),
+            new PropSeedDefinition("PineTree_log", PropSizeTier.Large, 150f, 0.52f, 1.15f),
+            new PropSeedDefinition("Pickable_Branch", PropSizeTier.Small, 60f, 0.30f, 0.50f),
+            new PropSeedDefinition("Pickable_Stone", PropSizeTier.Small, 60f, 0.30f, 0.50f),
+            new PropSeedDefinition("Pickable_Mushroom", PropSizeTier.Small, 60f, 0.30f, 0.48f),
+            new PropSeedDefinition("Pickable_Mushroom_yellow", PropSizeTier.Small, 60f, 0.30f, 0.48f),
+            new PropSeedDefinition("Pickable_Dandelion", PropSizeTier.Small, 60f, 0.30f, 0.50f),
+            new PropSeedDefinition("Pickable_Thistle", PropSizeTier.Small, 60f, 0.32f, 0.60f),
+            new PropSeedDefinition("wood_stack", PropSizeTier.Medium, 100f, 0.50f, 0.95f),
+            new PropSeedDefinition("stone_pile", PropSizeTier.Medium, 100f, 0.50f, 0.90f),
+        });
+
+        public static List<PropSeedDefinition> GetEffectivePropSeeds(bool includeNaturalOpenWorld)
+        {
+            var merged = new List<PropSeedDefinition>(
+                DefaultProps.Count + (includeNaturalOpenWorld ? NaturalOpenWorldProps.Count : 0));
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            for (int i = 0; i < DefaultProps.Count; i++)
+            {
+                PropSeedDefinition seed = DefaultProps[i];
+                if (seen.Add(seed.PrefabName))
+                {
+                    merged.Add(seed);
+                }
+            }
+
+            if (includeNaturalOpenWorld)
+            {
+                for (int i = 0; i < NaturalOpenWorldProps.Count; i++)
+                {
+                    PropSeedDefinition seed = NaturalOpenWorldProps[i];
+                    if (seen.Add(seed.PrefabName))
+                    {
+                        merged.Add(seed);
+                    }
+                }
+            }
+
+            return merged;
+        }
+
         public static readonly IReadOnlyDictionary<string, PropSeedDefinition> ByPrefabName = BuildByPrefabName();
 
         public static readonly HashSet<string> AllowedStructuralPrefabs = new HashSet<string>(StringComparer.OrdinalIgnoreCase)

@@ -1479,9 +1479,7 @@ namespace ValheimPropHunt.Match
             }
 
             // Require an arena-tagged, non-structural whitelisted prop within 9m
-            bool hasArenaTag = targetZdo.GetBool(HashArenaTag, false) ||
-                               !string.IsNullOrEmpty(targetZdo.GetString(HashArenaTag, string.Empty)) ||
-                               targetZdo.GetInt(HashArenaTag, 0) != 0;
+            bool hasArenaTag = targetZdo.GetInt(HashArenaTag, 0) != 0;
             if (!hasArenaTag || !PropWhitelist.IsWhitelisted(targetZdo.GetPrefab()))
             {
                 return;
@@ -1906,10 +1904,12 @@ namespace ValheimPropHunt.Match
 
         private static void TickOdinStormRingServer(float dt)
         {
+            bool isOpenWorld = PropHuntState.IsOpenWorldMatch;
             bool stormEnabled = PropHuntState.CurrentMode == MatchMode.StormRoyale ||
                                 PropHuntConfig.EffectiveOdinStormRingEnabled;
             float startSec = PropHuntConfig.EffectiveOdinStormStartSeconds;
-            bool shouldBeActive = stormEnabled && startSec > 0f && PropHuntState.PhaseRemainingSec <= startSec;
+            bool shrinkingActive = stormEnabled && startSec > 0f && PropHuntState.PhaseRemainingSec <= startSec;
+            bool shouldBeActive = isOpenWorld || shrinkingActive;
 
             if (!shouldBeActive)
             {
@@ -1922,11 +1922,13 @@ namespace ValheimPropHunt.Match
             }
 
             Vector3 center = PropHuntState.ArenaOrigin;
-            float radius = PropCatalog.ComputeOdinStormRadius(
-                _activeArenaBotRadius,
-                PropHuntConfig.EffectiveOdinStormMinRadiusMeters,
-                startSec,
-                PropHuntState.PhaseRemainingSec);
+            float radius = shrinkingActive
+                ? PropCatalog.ComputeOdinStormRadius(
+                    _activeArenaBotRadius,
+                    PropHuntConfig.EffectiveOdinStormMinRadiusMeters,
+                    startSec,
+                    PropHuntState.PhaseRemainingSec)
+                : _activeArenaBotRadius;
 
             PropHuntState.IsStormRingActive = true;
             PropHuntState.StormRingCenter = center;
@@ -1938,7 +1940,10 @@ namespace ValheimPropHunt.Match
                 _stormSyncTimer = 0f;
                 _stormDamageTimer = 0f;
                 BroadcastStormSyncServer(true, center, radius);
-                BroadcastKillFeed("ODIN'S STORM RING CLOSING IN! Move toward the arena center!", showCenterBanner: true);
+                if (shrinkingActive)
+                {
+                    BroadcastKillFeed("ODIN'S STORM RING CLOSING IN! Move toward the arena center!", showCenterBanner: true);
+                }
             }
             else
             {
@@ -2063,7 +2068,7 @@ namespace ValheimPropHunt.Match
 
             // 60+ FPS Odin Storm Ring smooth interpolation between 0.5s server syncs
             if (PropHuntState.IsStormRingActive &&
-                PropHuntState.CurrentPhase == PropHuntPhase.ActiveHunt &&
+                PropHuntState.IsRoundActive &&
                 PropHuntState.StormRingRadius > 0.5f)
             {
                 if (!_hasClientStormRadius || _clientStormRadiusSmoothed <= 0.5f)
@@ -4558,25 +4563,30 @@ namespace ValheimPropHunt.Match
                     CharacterSnapshotService.CaptureLocalSnapshot(Player.m_localPlayer);
                 }
 
-                // Load sky arena zones via reference position without warping host into empty sky
-                if (ZNet.instance != null)
+                // For SkyPlatform builds, pre-load sky arena zones; Grounded/OpenWorld builds scout & load their own target zone.
+                bool preLoadSkyZone = !SkyArenaManager.IsOpenWorldArenaName(selectedArena) &&
+                                      (PropHuntConfig.IsSkyPlatformPlacementMode || WorldGenerator.instance == null);
+                if (preLoadSkyZone)
                 {
-                    ZNet.instance.SetReferencePosition(origin);
-                }
-
-                SkyArenaManager.PokeArenaZones(origin);
-
-                float waited = 0f;
-                while (!SkyArenaManager.IsArenaAreaReady(origin) && waited < ZoneReadyTimeoutSec)
-                {
-                    if (ZNet.instance != null)
+                    if (ZNet.instance != null && (GUIManager.IsHeadless() || Player.m_localPlayer == null))
                     {
                         ZNet.instance.SetReferencePosition(origin);
                     }
 
                     SkyArenaManager.PokeArenaZones(origin);
-                    waited += Time.deltaTime;
-                    yield return null;
+
+                    float waited = 0f;
+                    while (!SkyArenaManager.IsArenaAreaReady(origin) && waited < ZoneReadyTimeoutSec)
+                    {
+                        if (ZNet.instance != null && (GUIManager.IsHeadless() || Player.m_localPlayer == null))
+                        {
+                            ZNet.instance.SetReferencePosition(origin);
+                        }
+
+                        SkyArenaManager.PokeArenaZones(origin);
+                        waited += Time.deltaTime;
+                        yield return null;
+                    }
                 }
 
                 var buildResult = new SkyArenaManager.ArenaBuildResult();
@@ -4584,7 +4594,7 @@ namespace ValheimPropHunt.Match
 
                 if (!buildResult.Success)
                 {
-                    Jotunn.Logger.LogError("[MatchStateMachine] Failed to build sky arena; aborting match start.");
+                    Jotunn.Logger.LogError("[MatchStateMachine] Failed to build arena; aborting match start.");
                     yield break;
                 }
 
@@ -4592,6 +4602,7 @@ namespace ValheimPropHunt.Match
                 Vector3 hiderSpawn = buildResult.HiderSpawn;
                 Vector3 seekerSpawn = buildResult.SeekerSpawn;
                 BlueprintDefinition builtDef = buildResult.Definition;
+                bool isOpenWorldArena = PropHuntState.IsOpenWorldMatch || SkyArenaManager.IsOpenWorldArenaName(selectedArena);
 
                 if (coopSeekerVsBotHiders)
                 {
@@ -4626,24 +4637,40 @@ namespace ValheimPropHunt.Match
                 PropHuntState.CurrentMode = effectiveMode;
                 PropHuntState.CurrentPhase = PropHuntPhase.PreHide;
                 PropHuntState.SetCrossModActiveFlag(true);
+                ArenaDamagePatches.SuppressActiveVanillaRaidServer();
                 PropHuntState.PhaseRemainingSec = effectiveMode.IsPractice()
                     ? Mathf.Min(5f, PropHuntConfig.EffectivePreHideSeconds)
                     : PropHuntConfig.EffectivePreHideSeconds;
                 PropHuntState.ArenaOrigin = builtOrigin;
                 PropHuntState.HiderSpawnPos = hiderSpawn;
                 PropHuntState.SeekerSpawnPos = seekerSpawn;
+                PropHuntState.IsOpenWorldMatch = isOpenWorldArena;
                 PropHuntState.LastWinningTeam = WinningTeam.Draw;
                 PropHuntState.LastRoundSummary = string.Empty;
-                _activeArenaBotRadius = Mathf.Clamp(
-                    Vector3.Distance(hiderSpawn, seekerSpawn) * 0.65f,
-                    16f,
-                    34f);
+                _activeArenaBotRadius = isOpenWorldArena
+                    ? PropHuntConfig.EffectiveOpenWorldRadius
+                    : Mathf.Clamp(Vector3.Distance(hiderSpawn, seekerSpawn) * 0.65f, 16f, 34f);
+                if (isOpenWorldArena)
+                {
+                    PropHuntState.ActiveArenaRadius = _activeArenaBotRadius;
+                }
+
+                PropWhitelist.Initialize();
                 _winPollTimer = 0f;
                 _stateSyncTimer = 0f;
                 _decoyTauntTimer = 0f;
                 PropHuntBotController.ClearBotsServer();
                 BroadcastBotSyncServer();
                 ClearOdinStormRingServer();
+
+                if (isOpenWorldArena)
+                {
+                    PropHuntState.IsStormRingActive = true;
+                    PropHuntState.StormRingCenter = builtOrigin;
+                    PropHuntState.StormRingRadius = _activeArenaBotRadius;
+                    _stormWasActiveThisRound = true;
+                    BroadcastStormSyncServer(true, builtOrigin, _activeArenaBotRadius);
+                }
 
                 if (PropHuntConfig.EffectiveArenaPortalsAndMeadEnabled &&
                     SkyArenaManager.SelectArenaGadgetPositions(out Vector3 portalA, out Vector3 portalB, out List<Vector3> fermenters))
@@ -4771,7 +4798,12 @@ namespace ValheimPropHunt.Match
                         ? new Vector3(builtOrigin.x - targetPos.x, 0f, builtOrigin.z - targetPos.z).normalized
                         : Vector3.forward);
 
-                    SendArenaWarpToParticipant(p, targetPos, targetRot, true, false);
+                    SendArenaWarpToParticipant(
+                        p,
+                        targetPos,
+                        targetRot,
+                        builtOrigin.y >= PropHuntState.SkyArenaMinAltitudeY,
+                        false);
                 }
 
                 matchStarted = true;
@@ -4795,7 +4827,10 @@ namespace ValheimPropHunt.Match
                     }
 
                     SkyArenaManager.ResetDaylightOverride();
-                    SkyArenaManager.CleanupCurrentArena(origin);
+                    Vector3 cleanupCenter = PropHuntState.ArenaOrigin.sqrMagnitude > 1f
+                        ? PropHuntState.ArenaOrigin
+                        : origin;
+                    SkyArenaManager.CleanupCurrentArena(cleanupCenter);
                 }
 
                 _isStartingMatch = false;
@@ -4872,6 +4907,15 @@ namespace ValheimPropHunt.Match
             _stateSyncTimer = 0f;
             _decoyTauntTimer = 0f;
             ResetServerModeState();
+
+            if (PropHuntState.IsOpenWorldMatch)
+            {
+                PropHuntState.IsStormRingActive = true;
+                PropHuntState.StormRingCenter = PropHuntState.ArenaOrigin;
+                PropHuntState.StormRingRadius = _activeArenaBotRadius;
+                _stormWasActiveThisRound = true;
+                BroadcastStormSyncServer(true, PropHuntState.ArenaOrigin, _activeArenaBotRadius);
+            }
 
             if (PropHuntState.CurrentMode == MatchMode.PropRoulette)
             {
@@ -5216,7 +5260,7 @@ namespace ValheimPropHunt.Match
                 : SkyArenaManager.GetConfiguredArenaOrigin();
 
             SkyArenaManager.CleanupCurrentArena(origin);
-            if (GUIManager.IsHeadless() && ZNet.instance != null)
+            if (ZNet.instance != null && (GUIManager.IsHeadless() || Player.m_localPlayer == null))
             {
                 ZNet.instance.SetReferencePosition(Vector3.zero);
             }
@@ -6403,6 +6447,74 @@ namespace ValheimPropHunt.Match
                     break;
                 }
 
+                case "here":
+                {
+                    if (PropHuntState.IsOtherPartyModActive(out string otherMod))
+                    {
+                        string activeModName = string.IsNullOrWhiteSpace(otherMod) ? "another party mod" : otherMod;
+                        SendCommandReply(peer, isServerLocal, $"[PropHunt] Cannot start while {activeModName} is active! Stop {activeModName} first.");
+                        break;
+                    }
+
+                    if (parts.Length >= 2)
+                    {
+                        if (!PropHuntConfig.TryApplyRuntimeSetting("openworldradius", parts[1], out string radiusFeedback))
+                        {
+                            SendCommandReply(peer, isServerLocal, "[PropHunt] " + radiusFeedback);
+                            break;
+                        }
+
+                        SyncServerConfigToAll();
+                    }
+
+                    Vector3? anchor = ResolveAdminCommandAnchorPosition(peer, isServerLocal);
+                    SkyArenaManager.SetPendingOpenWorldHereAnchor(anchor);
+                    bool ok = StartMatch(GroundedArenaLocator.OpenWorldHereName);
+                    SendCommandReply(
+                        peer,
+                        isServerLocal,
+                        ok
+                            ? $"[PropHunt] Starting Open-World Prop Hunt right here (radius={PropHuntConfig.EffectiveOpenWorldRadius:0}m)!"
+                            : "[PropHunt] Could not start Open-World match (already in progress or unavailable).");
+                    break;
+                }
+
+                case "config":
+                {
+                    if (parts.Length >= 3 && string.Equals(parts[1], "set", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string cfgKey = parts[2].Trim().ToLowerInvariant();
+                        string cfgVal = parts.Length >= 4
+                            ? string.Join(" ", parts, 3, parts.Length - 3).Trim()
+                            : "toggle";
+
+                        if (PropHuntConfig.TryApplyRuntimeSetting(cfgKey, cfgVal, out string cfgFeedback))
+                        {
+                            if (cfgKey == "maxspeed" || cfgKey == "maxhiderspeed" || cfgKey == "maxhiderspeedmultiplier")
+                            {
+                                PropHuntBalanceConfig.SetMaxHiderSpeedMultiplierInMemory(PropHuntConfig.EffectiveMaxHiderSpeedMultiplier);
+                            }
+
+                            PropWhitelist.Initialize();
+                            SyncServerConfigToAll();
+                            if (cfgKey == "autochain")
+                            {
+                                BroadcastMatchState();
+                            }
+                        }
+
+                        SendCommandReply(peer, isServerLocal, "[PropHunt] " + cfgFeedback);
+                    }
+                    else
+                    {
+                        SendCommandReply(
+                            peer,
+                            isServerLocal,
+                            "[PropHunt] Usage: /ph config set <ArenaPlacementMode|OpenWorldRadius|...> <value>");
+                    }
+                    break;
+                }
+
                 case "bots":
                 {
                     string botArg = parts.Length >= 2 ? parts[1] : string.Empty;
@@ -7152,6 +7264,11 @@ namespace ValheimPropHunt.Match
                 PropHuntState.StormRingRadius = radius;
                 if (active)
                 {
+                    if (radius > 0.5f && PropHuntState.IsOpenWorldMatch)
+                    {
+                        PropHuntState.ActiveArenaRadius = Mathf.Max(PropHuntState.ActiveArenaRadius, radius);
+                    }
+
                     if (!_hasClientStormRadius || _clientStormRadiusSmoothed <= 0.5f)
                     {
                         _clientStormRadiusSmoothed = radius;
@@ -7874,6 +7991,12 @@ namespace ValheimPropHunt.Match
                 PropHuntState.PropRouletteNextMorphSec = pkg.ReadSingle();
             }
 
+            bool prevOpenWorld = PropHuntState.IsOpenWorldMatch;
+            bool nextOpenWorld = nextPhase != PropHuntPhase.Lobby &&
+                                 nextPhase != PropHuntPhase.Reset &&
+                                 (SkyArenaManager.IsOpenWorldArenaName(activeArenaName) ||
+                                  (ZNet.instance != null && ZNet.instance.IsServer() && prevOpenWorld));
+
             PropHuntState.CurrentPhase = nextPhase;
             PropHuntState.CurrentMode = nextMode;
             PropHuntState.PhaseRemainingSec = remainingSec;
@@ -7887,6 +8010,12 @@ namespace ValheimPropHunt.Match
             PropHuntState.SeekerSpawnPos = seekerSpawnPos;
             PropHuntState.DecoysRemaining = decoysRemaining;
             PropHuntState.DecoysTotal = decoysTotal;
+            PropHuntState.IsOpenWorldMatch = nextOpenWorld;
+            if (prevOpenWorld != nextOpenWorld || previousPhase != nextPhase)
+            {
+                PropWhitelist.Initialize();
+            }
+
             _lastHandledClientPhase = nextPhase;
 
             Player local = Player.m_localPlayer;
@@ -8004,6 +8133,8 @@ namespace ValheimPropHunt.Match
                             CharacterSnapshotService.CaptureLocalSnapshot(local);
                         }
 
+                        CharacterSnapshotService.ClearMatchWeatherDebuffs(local);
+
                         DisguiseVisualController.ClearDisguise(local);
                         PropColliderController.RestoreOriginalCollider(local);
                         PropOrbitCameraPatches.ResetOrbit();
@@ -8074,6 +8205,7 @@ namespace ValheimPropHunt.Match
                     }
                     else
                     {
+                        CharacterSnapshotService.ClearMatchWeatherDebuffs(local);
                         ForcedPvpPatches.EnsureLocalPvp(nextMode.IsCompetitive());
                         StealthLeakPatches.PurgeHiderEnemyHuds();
 
@@ -8473,6 +8605,78 @@ namespace ValheimPropHunt.Match
             }
 
             return peer.m_uid;
+        }
+
+        private static Vector3? ResolveAdminCommandAnchorPosition(ZNetPeer peer, bool isServerLocal)
+        {
+            if (isServerLocal)
+            {
+                if (!GUIManager.IsHeadless() && Player.m_localPlayer != null && !Player.m_localPlayer.IsDead())
+                {
+                    return Player.m_localPlayer.transform.position;
+                }
+
+                return null;
+            }
+
+            if (peer != null && !peer.m_characterID.IsNone() && ZDOMan.instance != null)
+            {
+                ZDO charZdo = ZDOMan.instance.GetZDO(peer.m_characterID);
+                if (charZdo != null && charZdo.IsValid())
+                {
+                    return charZdo.GetPosition();
+                }
+            }
+
+            return null;
+        }
+
+        [HarmonyPatch(typeof(Chat), nameof(Chat.SendText), new[] { typeof(Talker.Type), typeof(string) })]
+        [HarmonyPriority(Priority.High)]
+        private static class OpenWorldAndConfigChatCommandPatch
+        {
+            private static bool Prefix(Chat __instance, string text)
+            {
+                if (string.IsNullOrWhiteSpace(text))
+                {
+                    return true;
+                }
+
+                string trimmed = text.Trim();
+                if (!trimmed.StartsWith("/ph ", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+
+                string remainder = trimmed.Substring(4).Trim();
+                if (string.IsNullOrEmpty(remainder))
+                {
+                    return true;
+                }
+
+                bool isHere = remainder.Equals("here", StringComparison.OrdinalIgnoreCase) ||
+                              remainder.StartsWith("here ", StringComparison.OrdinalIgnoreCase);
+                bool isConfig = remainder.Equals("config", StringComparison.OrdinalIgnoreCase) ||
+                                remainder.StartsWith("config ", StringComparison.OrdinalIgnoreCase);
+                if (!isHere && !isConfig)
+                {
+                    return true;
+                }
+
+                if (ZNet.instance == null)
+                {
+                    __instance?.AddString("[PropHunt] Must be in a loaded world to run this command.");
+                    return false;
+                }
+
+                RequestAdminCommand(remainder);
+                if (!ZNet.instance.IsServer())
+                {
+                    __instance?.AddString($"[PropHunt] Sent /ph {remainder} to server.");
+                }
+
+                return false;
+            }
         }
 
         [HarmonyPatch(typeof(ZNet), nameof(ZNet.RPC_CharacterID), new[] { typeof(ZRpc), typeof(ZDOID) })]

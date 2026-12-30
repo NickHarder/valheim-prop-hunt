@@ -42,6 +42,8 @@ namespace ValheimPropHunt.Core
         public static Vector3 ArenaOrigin { get; set; } = Vector3.zero;
         public static Vector3 SeekerSpawnPos { get; set; } = Vector3.zero;
         public static Vector3 HiderSpawnPos { get; set; } = Vector3.zero;
+        public static float ActiveArenaRadius { get; set; } = 32f;
+        public static bool IsOpenWorldMatch { get; set; }
         public static int DecoysRemaining { get; set; }
         public static int DecoysTotal { get; set; }
         public static float TauntSpeedBurstUntil { get; set; }
@@ -265,6 +267,7 @@ namespace ValheimPropHunt.Core
         }
 
         public static bool IsInMatch => CurrentPhase != PropHuntPhase.Lobby;
+        public static bool IsMatchActive => IsInMatch;
         public static bool IsRoundActive => CurrentPhase == PropHuntPhase.PreHide || CurrentPhase == PropHuntPhase.ActiveHunt;
         public static bool IsActiveHunt => CurrentPhase == PropHuntPhase.ActiveHunt;
         public static bool IsHuntOverdrive => CurrentPhase == PropHuntPhase.ActiveHunt && OverdriveWindowSec > 0f && PhaseRemainingSec > 0f && PhaseRemainingSec <= OverdriveWindowSec;
@@ -567,6 +570,8 @@ namespace ValheimPropHunt.Core
             ActiveArenaName = string.Empty;
             SeekerSpawnPos = Vector3.zero;
             HiderSpawnPos = Vector3.zero;
+            ActiveArenaRadius = 32f;
+            IsOpenWorldMatch = false;
             DecoysRemaining = 0;
             DecoysTotal = 0;
             TauntSpeedBurstUntil = 0f;

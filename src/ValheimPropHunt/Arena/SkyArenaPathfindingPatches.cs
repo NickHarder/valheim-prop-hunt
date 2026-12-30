@@ -28,6 +28,11 @@ namespace ValheimPropHunt.Arena
             }
 
             Vector3 origin = SkyArenaManager.ArenaOrigin;
+            if (origin.y < SkyArenaAltitudeFloorY)
+            {
+                return;
+            }
+
             if (Mathf.Abs(__result.x - origin.x) <= ActiveArenaHalfExtentXZ &&
                 Mathf.Abs(__result.z - origin.z) <= ActiveArenaHalfExtentXZ)
             {
@@ -46,6 +51,11 @@ namespace ValheimPropHunt.Arena
             }
 
             Vector3 origin = SkyArenaManager.ArenaOrigin;
+            if (origin.y < SkyArenaAltitudeFloorY)
+            {
+                return;
+            }
+
             if (Mathf.Abs(p.x - origin.x) <= ActiveArenaHalfExtentXZ &&
                 Mathf.Abs(p.z - origin.z) <= ActiveArenaHalfExtentXZ)
             {

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using ValheimPropHunt.Arena;
 using ValheimPropHunt.Core;
 
 namespace ValheimPropHunt.Config
@@ -37,6 +38,7 @@ namespace ValheimPropHunt.Config
         private static volatile Dictionary<int, PropWhitelistEntry> _entriesSnapshot = new Dictionary<int, PropWhitelistEntry>();
         private static volatile bool _initialized;
         private static volatile bool _validatedWithZNetScene;
+        private static volatile bool _includedNaturalOpenWorld;
 
         public static int Generation { get; private set; }
 
@@ -59,10 +61,11 @@ namespace ValheimPropHunt.Config
                 HashSet<string> exclusions = ParseExclusions(PropHuntConfig.EffectiveCustomWhitelistExclusions);
                 ZNetScene scene = ZNetScene.instance;
 
-                IReadOnlyList<PropSeedDefinition> defaultProps = PropCatalog.DefaultProps;
-                for (int i = 0; i < defaultProps.Count; i++)
+                bool includeNaturalOpenWorld = ShouldIncludeNaturalOpenWorldProps();
+                List<PropSeedDefinition> effectiveSeeds = PropCatalog.GetEffectivePropSeeds(includeNaturalOpenWorld);
+                for (int i = 0; i < effectiveSeeds.Count; i++)
                 {
-                    PropSeedDefinition seed = defaultProps[i];
+                    PropSeedDefinition seed = effectiveSeeds[i];
                     if (exclusions.Contains(seed.PrefabName))
                     {
                         continue;
@@ -142,9 +145,17 @@ namespace ValheimPropHunt.Config
 
                 _entriesSnapshot = nextEntries;
                 _validatedWithZNetScene = scene != null;
+                _includedNaturalOpenWorld = includeNaturalOpenWorld;
                 _initialized = true;
                 Generation++;
             }
+        }
+
+        private static bool ShouldIncludeNaturalOpenWorldProps()
+        {
+            return PropHuntState.IsInMatch &&
+                   (PropHuntState.IsOpenWorldMatch ||
+                    GroundedArenaLocator.IsOpenWorldArenaName(PropHuntState.ActiveArenaName));
         }
 
         private static bool MatchesTierFilter(PropSizeTier tier, PropTierFilter filter)
@@ -202,7 +213,10 @@ namespace ValheimPropHunt.Config
 
         private static void EnsureInitialized()
         {
-            if (!_initialized || (!_validatedWithZNetScene && ZNetScene.instance != null))
+            bool wantNatural = ShouldIncludeNaturalOpenWorldProps();
+            if (!_initialized ||
+                (!_validatedWithZNetScene && ZNetScene.instance != null) ||
+                _includedNaturalOpenWorld != wantNatural)
             {
                 Initialize();
             }

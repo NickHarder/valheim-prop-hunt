@@ -1,22 +1,217 @@
 using HarmonyLib;
 using UnityEngine;
+using ValheimPropHunt.Arena;
 using ValheimPropHunt.Core;
 
 namespace ValheimPropHunt.Combat
 {
     /// <summary>
-    /// Makes arena structures and props indestructible during an active Prop Hunt match
-    /// at sky-arena altitude (Y >= 5450m) by blocking all 6 Valheim 1.0 world damage RPCs
-    /// as well as deconstruction and hammer placement.
+    /// Protects survival worlds and player assets during active Prop Hunt matches:
+    /// - Suppresses vanilla raids (<see cref="RandEventSystem"/>) on the server while a match is active.
+    /// - Grants damage immunity to tamed survival pets (<see cref="Character.IsTamed()"/>) during active matches.
+    /// - Protects untagged vanilla survival vehicles (<see cref="Vagon"/>, <see cref="Ship"/>) and <see cref="TombStone"/>
+    ///   objects from damage, collision destruction, deconstruction, and accidental match looting.
+    /// - Makes arena structures, props, and surrounding natural world foliage/builds indestructible within
+    ///   activeArenaRadius + 15m (or any sky altitude) by blocking all 6 Valheim 1.0 world damage RPCs,
+    ///   Pickable harvesting by participants, deconstruction, and hammer placement.
     /// </summary>
     [HarmonyPatch]
     public static class ArenaDamagePatches
     {
+        private const float WorldProtectionBufferMeters = 15f;
+
+        /// <summary>
+        /// Clears any active vanilla random raid on match start (leaving forced boss events untouched)
+        /// and resets the random event timer so vanilla raids never disrupt Open-World / Grounded matches.
+        /// </summary>
+        public static void SuppressActiveVanillaRaidServer()
+        {
+            if (ZNet.instance == null || !ZNet.instance.IsServer())
+            {
+                return;
+            }
+
+            RandEventSystem res = RandEventSystem.instance;
+            if (res == null)
+            {
+                return;
+            }
+
+            if (res.m_randomEvent != null)
+            {
+                res.ResetRandomEvent();
+            }
+
+            if (res.m_activeEvent != null && res.m_forcedEvent == null)
+            {
+                res.SetActiveEvent(null, true);
+            }
+
+            res.m_eventTimer = 0f;
+        }
+
+        private static bool HasArenaOrDecoyTag(Component target)
+        {
+            if (target == null)
+            {
+                return false;
+            }
+
+            ZNetView nview = target.GetComponent<ZNetView>() ?? target.GetComponentInParent<ZNetView>();
+            if (nview == null || !nview.IsValid())
+            {
+                return false;
+            }
+
+            ZDO zdo = nview.GetZDO();
+            if (zdo == null)
+            {
+                return false;
+            }
+
+            return zdo.GetInt(PropHuntState.HashArenaTag, 0) != 0 ||
+                   zdo.GetInt(PropHuntState.HashDecoyTag, 0) != 0;
+        }
+
+        private static bool IsProtectedTamedPet(Character character)
+        {
+            return PropHuntState.IsMatchActive &&
+                   character != null &&
+                   !(character is Player) &&
+                   character.IsTamed();
+        }
+
+        private static bool IsProtectedSurvivalVehicleOrTombStone(Component target)
+        {
+            if (!PropHuntState.IsMatchActive || target == null)
+            {
+                return false;
+            }
+
+            if (HasArenaOrDecoyTag(target))
+            {
+                return false;
+            }
+
+            return target.GetComponentInParent<Vagon>() != null ||
+                   target.GetComponentInParent<TombStone>() != null ||
+                   target.GetComponentInParent<Ship>() != null;
+        }
+
         private static bool ShouldBlockWorldDamage(Component target)
         {
-            return PropHuntState.IsInMatch &&
-                   target != null &&
-                   target.transform.position.y >= PropHuntState.SkyArenaMinAltitudeY;
+            if (!PropHuntState.IsMatchActive || target == null)
+            {
+                return false;
+            }
+
+            if (IsProtectedSurvivalVehicleOrTombStone(target))
+            {
+                return true;
+            }
+
+            Vector3 pos = target.transform.position;
+            if (pos.y >= PropHuntState.SkyArenaMinAltitudeY)
+            {
+                return true;
+            }
+
+            return SkyArenaManager.IsWithinActiveArena(pos, WorldProtectionBufferMeters);
+        }
+
+        // -----------------------------------------------------------------
+        // Vanilla Raid Suppression (RandEventSystem)
+        // -----------------------------------------------------------------
+
+        [HarmonyPatch(typeof(RandEventSystem), nameof(RandEventSystem.UpdateRandomEvent), new[] { typeof(float) })]
+        [HarmonyPrefix]
+        private static bool RandEventSystem_UpdateRandomEvent_Prefix()
+        {
+            if (PropHuntState.IsMatchActive && ZNet.instance != null && ZNet.instance.IsServer())
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        [HarmonyPatch(typeof(RandEventSystem), nameof(RandEventSystem.SetActiveEvent), new[] { typeof(RandomEvent), typeof(bool) })]
+        [HarmonyPrefix]
+        private static bool RandEventSystem_SetActiveEvent_Prefix(RandEventSystem __instance, RandomEvent ev, bool end)
+        {
+            if (!PropHuntState.IsMatchActive || ev == null)
+            {
+                return true;
+            }
+
+            if (__instance != null && __instance.m_activeEvent != null)
+            {
+                __instance.m_activeEvent.OnDeactivate(end);
+                __instance.m_activeEvent = null;
+            }
+
+            return false;
+        }
+
+        // -----------------------------------------------------------------
+        // Tamed Survival Pet & Survival Vehicle / TombStone Immunity
+        // -----------------------------------------------------------------
+
+        [HarmonyPatch(typeof(Character), nameof(Character.Damage), new[] { typeof(HitData) })]
+        [HarmonyPrefix]
+        private static bool Character_Damage_TamedPetProtection_Prefix(Character __instance)
+        {
+            return !IsProtectedTamedPet(__instance);
+        }
+
+        [HarmonyPatch(typeof(Character), nameof(Character.RPC_Damage), new[] { typeof(long), typeof(HitData) })]
+        [HarmonyPrefix]
+        private static bool Character_RPC_Damage_TamedPetProtection_Prefix(Character __instance)
+        {
+            return !IsProtectedTamedPet(__instance);
+        }
+
+        [HarmonyPatch(typeof(ImpactEffect), nameof(ImpactEffect.OnCollisionEnter), new[] { typeof(Collision) })]
+        [HarmonyPrefix]
+        private static bool ImpactEffect_OnCollisionEnter_Prefix(ImpactEffect __instance)
+        {
+            return !IsProtectedSurvivalVehicleOrTombStone(__instance);
+        }
+
+        [HarmonyPatch(typeof(TombStone), nameof(TombStone.Interact), new[] { typeof(Humanoid), typeof(bool), typeof(bool) })]
+        [HarmonyPrefix]
+#pragma warning disable Harmony003
+        private static bool TombStone_Interact_Prefix(TombStone __instance, [HarmonyArgument(0)] Humanoid character, ref bool __result)
+#pragma warning restore Harmony003
+        {
+            if (PropHuntState.IsMatchActive &&
+                character is Player player &&
+                PropHuntState.IsParticipant(player) &&
+                !HasArenaOrDecoyTag(__instance))
+            {
+                __result = false;
+                return false;
+            }
+
+            return true;
+        }
+
+        [HarmonyPatch(typeof(Vagon), nameof(Vagon.Interact), new[] { typeof(Humanoid), typeof(bool), typeof(bool) })]
+        [HarmonyPrefix]
+#pragma warning disable Harmony003
+        private static bool Vagon_Interact_Prefix(Vagon __instance, [HarmonyArgument(0)] Humanoid character, ref bool __result)
+#pragma warning restore Harmony003
+        {
+            if (PropHuntState.IsMatchActive &&
+                character is Player player &&
+                PropHuntState.IsParticipant(player) &&
+                !HasArenaOrDecoyTag(__instance))
+            {
+                __result = false;
+                return false;
+            }
+
+            return true;
         }
 
         [HarmonyPatch(typeof(WearNTear), nameof(WearNTear.RPC_Damage), new[] { typeof(long), typeof(HitData) })]
@@ -73,6 +268,24 @@ namespace ValheimPropHunt.Combat
         private static bool WearNTear_RPC_Remove_Prefix(WearNTear __instance)
         {
             return !ShouldBlockWorldDamage(__instance);
+        }
+
+        [HarmonyPatch(typeof(Pickable), nameof(Pickable.Interact), new[] { typeof(Humanoid), typeof(bool), typeof(bool) })]
+        [HarmonyPrefix]
+#pragma warning disable Harmony003
+        private static bool Pickable_Interact_Prefix(Pickable __instance, [HarmonyArgument(0)] Humanoid character, ref bool __result)
+#pragma warning restore Harmony003
+        {
+            if (PropHuntState.IsInMatch &&
+                character is Player player &&
+                PropHuntState.IsParticipant(player) &&
+                (__instance == null || ShouldBlockWorldDamage(__instance)))
+            {
+                __result = false;
+                return false;
+            }
+
+            return true;
         }
 
         [HarmonyPatch(typeof(Player), nameof(Player.UpdatePlacement), new[] { typeof(bool), typeof(float) })]

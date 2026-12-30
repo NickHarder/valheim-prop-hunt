@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using Jotunn.Managers;
 using UnityEngine;
 using UnityEngine.Rendering;
+using ValheimPropHunt.Arena;
 using ValheimPropHunt.Config;
 using ValheimPropHunt.Core;
 using ValheimPropHunt.Disguise;
@@ -195,12 +196,22 @@ namespace ValheimPropHunt.Match
             int effectiveNpcCount = npcCount > 0 ? npcCount : balance.GuessWhoDefaultNpcCount;
             int effectiveTasksPerHider = tasksPerHider > 0 ? tasksPerHider : balance.GuessWhoTaskCount;
 
+            bool isGrounded = arenaCenter.y < PropHuntState.SkyArenaMinAltitudeY;
+
             ScratchFloorWaypoints.Clear();
             if (floorWaypoints != null && floorWaypoints.Count > 0)
             {
                 for (int i = 0; i < floorWaypoints.Count; i++)
                 {
-                    Vector3 wp = SnapToArenaFloor(floorWaypoints[i], arenaCenter.y);
+                    Vector3 rawWp = floorWaypoints[i];
+                    if (isGrounded &&
+                        GroundedArenaLocator.TrySampleGroundHeight(rawWp, out float rawY) &&
+                        rawY < GroundedArenaLocator.BotWaterAvoidanceY)
+                    {
+                        continue;
+                    }
+
+                    Vector3 wp = SnapToArenaFloor(rawWp, arenaCenter.y);
                     ScratchFloorWaypoints.Add(ToSimVec(wp));
                 }
             }
@@ -218,6 +229,13 @@ namespace ValheimPropHunt.Match
                         arenaCenter.x + Mathf.Cos(angle) * safeRadius,
                         arenaCenter.y,
                         arenaCenter.z + Mathf.Sin(angle) * safeRadius);
+                    if (isGrounded &&
+                        GroundedArenaLocator.TrySampleGroundHeight(raw, out float rawY) &&
+                        rawY < GroundedArenaLocator.BotWaterAvoidanceY)
+                    {
+                        continue;
+                    }
+
                     ScratchFloorWaypoints.Add(ToSimVec(SnapToArenaFloor(raw, arenaCenter.y)));
                 }
 
@@ -229,7 +247,19 @@ namespace ValheimPropHunt.Match
                         arenaCenter.x + Mathf.Cos(angle) * dist,
                         arenaCenter.y,
                         arenaCenter.z + Mathf.Sin(angle) * dist);
+                    if (isGrounded &&
+                        GroundedArenaLocator.TrySampleGroundHeight(raw, out float rawY) &&
+                        rawY < GroundedArenaLocator.BotWaterAvoidanceY)
+                    {
+                        continue;
+                    }
+
                     ScratchFloorWaypoints.Add(ToSimVec(SnapToArenaFloor(raw, arenaCenter.y)));
+                }
+
+                if (ScratchFloorWaypoints.Count == 0)
+                {
+                    ScratchFloorWaypoints.Add(ToSimVec(SnapToArenaFloor(arenaCenter, arenaCenter.y)));
                 }
             }
 
@@ -268,6 +298,20 @@ namespace ValheimPropHunt.Match
             }
 
             ServerSim.Tick(dt, nowTime, ScratchSimSeekerPositions);
+
+            // On grounded/open-world terrain, continuously snap every villager NPC's Y to terrain/structures.
+            if (PropHuntState.ArenaOrigin.y < PropHuntState.SkyArenaMinAltitudeY)
+            {
+                float fallbackY = PropHuntState.ArenaOrigin.y;
+                IReadOnlyList<GuessWhoNpcState> npcs = ServerSim.Npcs;
+                for (int i = 0; i < npcs.Count; i++)
+                {
+                    GuessWhoNpcState npc = npcs[i];
+                    Vector3 snapped = SnapToArenaFloor(ToUnityVec(npc.Position), fallbackY);
+                    npc.Position = new GuessWhoVec3(npc.Position.X, snapped.y, npc.Position.Z);
+                }
+            }
+
             _serverSyncAccum += dt;
             if (_serverSyncAccum < SyncIntervalSec)
             {
@@ -1067,7 +1111,7 @@ namespace ValheimPropHunt.Match
                     continue;
                 }
 
-                if (!fp.gameObject.activeInHierarchy || !fp.IsBurning())
+                if (!fp.gameObject.activeInHierarchy || fp.m_nview == null || !fp.m_nview.IsValid() || !fp.IsBurning())
                 {
                     continue;
                 }
@@ -1843,7 +1887,7 @@ namespace ValheimPropHunt.Match
                 for (int i = 0; i < fireplaces.Length && ScratchAmbientPois.Count < 48; i++)
                 {
                     Fireplace fp = fireplaces[i];
-                    if (fp == null || !fp.gameObject.activeInHierarchy || !fp.IsBurning())
+                    if (fp == null || !fp.gameObject.activeInHierarchy || fp.m_nview == null || !fp.m_nview.IsValid() || !fp.IsBurning())
                     {
                         continue;
                     }
@@ -1962,6 +2006,23 @@ namespace ValheimPropHunt.Match
 
         private static Vector3 SnapToArenaFloor(Vector3 pos, float fallbackY)
         {
+            if (fallbackY < PropHuntState.SkyArenaMinAltitudeY)
+            {
+                bool hasGround = GroundedArenaLocator.TrySampleGroundHeight(pos, out float groundY);
+                float refY = hasGround ? groundY : fallbackY;
+                float rayStartY = Mathf.Max(pos.y, refY) + 15.0f;
+                if (Physics.Raycast(new Vector3(pos.x, rayStartY, pos.z), Vector3.down, out RaycastHit groundHit, 40.0f, FloorRayMask))
+                {
+                    if (groundHit.point.y >= refY - 2.0f && groundHit.point.y >= GroundedArenaLocator.BotWaterAvoidanceY)
+                    {
+                        return new Vector3(pos.x, groundHit.point.y, pos.z);
+                    }
+                }
+
+                float clampedY = Mathf.Max(refY, GroundedArenaLocator.BotWaterAvoidanceY);
+                return new Vector3(pos.x, clampedY, pos.z);
+            }
+
             if (Physics.Raycast(pos + Vector3.up * 2.5f, Vector3.down, out RaycastHit hit, 6.0f, FloorRayMask))
             {
                 if (hit.point.y >= fallbackY - 2.5f)
