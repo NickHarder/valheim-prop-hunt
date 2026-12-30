@@ -187,6 +187,7 @@ namespace ValheimPropHunt.Disguise
                         comp is ItemStand ||
                         comp is ArmorStand ||
                         comp is Container ||
+                        comp is CinderSpawner ||
                         comp is Fireplace ||
                         comp is Smelter ||
                         comp is Fermenter ||
