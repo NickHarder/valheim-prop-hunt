@@ -4,6 +4,22 @@ All notable changes to **Valheim Prop Hunt** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.1]
+
+### Fixed & Hardened
+- **Multi-Round `ValheimPartyHub` Legs (`Rounds >= 2`) & Config Snapshot/Restore**:
+  - Fixed `AutoChainNextRoundRoutine` so multi-round PartyHub legs chain cleanly even when `AutoChainRounds` is `false`, preserving the leg's `MatchMode` (`_partyHubLegMode`) across chained rounds.
+  - Re-asserted `"ValheimPartyMods.ActiveGamemode"` (`PropHuntState.SetCrossModActiveFlag(true)`) across the `1.5s` inter-round auto-chain delay and exposed `MatchStateMachine.IsPartyHubLegOrStartActive` so `PartyHubCoordinator` never aborts a multi-round leg between rounds.
+  - Added `PropHuntConfig.CapturePartyHubConfigSnapshot()` and `RestorePartyHubConfigSnapshot()` so PartyHub twist/mode/bot overrides reset cleanly to a Classic baseline before applying a leg and restore pre-PartyHub host config (and sync to clients) when the leg completes or stops.
+- **`PropHuntTacticalRadar` `_FogTex` Material & `uvRect` Lock**:
+  - Saved and restored `Minimap.m_mapImageSmall`'s original `material` and `uvRect` alongside its texture, clearing `material = null` and locking `uvRect = (0, 0, 1, 1)` on swap, every radar frame, and via a nested `[HarmonyPatch(typeof(Minimap), nameof(Minimap.CenterMap), new[] { typeof(Vector3) })]` postfix so Valheim's fog-of-war shader/zoom never obscures the 128×128 tactical radar.
+- **Loki's Mirage Swap (`[Alt+X]`), Destroyed Decoy HUD State & 2nd-World Disconnect Cleanup**:
+  - Applied `PropHuntState.SetLockedYaw(local, newPlayerYaw)` on Mirage Swap so `DisguiseVisualController` immediately renders the swapped prop at the decoy's yaw.
+  - Notified owning Hiders when a Seeker or AI Seeker Bot destroys their decoy clone (`ModeEventDecoyState`), clearing `PropHuntHud.SetLocalDecoyCloneActive(false)` and removing the stale decoy-charge fallback from the HUD status pill.
+  - Added a clear `"Drop a Decoy Clone [X] first to Mirage Swap!"` center toast when pressing `[Alt+X]` without an active decoy (both locally and on server rejection).
+  - Added `CharacterSnapshotService.ClearInMemorySessionOnDisconnect()` and invoked it alongside PartyHub leg state reset in `MatchStateMachine.ResetClientSessionState()` so abrupt disconnects never carry stale in-RAM snapshots into a second world while preserving un-restored disk recovery files.
+- **Expanded Regression Suite**: Added unit tests for `ShouldAutoChainNextRound` across PartyHub multi-round legs and `Mono.Cecil` verification of the `Minimap.CenterMap(Vector3)` Harmony patch target.
+
 ## [1.6.0]
 
 ### Added

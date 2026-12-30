@@ -104,6 +104,10 @@ namespace ValheimPropHunt.Match
         private const int ModeEventGuessWhoHiderVariants = 24;
         private const int ModeEventWardBellRing = 25;
         private const int ModeEventMirageSwap = 26;
+        private const int ModeEventDecoyState = 27;
+        private const byte DecoyStateReasonSync = 0;
+        private const byte DecoyStateReasonDestroyed = 1;
+        private const byte DecoyStateReasonNoDecoyForMirage = 2;
         private const float MirageSwapMaxRangeMeters = 35f;
         private const float WardBellInteractMaxRangeSq = 6.5f * 6.5f;
 
@@ -156,6 +160,9 @@ namespace ValheimPropHunt.Match
         private static int _partyHubLegTargetRounds = 1;
         private static int _partyHubLegCompletedRounds;
         private static string _partyHubLegArenaOverride = string.Empty;
+        private static MatchMode _partyHubLegMode = MatchMode.Standard;
+
+        public static bool IsPartyHubLegOrStartActive => _partyHubLegActive || _isStartingMatch || _autoChainRoutine != null;
 
         private static CustomRPC _rpcMatchState;
         private static CustomRPC _rpcRoundEnd;
@@ -367,6 +374,13 @@ namespace ValheimPropHunt.Match
             _explicitStopRequested = false;
             _soloBotMatchActive = false;
             _notifiedLateJoinThisRound = false;
+            _partyHubLegActive = false;
+            _partyHubLegTargetRounds = 1;
+            _partyHubLegCompletedRounds = 0;
+            _partyHubLegArenaOverride = string.Empty;
+            _partyHubLegMode = MatchMode.Standard;
+            _isStartingMatch = false;
+            CharacterSnapshotService.ClearInMemorySessionOnDisconnect();
             PropHuntState.IsLocalSpectatingLateJoin = false;
             PropHuntState.SetCrossModActiveFlag(false);
             ResetServerModeState();
@@ -459,10 +473,18 @@ namespace ValheimPropHunt.Match
             GuessWhoNpcController.OnLocalRequestGuessWhoSwap -= HandleLocalRequestGuessWhoSwap;
             GuessWhoNpcController.OnLocalRequestGuessWhoTask -= HandleLocalRequestGuessWhoTask;
             GuessWhoNpcController.OnLocalHitGuessWhoNpc -= HandleLocalHitGuessWhoNpc;
-            _partyHubLegActive = false;
-            _partyHubLegCompletedRounds = 0;
-            _partyHubLegTargetRounds = 1;
-            _partyHubLegArenaOverride = string.Empty;
+            if (ZNet.instance != null && ZNet.instance.IsServer())
+            {
+                ClearPartyHubLegStateAndRestoreConfigServer();
+            }
+            else
+            {
+                _partyHubLegActive = false;
+                _partyHubLegCompletedRounds = 0;
+                _partyHubLegTargetRounds = 1;
+                _partyHubLegArenaOverride = string.Empty;
+                _partyHubLegMode = MatchMode.Standard;
+            }
             GuessWhoNpcController.ResetServer();
             GuessWhoNpcController.ClearClientVisuals();
             GuessWhoNpcController.DestroyMaterials();
@@ -509,6 +531,24 @@ namespace ValheimPropHunt.Match
             return BeginMatchInternal(effectiveMode, arenaName);
         }
 
+        private static void ClearPartyHubLegStateAndRestoreConfigServer()
+        {
+            _partyHubLegActive = false;
+            _partyHubLegTargetRounds = 1;
+            _partyHubLegCompletedRounds = 0;
+            _partyHubLegArenaOverride = string.Empty;
+            _partyHubLegMode = MatchMode.Standard;
+
+            if (PropHuntConfig.RestorePartyHubConfigSnapshot())
+            {
+                PropWhitelist.Initialize();
+                if (ZNet.instance != null && ZNet.instance.IsServer())
+                {
+                    SyncServerConfigToAll();
+                }
+            }
+        }
+
         public static bool StartLegFromPartyHub(IDictionary<string, object> spec)
         {
             if (ZNet.instance == null || !ZNet.instance.IsServer())
@@ -526,7 +566,14 @@ namespace ValheimPropHunt.Match
                 return false;
             }
 
-            MatchMode resolvedMode = PropHuntConfig.EffectiveSelectedMatchMode;
+            PropHuntConfig.CapturePartyHubConfigSnapshot();
+
+            // Always reset baseline rules cleanly so prior twists do not bleed across PartyHub legs.
+            PropHuntConfig.ApplyRulePreset(RulePreset.Classic, out _);
+            PropHuntConfig.TryApplyRuntimeSetting("wisphunt", "off", out _);
+            PropHuntConfig.TryApplyRuntimeSetting("mode", "standard", out _);
+
+            MatchMode resolvedMode = MatchMode.Standard;
             string arenaArg = null;
             int targetRounds = 1;
 
@@ -536,7 +583,8 @@ namespace ValheimPropHunt.Match
                 {
                     string twistName = twistObj.ToString()?.Trim();
                     if (!string.IsNullOrWhiteSpace(twistName) &&
-                        !string.Equals(twistName, "Standard", StringComparison.OrdinalIgnoreCase))
+                        !string.Equals(twistName, "Standard", StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(twistName, "Classic", StringComparison.OrdinalIgnoreCase))
                     {
                         PropHuntConfig.TryApplyRulePreset(twistName, out _);
                     }
@@ -600,14 +648,12 @@ namespace ValheimPropHunt.Match
             _partyHubLegTargetRounds = targetRounds;
             _partyHubLegCompletedRounds = 0;
             _partyHubLegArenaOverride = arenaArg ?? string.Empty;
+            _partyHubLegMode = resolvedMode;
 
             bool started = StartMatch(arenaArg, resolvedMode);
             if (!started)
             {
-                _partyHubLegActive = false;
-                _partyHubLegTargetRounds = 1;
-                _partyHubLegCompletedRounds = 0;
-                _partyHubLegArenaOverride = string.Empty;
+                ClearPartyHubLegStateAndRestoreConfigServer();
             }
 
             return started;
@@ -615,10 +661,7 @@ namespace ValheimPropHunt.Match
 
         public static void StopLegFromPartyHub(string reason)
         {
-            _partyHubLegActive = false;
-            _partyHubLegTargetRounds = 1;
-            _partyHubLegCompletedRounds = 0;
-            _partyHubLegArenaOverride = string.Empty;
+            ClearPartyHubLegStateAndRestoreConfigServer();
             Jotunn.Logger.LogInfo($"[MatchStateMachine] StopLegFromPartyHub invoked (reason='{reason ?? string.Empty}').");
             StopMatch();
         }
@@ -809,6 +852,11 @@ namespace ValheimPropHunt.Match
 
             _explicitStopRequested = true;
             _soloBotMatchActive = false;
+
+            if (_partyHubLegActive || PropHuntConfig.HasPartyHubConfigSnapshot)
+            {
+                ClearPartyHubLegStateAndRestoreConfigServer();
+            }
 
             if (_autoChainRoutine != null)
             {
@@ -1304,6 +1352,11 @@ namespace ValheimPropHunt.Match
                 if (ownerId != 0L)
                 {
                     SessionEngine.RecordDecoyBaited(ownerId);
+                    if (!PropHuntBotController.TryGetLatestDecoyInfoForOwner(ownerId, out _, out _))
+                    {
+                        MatchParticipant decoyOwner = SessionEngine.FindParticipant(ownerId);
+                        SendModeEventDecoyState(decoyOwner, hasActiveDecoy: false, reason: DecoyStateReasonDestroyed);
+                    }
                 }
 
                 if (PropHuntConfig.EffectiveBoobyTrapDecoys)
@@ -2773,12 +2826,23 @@ namespace ValheimPropHunt.Match
             BroadcastRpc(_rpcModeEvent, pkg, HandleModeEventClient);
         }
 
+        private static void ShowNoActiveDecoyMirageToast()
+        {
+            PropHuntHud.ShowCenterNotification("Drop a Decoy Clone [X] first to Mirage Swap!");
+        }
+
         private static void HandleLocalRequestMirageSwap()
         {
             if (ZNet.instance == null ||
                 !PropHuntState.IsActiveHunt ||
                 !PropHuntConfig.EffectiveMirageDecoySwapEnabled)
             {
+                return;
+            }
+
+            if (!PropHuntHud.IsLocalDecoyCloneActive)
+            {
+                ShowNoActiveDecoyMirageToast();
                 return;
             }
 
@@ -2832,12 +2896,15 @@ namespace ValheimPropHunt.Match
             if (!PropHuntBotController.TryGetLatestDecoyInfoForOwner(hider.PlayerId, out ZDOID decoyZdoId, out Vector3 decoyPos) ||
                 decoyZdoId.IsNone())
             {
+                SendModeEventDecoyState(hider, hasActiveDecoy: false, reason: DecoyStateReasonNoDecoyForMirage);
                 return;
             }
 
             ZDO decoyZdo = ZDOMan.instance.GetZDO(decoyZdoId);
             if (decoyZdo == null || !decoyZdo.IsValid())
             {
+                PropHuntBotController.UnregisterDecoyForBots(decoyZdoId);
+                SendModeEventDecoyState(hider, hasActiveDecoy: false, reason: DecoyStateReasonNoDecoyForMirage);
                 return;
             }
 
@@ -4222,6 +4289,7 @@ namespace ValheimPropHunt.Match
             long ownerId = decoy.OwnerPlayerId;
             if (!resolvedZdoId.IsNone() && SkyArenaManager.TryDestroyHiderCloneDecoyServer(resolvedZdoId, out long destroyedOwnerId))
             {
+                PropHuntBotController.UnregisterDecoyForBots(resolvedZdoId);
                 if (destroyedOwnerId != 0L)
                 {
                     ownerId = destroyedOwnerId;
@@ -4231,6 +4299,11 @@ namespace ValheimPropHunt.Match
             if (ownerId != 0L)
             {
                 SessionEngine.RecordDecoyBaited(ownerId);
+                if (!PropHuntBotController.TryGetLatestDecoyInfoForOwner(ownerId, out _, out _))
+                {
+                    MatchParticipant decoyOwner = SessionEngine.FindParticipant(ownerId);
+                    SendModeEventDecoyState(decoyOwner, hasActiveDecoy: false, reason: DecoyStateReasonDestroyed);
+                }
             }
 
             BroadcastSmokePuffVfxServer(decoy.Position);
@@ -4346,25 +4419,49 @@ namespace ValheimPropHunt.Match
             return true;
         }
 
+        internal static bool ShouldAutoChainNextRound(
+            bool partyHubLegActive,
+            int completedRounds,
+            int targetRounds,
+            bool autoChainRounds,
+            bool explicitStopRequested)
+        {
+            return MatchSessionEngine.ShouldAutoChainNextRound(
+                partyHubLegActive,
+                completedRounds,
+                targetRounds,
+                autoChainRounds,
+                explicitStopRequested);
+        }
+
         private static IEnumerator AutoChainNextRoundRoutine()
         {
             yield return new WaitForSeconds(AutoChainDelaySec);
             _autoChainRoutine = null;
 
+            bool partyHubChaining = _partyHubLegActive && _partyHubLegCompletedRounds < _partyHubLegTargetRounds;
             if (ZNet.instance == null ||
                 !ZNet.instance.IsServer() ||
-                !PropHuntState.AutoChainRounds ||
-                _explicitStopRequested ||
+                !ShouldAutoChainNextRound(
+                    _partyHubLegActive,
+                    _partyHubLegCompletedRounds,
+                    _partyHubLegTargetRounds,
+                    PropHuntState.AutoChainRounds,
+                    _explicitStopRequested) ||
                 PropHuntState.IsInMatch ||
                 _isStartingMatch)
             {
                 yield break;
             }
 
-            if (_partyHubLegActive && _partyHubLegCompletedRounds < _partyHubLegTargetRounds)
+            if (partyHubChaining)
             {
                 string nextArena = string.IsNullOrWhiteSpace(_partyHubLegArenaOverride) ? null : _partyHubLegArenaOverride;
-                StartMatch(nextArena);
+                if (!StartMatch(nextArena, _partyHubLegMode))
+                {
+                    ClearPartyHubLegStateAndRestoreConfigServer();
+                    PropHuntState.SetCrossModActiveFlag(false);
+                }
                 yield break;
             }
 
@@ -4670,6 +4767,11 @@ namespace ValheimPropHunt.Match
                 if (!matchStarted)
                 {
                     _soloBotMatchActive = false;
+                    if (_partyHubLegActive || PropHuntConfig.HasPartyHubConfigSnapshot)
+                    {
+                        ClearPartyHubLegStateAndRestoreConfigServer();
+                    }
+
                     PropHuntState.SetCrossModActiveFlag(false);
                     if (!GUIManager.IsHeadless() && Player.m_localPlayer != null && CharacterSnapshotService.HasActiveSnapshot)
                     {
@@ -5025,12 +5127,6 @@ namespace ValheimPropHunt.Match
                 playerEntries);
 
             PartyHubBridge.PublishRoundCompleted(payload);
-
-            if (_partyHubLegActive && isLegComplete)
-            {
-                _partyHubLegActive = false;
-                _partyHubLegArenaOverride = string.Empty;
-            }
         }
 
         private static string ResolveNormalizedSteamIdForParticipant(MatchParticipant p)
@@ -5092,9 +5188,12 @@ namespace ValheimPropHunt.Match
             bool partyHubWantsNextRound = _partyHubLegActive &&
                                           _partyHubLegCompletedRounds < _partyHubLegTargetRounds &&
                                           !_explicitStopRequested;
-            bool shouldAutoChain = (partyHubWantsNextRound ||
-                                    (!_partyHubLegActive && PropHuntState.AutoChainRounds && previousMode.IsCompetitive())) &&
-                                   !_explicitStopRequested;
+            bool shouldAutoChain = ShouldAutoChainNextRound(
+                _partyHubLegActive,
+                _partyHubLegCompletedRounds,
+                _partyHubLegTargetRounds,
+                PropHuntState.AutoChainRounds && previousMode.IsCompetitive(),
+                _explicitStopRequested);
 
             Vector3 origin = PropHuntState.ArenaOrigin.sqrMagnitude > 1f
                 ? PropHuntState.ArenaOrigin
@@ -5123,6 +5222,16 @@ namespace ValheimPropHunt.Match
 
             PropHuntState.SetCrossModActiveFlag(false);
             PropHuntState.ResetAllState();
+
+            if (partyHubWantsNextRound)
+            {
+                PropHuntState.SetCrossModActiveFlag(true);
+            }
+            else if (_partyHubLegActive)
+            {
+                ClearPartyHubLegStateAndRestoreConfigServer();
+            }
+
             BroadcastMatchState();
 
             if (shouldAutoChain && ZNet.instance != null && ZNet.instance.IsServer())
@@ -5700,6 +5809,32 @@ namespace ValheimPropHunt.Match
             else
             {
                 _rpcModeEvent.SendPackage(targetSeeker.PeerUid, pkg);
+            }
+        }
+
+        private static void SendModeEventDecoyState(MatchParticipant targetHider, bool hasActiveDecoy, byte reason)
+        {
+            if (_rpcModeEvent == null || targetHider == null || targetHider.IsDisconnected)
+            {
+                return;
+            }
+
+            var pkg = new ZPackage();
+            pkg.Write(ModeEventDecoyState);
+            pkg.Write(hasActiveDecoy);
+            pkg.Write(reason);
+
+            if (targetHider.PeerUid == 0L)
+            {
+                if (!GUIManager.IsHeadless())
+                {
+                    pkg.SetPos(0);
+                    HandleModeEventClient(pkg);
+                }
+            }
+            else
+            {
+                _rpcModeEvent.SendPackage(targetHider.PeerUid, pkg);
             }
         }
 
@@ -7221,6 +7356,7 @@ namespace ValheimPropHunt.Match
                         mirageLocal,
                         newPlayerPos + Vector3.up * 0.12f,
                         Quaternion.Euler(0f, newPlayerYaw, 0f));
+                    PropHuntState.SetLockedYaw(mirageLocal, newPlayerYaw);
                     mirageLocal.Message(
                         MessageHud.MessageType.TopLeft,
                         $"Loki's Mirage Swap! ({cooldownSec:0}s cooldown)",
@@ -7521,6 +7657,32 @@ namespace ValheimPropHunt.Match
                     if (delta > 0f)
                     {
                         AddLocalForsakenCharge(delta);
+                    }
+                    break;
+                }
+
+                case ModeEventDecoyState:
+                {
+                    bool hasActiveDecoy = pkg.ReadBool();
+                    byte reason = pkg.GetPos() < pkg.Size() ? pkg.ReadByte() : DecoyStateReasonSync;
+                    PropHuntHud.SetLocalDecoyCloneActive(hasActiveDecoy);
+                    if (!hasActiveDecoy)
+                    {
+                        if (reason == DecoyStateReasonNoDecoyForMirage)
+                        {
+                            ShowNoActiveDecoyMirageToast();
+                        }
+                        else if (reason == DecoyStateReasonDestroyed &&
+                                 PropHuntState.IsActiveHunt &&
+                                 PropHuntState.GetRole(local) == PlayerRole.Hider)
+                        {
+                            local.Message(
+                                MessageHud.MessageType.TopLeft,
+                                "Your Decoy Clone was destroyed by a Seeker!",
+                                0,
+                                null,
+                                false);
+                        }
                     }
                     break;
                 }

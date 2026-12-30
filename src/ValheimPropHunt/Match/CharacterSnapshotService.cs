@@ -509,6 +509,17 @@ namespace ValheimPropHunt.Match
             SeekerLoadoutService.StripTemporaryKitItems(player);
         }
 
+        /// <summary>
+        /// Clears in-RAM snapshot state and cancels any active warp hold on world disconnect
+        /// without deleting an un-restored disk crash-recovery file.
+        /// </summary>
+        public static void ClearInMemorySessionOnDisconnect()
+        {
+            CancelWarpHold();
+            _localSnapshot = null;
+            _activeRecoveryCachePath = null;
+        }
+
         public static void ClearSnapshot()
         {
             string cachedPath = _activeRecoveryCachePath;

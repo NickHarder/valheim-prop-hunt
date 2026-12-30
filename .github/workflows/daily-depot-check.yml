@@ -30,7 +30,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p .tools/depotdownloader
-          FALLBACK_URL="https://github.com/SteamRE/DepotDownloader/releases/download/DepotDownloader_2.7.4/DepotDownloader-linux-x64.zip"
+          FALLBACK_URL="https://github.com/SteamRE/DepotDownloader/releases/download/DepotDownloader_3.4.0/DepotDownloader-linux-x64.zip"
           URL=$(curl -sSfL \
             -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
             -H "Accept: application/vnd.github+json" \

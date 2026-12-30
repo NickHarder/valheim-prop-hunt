@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using HarmonyLib;
 using Jotunn.Managers;
 using UnityEngine;
 using UnityEngine.UI;
@@ -71,8 +72,12 @@ namespace ValheimPropHunt.UI
         private static readonly Vector3[] FermenterPositions = new Vector3[MaxFermenters];
         private static readonly RadarPing[] ActivePings = new RadarPing[MaxPings];
 
+        private static readonly Rect FullUvRect = new Rect(0f, 0f, 1f, 1f);
+
         private static Texture2D _radarTex;
         private static Texture _originalSmallMapTex;
+        private static Material _originalSmallMapMat;
+        private static Rect _originalSmallMapUvRect = new Rect(0f, 0f, 1f, 1f);
         private static bool _isSwapped;
         private static bool _echoEventHooked;
         private static float _accumSec;
@@ -262,14 +267,21 @@ namespace ValheimPropHunt.UI
             if (!GUIManager.IsHeadless() &&
                 Minimap.instance != null &&
                 Minimap.instance.m_mapImageSmall != null &&
-                _originalSmallMapTex != null &&
                 Minimap.instance.m_mapImageSmall.texture == _radarTex)
             {
-                Minimap.instance.m_mapImageSmall.texture = _originalSmallMapTex;
+                if (_originalSmallMapTex != null)
+                {
+                    Minimap.instance.m_mapImageSmall.texture = _originalSmallMapTex;
+                }
+
+                Minimap.instance.m_mapImageSmall.material = _originalSmallMapMat;
+                Minimap.instance.m_mapImageSmall.uvRect = _originalSmallMapUvRect;
             }
 
             _isSwapped = false;
             _originalSmallMapTex = null;
+            _originalSmallMapMat = null;
+            _originalSmallMapUvRect = FullUvRect;
         }
 
         public static void Dispose()
@@ -325,19 +337,37 @@ namespace ValheimPropHunt.UI
                     _originalSmallMapTex = smallMapImage.texture;
                 }
 
+                _originalSmallMapMat = smallMapImage.material;
+                _originalSmallMapUvRect = smallMapImage.uvRect;
+
                 smallMapImage.texture = _radarTex;
+                smallMapImage.material = null;
+                smallMapImage.uvRect = FullUvRect;
                 _isSwapped = true;
                 // Force immediate first paint on swap.
                 _accumSec = UpdateIntervalSec;
             }
-            else if (smallMapImage.texture != _radarTex)
+            else
             {
-                if (smallMapImage.texture != null)
+                if (smallMapImage.texture != _radarTex)
                 {
-                    _originalSmallMapTex = smallMapImage.texture;
+                    if (smallMapImage.texture != null)
+                    {
+                        _originalSmallMapTex = smallMapImage.texture;
+                    }
+
+                    smallMapImage.texture = _radarTex;
                 }
 
-                smallMapImage.texture = _radarTex;
+                if (smallMapImage.material != null)
+                {
+                    smallMapImage.material = null;
+                }
+
+                if (smallMapImage.uvRect != FullUvRect)
+                {
+                    smallMapImage.uvRect = FullUvRect;
+                }
             }
         }
 
@@ -743,6 +773,24 @@ namespace ValheimPropHunt.UI
                    !float.IsInfinity(pos.y) &&
                    !float.IsInfinity(pos.z) &&
                    pos.sqrMagnitude > 1f;
+        }
+
+        [HarmonyPatch(typeof(Minimap), nameof(Minimap.CenterMap), new[] { typeof(Vector3) })]
+        private static class MinimapCenterMapPatch
+        {
+            [HarmonyPostfix]
+            private static void Postfix(Minimap __instance)
+            {
+                if (!GUIManager.IsHeadless() &&
+                    _isSwapped &&
+                    __instance != null &&
+                    __instance.m_mapImageSmall != null &&
+                    __instance.m_mapImageSmall.texture == _radarTex)
+                {
+                    __instance.m_mapImageSmall.material = null;
+                    __instance.m_mapImageSmall.uvRect = FullUvRect;
+                }
+            }
         }
     }
 }

@@ -693,6 +693,121 @@ namespace ValheimPropHunt.Tests
         }
 
         // ------------------------------------------------------------------
+        // 5. v1.6.1 PartyHub Multi-Round Auto-Chain & Minimap.CenterMap Hook
+        // ------------------------------------------------------------------
+
+        [Theory]
+        [InlineData(true, 0, 2, false, false, true)]
+        [InlineData(true, 1, 2, false, false, true)]
+        [InlineData(true, 1, 3, false, false, true)]
+        [InlineData(true, 2, 2, false, false, false)]
+        [InlineData(true, 2, 2, true, false, false)]
+        [InlineData(true, 1, 2, false, true, false)]
+        [InlineData(false, 0, 1, true, false, true)]
+        [InlineData(false, 0, 1, false, false, false)]
+        [InlineData(false, 0, 1, true, true, false)]
+        public void ShouldAutoChainNextRound_HandlesPartyHubMultiRoundLegsIndependentlyOfAutoChainConfig(
+            bool partyHubLegActive,
+            int completedRounds,
+            int targetRounds,
+            bool autoChainRounds,
+            bool explicitStopRequested,
+            bool expected)
+        {
+            bool actual = MatchSessionEngine.ShouldAutoChainNextRound(
+                partyHubLegActive,
+                completedRounds,
+                targetRounds,
+                autoChainRounds,
+                explicitStopRequested);
+
+            Assert.Equal(expected, actual);
+        }
+
+        [Fact]
+        public void CecilAudit_MatchStateMachine_ExposesPartyHubLegAutoChainHelpers()
+        {
+            var (modPath, _) = LocateArtifacts();
+            using var modAssembly = AssemblyDefinition.ReadAssembly(modPath, new ReaderParameters { ReadSymbols = false });
+
+            TypeDefinition? smType = modAssembly.MainModule.GetType("ValheimPropHunt.Match.MatchStateMachine");
+            Assert.NotNull(smType);
+
+            MethodDefinition? helper = smType!.Methods.FirstOrDefault(m =>
+                string.Equals(m.Name, "ShouldAutoChainNextRound", StringComparison.Ordinal) &&
+                m.IsStatic &&
+                m.Parameters.Count == 5 &&
+                string.Equals(m.ReturnType.FullName, "System.Boolean", StringComparison.Ordinal));
+            Assert.NotNull(helper);
+
+            PropertyDefinition? activeProp = smType.Properties.FirstOrDefault(p =>
+                string.Equals(p.Name, "IsPartyHubLegOrStartActive", StringComparison.Ordinal));
+            Assert.NotNull(activeProp);
+            Assert.NotNull(activeProp!.GetMethod);
+            Assert.Equal("System.Boolean", activeProp.PropertyType.FullName);
+        }
+
+        [Fact]
+        public void CecilAudit_PropHuntTacticalRadar_TargetsValidMinimapCenterMapInAssemblyValheim()
+        {
+            var (modPath, managedDir) = LocateArtifacts();
+            string valheimDll = Path.Combine(managedDir, "assembly_valheim.dll");
+            Assert.True(File.Exists(valheimDll), $"assembly_valheim.dll not found at '{valheimDll}'.");
+
+            using var modAssembly = AssemblyDefinition.ReadAssembly(modPath, new ReaderParameters { ReadSymbols = false });
+            using var valheimAssembly = AssemblyDefinition.ReadAssembly(valheimDll, new ReaderParameters { ReadSymbols = false });
+
+            TypeDefinition? minimapType = valheimAssembly.MainModule.GetType("Minimap");
+            Assert.NotNull(minimapType);
+
+            MethodDefinition? valheimCenterMap = minimapType!.Methods.FirstOrDefault(m =>
+                string.Equals(m.Name, "CenterMap", StringComparison.Ordinal) &&
+                m.Parameters.Count == 1 &&
+                string.Equals(m.Parameters[0].ParameterType.Name, "Vector3", StringComparison.Ordinal));
+            Assert.NotNull(valheimCenterMap);
+
+            TypeDefinition? radarType = modAssembly.MainModule.GetType("ValheimPropHunt.UI.PropHuntTacticalRadar");
+            Assert.NotNull(radarType);
+
+            bool foundCenterMapPatch = false;
+            foreach (TypeDefinition nested in radarType!.NestedTypes)
+            {
+                bool targetsMinimapCenterMap = false;
+                foreach (CustomAttribute attr in nested.CustomAttributes)
+                {
+                    if (!string.Equals(attr.AttributeType.FullName, "HarmonyLib.HarmonyPatch", StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    bool hasMinimapType = attr.ConstructorArguments.Any(a =>
+                        a.Value is TypeReference tr && string.Equals(tr.Name, "Minimap", StringComparison.Ordinal));
+                    bool hasCenterMapName = attr.ConstructorArguments.Any(a =>
+                        a.Value is string s && string.Equals(s, "CenterMap", StringComparison.Ordinal));
+
+                    if (hasMinimapType && hasCenterMapName)
+                    {
+                        targetsMinimapCenterMap = true;
+                        break;
+                    }
+                }
+
+                if (targetsMinimapCenterMap)
+                {
+                    bool hasPostfix = nested.Methods.Any(m =>
+                        m.CustomAttributes.Any(a => string.Equals(a.AttributeType.FullName, "HarmonyLib.HarmonyPostfix", StringComparison.Ordinal)));
+                    Assert.True(hasPostfix, $"Nested patch {nested.FullName} targeting Minimap.CenterMap must define a [HarmonyPostfix] method.");
+                    foundCenterMapPatch = true;
+                    break;
+                }
+            }
+
+            Assert.True(
+                foundCenterMapPatch,
+                "Expected PropHuntTacticalRadar to define a nested [HarmonyPatch(typeof(Minimap), nameof(Minimap.CenterMap), ...)] postfix locking material/uvRect.");
+        }
+
+        // ------------------------------------------------------------------
         // Static Cecil Helpers (Zero System.Reflection of Game Assemblies)
         // ------------------------------------------------------------------
 

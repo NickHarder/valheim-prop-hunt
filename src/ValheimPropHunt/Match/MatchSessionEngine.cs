@@ -989,6 +989,26 @@ namespace ValheimPropHunt.Match
                    distanceMeters <= 9.5f;
         }
 
+        public static bool ShouldAutoChainNextRound(
+            bool partyHubLegActive,
+            int completedRounds,
+            int targetRounds,
+            bool autoChainRounds,
+            bool explicitStopRequested)
+        {
+            if (explicitStopRequested)
+            {
+                return false;
+            }
+
+            if (partyHubLegActive)
+            {
+                return completedRounds < targetRounds;
+            }
+
+            return autoChainRounds;
+        }
+
         public void AddSurvivalScoreBonus(long playerId, float bonusPoints)
         {
             if (playerId == 0L || bonusPoints <= 0f || float.IsNaN(bonusPoints) || float.IsInfinity(bonusPoints))

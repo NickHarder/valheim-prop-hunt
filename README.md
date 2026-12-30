@@ -1,4 +1,4 @@
-# Valheim Prop Hunt (`v1.6.0`)
+# Valheim Prop Hunt (`v1.6.1`)
 
 A crash-safe, Valheim 1.0 multiplayer **Prop Hunt** minigame mod designed for PC Steam friend groups (1–10 players, listen-server and dedicated-server compatible) featuring **10 competitive game modes + 2 solo practice modes (12 total, including *Guess Who* crowd stealth)**, **AI 2.0 (`VisEquipment` Vikings, `Y = 5600m` Sky NavMesh, realistic *Guess Who* crowds & mode-aware bots)**, **8 built-in sky arenas**, **Live Balance Studio (`PropHuntBalance.json` + `/ph profile`)**, **dynamic `MusicMan` atmosphere & live `128×128` Tactical Minimap Radar**, **8 authentic Valheim 1.0 signature twists** (**Hugin & Munin** ravens, **`[U]` Forsaken Altar Surges**, **Mistlands Wisplight & Shroud Hunt**, **Bifrost Portal Pairs & Mead Hall Fermenter Taps**, **Weather Footprints & Hearth Drying**, **`[Alt+X]` Loki's Mirage Swap**, **Beehive Booby-Decoys**, and **Dvergr Ward Recon Bell**), **Hunter Revenge** (`[K]` Small-prop Ankle-Biter Tackle), **Odin's Storm** shrinking storm ring, a **3-tab `[F4]` Valheim woodpanel with `[-]`/`[+]` steppers & server-synced Profile Bar**, **Seeker `[R]` Echo Recon Pulse**, **Possess Prop** swap-in-place mutator, **4 Seeker weapon archetypes + tactical utilities**, **6 sky-arena weather presets**, **1-click rule presets**, **`ValheimPartyHub` `[F2]` playlist provider integration**, and **crash-safe inventory + character snapshots**.
 
@@ -12,13 +12,19 @@ A crash-safe, Valheim 1.0 multiplayer **Prop Hunt** minigame mod designed for PC
 
 ## 5-Mod Party Suite Coexistence & `ValheimPartyHub` Integration
 
-`ValheimPropHunt v1.6.0` coexists cleanly side-by-side with `ValheimTTT`, `ValheimFlood`, `ValheimDeathrun`, and **`ValheimPartyHub` (`[F2]`)** in the **same r2modman/Gale profile or dedicated server** with zero DLL swapping:
+`ValheimPropHunt v1.6.1` coexists cleanly side-by-side with `ValheimTTT`, `ValheimFlood`, `ValheimDeathrun`, and **`ValheimPartyHub` (`[F2]`)** in the **same r2modman/Gale profile or dedicated server** with zero DLL swapping:
 - **Disjoint Sky Arenas**: Prop Hunt builds in the NE quadrant at **`(4096, 5600, 4096)`** (`>= 8,192m` 2D separation from TTT SW, Flood NW, and Deathrun SE).
 - **Zero Hotkey Collisions (12 Prop Hunt Defaults)**: Prop Hunt uses **`F4`** (Menu), **`F3`** (Scoreboard), **`G`/`Q`/`E`/`F`/`T`/`X`/`C`/`R`/`K`/`U`** (`[Alt+X]` Loki's Mirage Swap reuses `X`, keeping zero overlap with TTT, Flood, Deathrun, or PartyHub's `[F2]`).
 - **Pure-BCL `AppDomain` Party Hub Bridge**: Registers `"PropHunt"` into `"ValheimPartyMods.Providers"` and emits normalized round summaries to `"ValheimPartyMods.OnRoundCompleted"` so `ValheimPartyHub` can rotate Prop Hunt legs cleanly across a party night with a `10s` snapshot-restore barrier — while remaining 100% standalone when installed alone.
 - **Cross-Mod Session Guard**: Prop Hunt stays dormant until started via **`[F4]`**, **`[F2]`**, or `/ph start`, checks `"ValheimPartyMods.ActiveGamemode"`, blocks `Minimap.UpdateExplore` during matches, and leaves non-participating survival players untouched.
 
 ---
+
+## What's New in `v1.6.1`
+
+- **Multi-Round `ValheimPartyHub` Legs (`Rounds >= 2`) & Config Snapshot/Restore**: Multi-round PartyHub legs now chain reliably even with `AutoChainRounds = false`, preserve the leg's `MatchMode` across rounds, keep `"ValheimPartyMods.ActiveGamemode"` asserted during the inter-round delay, and snapshot/restore pre-PartyHub host config cleanly when a leg ends or stops.
+- **Tactical Radar Fog-of-War & Zoom Lock**: `PropHuntTacticalRadar` now clears `Minimap.m_mapImageSmall.material`, locks `uvRect = (0, 0, 1, 1)` via a `Minimap.CenterMap` postfix, and cleanly restores both on round end.
+- **Mirage Swap (`[Alt+X]`), Destroyed Decoy HUD & Disconnect Hardening**: Syncs `LockedYaw` immediately on Mirage Swap, clears the Hider Mirage Swap HUD indicator when a decoy clone is destroyed (with a clear `"Drop a Decoy Clone [X] first to Mirage Swap!"` toast if pressed without a decoy), and clears stale in-RAM character snapshots on world disconnect without deleting disk crash-recovery files.
 
 ## What's New in `v1.6.0`
 
@@ -69,12 +75,12 @@ Recommended for Windows friend groups (PowerShell 5.1+ or PowerShell 7):
 
 # Or target a specific profile / local release archive:
 .\scripts\install-windows.ps1 -ProfilePath "$env:APPDATA\r2modmanPlus-local\Valheim\profiles\PropHunt"
-.\scripts\install-windows.ps1 -ZipPath ".\dist\ValheimPropHunt-1.6.0.zip" -DryRun
+.\scripts\install-windows.ps1 -ZipPath ".\dist\ValheimPropHunt-1.6.1.zip" -DryRun
 ```
 
 **Sharing a local/GitHub mod setup with friends in r2modman / Gale:**
 1. Create a fresh Valheim profile with dependencies `denikson-BepInExPack_Valheim` (`5.4.2360+`) and `ValheimModding-Jotunn` (`2.30.3+`).
-2. Import `dist/ValheimPropHunt-1.6.0.zip` (**Settings -> Import local mod**) or run `scripts/install-windows.ps1`.
+2. Import `dist/ValheimPropHunt-1.6.1.zip` (**Settings -> Import local mod**) or run `scripts/install-windows.ps1`.
 3. **Important:** Thunderstore profile codes do **not** include locally imported zips! Export a **`.r2z` profile file** (**Settings -> Export profile as a file**) and have friends import that `.r2z` file in 1 click — OR have everyone run `scripts/install-windows.ps1` so everyone stays on the exact same minor version (`EveryoneMustHaveMod`).
 
 ### 2. macOS Non-Destructive Modded Launch Harness

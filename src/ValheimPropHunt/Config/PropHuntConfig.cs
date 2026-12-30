@@ -102,6 +102,12 @@ namespace ValheimPropHunt.Config
         public static RulePreset ActiveRulePreset { get; private set; } = RulePreset.Classic;
         private static RulePreset _localRulePreset = RulePreset.Classic;
 
+        private static Dictionary<string, string> _partyHubConfigSnapshot;
+        private static RulePreset _partyHubRulePresetSnapshot = RulePreset.Classic;
+        private static bool _hasPartyHubConfigSnapshot;
+
+        public static bool HasPartyHubConfigSnapshot => _hasPartyHubConfigSnapshot;
+
         public static event Action OnServerConfigMutated;
 
         private static ConfigFile _boundConfig;
@@ -1804,7 +1810,45 @@ namespace ValheimPropHunt.Config
             return exported;
         }
 
+        public static void CapturePartyHubConfigSnapshot()
+        {
+            if (_hasPartyHubConfigSnapshot || _boundConfig == null)
+            {
+                return;
+            }
+
+            _partyHubConfigSnapshot = ExportRuleKeyValues();
+            _partyHubRulePresetSnapshot = _localRulePreset;
+            _hasPartyHubConfigSnapshot = true;
+        }
+
+        public static bool RestorePartyHubConfigSnapshot()
+        {
+            if (!_hasPartyHubConfigSnapshot)
+            {
+                return false;
+            }
+
+            Dictionary<string, string> snapshot = _partyHubConfigSnapshot;
+            RulePreset prevPreset = _partyHubRulePresetSnapshot;
+            _partyHubConfigSnapshot = null;
+            _hasPartyHubConfigSnapshot = false;
+
+            if (snapshot == null || snapshot.Count == 0 || _boundConfig == null)
+            {
+                return false;
+            }
+
+            int restored = ApplyRuleKeyValuesInternal(snapshot, prevPreset);
+            return restored > 0;
+        }
+
         public static int ApplyRuleKeyValues(IDictionary<string, string> values)
+        {
+            return ApplyRuleKeyValuesInternal(values, restoredPreset: null);
+        }
+
+        private static int ApplyRuleKeyValuesInternal(IDictionary<string, string> values, RulePreset? restoredPreset)
         {
             if (values == null || values.Count == 0 || _boundConfig == null)
             {
@@ -1906,7 +1950,16 @@ namespace ValheimPropHunt.Config
 
             if (applied > 0)
             {
-                MarkCustomRulePreset();
+                if (restoredPreset.HasValue)
+                {
+                    _localRulePreset = restoredPreset.Value;
+                    ActiveRulePreset = restoredPreset.Value;
+                }
+                else
+                {
+                    MarkCustomRulePreset();
+                }
+
                 PropHuntState.OverdriveWindowSec = EffectiveFinalClimaxPulseSeconds;
                 PropHuntState.AutoChainRounds = EffectiveAutoChainRounds;
                 PropHuntBalanceConfig.SetMaxHiderSpeedMultiplierInMemory(EffectiveMaxHiderSpeedMultiplier);

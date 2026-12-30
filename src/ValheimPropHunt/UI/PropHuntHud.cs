@@ -240,6 +240,8 @@ namespace ValheimPropHunt.UI
             DestroyGui();
         }
 
+        public static bool IsLocalDecoyCloneActive => _localDecoyCloneActive;
+
         public static void SetLocalDecoyCloneActive(bool active)
         {
             _localDecoyCloneActive = active;
@@ -371,6 +373,10 @@ namespace ValheimPropHunt.UI
 
             Player local = Player.m_localPlayer;
             PlayerRole localRole = local != null ? PropHuntState.GetRole(local) : PlayerRole.None;
+            if (localRole != PlayerRole.Hider || (local != null && !PropHuntState.IsAlive(local)))
+            {
+                _localDecoyCloneActive = false;
+            }
             int wholeSec = Mathf.Max(0, Mathf.CeilToInt(PropHuntState.PhaseRemainingSec));
 
             UpdateBeehiveVignette(phase);
@@ -1281,10 +1287,7 @@ namespace ValheimPropHunt.UI
                     : 0;
             }
 
-            bool hasActiveDecoyClone = _localDecoyCloneActive ||
-                                       PropHuntState.LocalMirageSwapCooldownRemaining > 0.05f ||
-                                       (PropHuntConfig.EffectiveDecoyChargesPerRound > 0 &&
-                                        PropHuntState.LocalDecoyCharges < PropHuntConfig.EffectiveDecoyChargesPerRound);
+            bool hasActiveDecoyClone = _localDecoyCloneActive;
             bool showMirageSwap = isActiveHunt &&
                                   isAliveCombatant &&
                                   localRole == PlayerRole.Hider &&

@@ -27,7 +27,7 @@ namespace ValheimPropHunt
     {
         public const string PluginGuid = "com.nharder.valheimprophunt";
         public const string PluginName = "ValheimPropHunt";
-        public const string PluginVersion = "1.6.0";
+        public const string PluginVersion = "1.6.1";
 
         public static Plugin Instance { get; private set; }
 
@@ -54,7 +54,7 @@ namespace ValheimPropHunt
                 () => MatchStateMachine.GetAvailableArenas().ToArray(),
                 MatchStateMachine.StartLegFromPartyHub,
                 MatchStateMachine.StopLegFromPartyHub,
-                () => PropHuntState.IsInMatch);
+                () => PropHuntState.IsInMatch || MatchStateMachine.IsPartyHubLegOrStartActive);
 
             CommandManager.Instance.AddConsoleCommand(new PropHuntConsoleCommand());
 
