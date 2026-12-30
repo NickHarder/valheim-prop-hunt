@@ -179,8 +179,10 @@ namespace ValheimPropHunt.UI
         // Tab 0 — Client Loadout & Utility (always interactive)
         private static readonly Button[] KitButtons = new Button[KitCount];
         private static readonly LabelRef[] KitButtonTexts = new LabelRef[KitCount];
+        private static readonly Image[] KitIconImages = new Image[KitCount];
         private static Button _utilityButton;
         private static LabelRef _utilityButtonText;
+        private static Image _utilityIconImage;
 
         // Tab 0 — Map Vote (always interactive when vote active)
         private static readonly Button[] VoteButtons = new Button[MaxVoteSlots];
@@ -188,6 +190,7 @@ namespace ValheimPropHunt.UI
 
         // Tab 0 — Admin Match Setup & Actions + Late-Join Spectate
         private static StepperControl _lobbyModeStepper;
+        private static Image _lobbyModeBadgeImage;
         private static StepperControl _lobbyPresetStepper;
         private static StepperControl _lobbyArenaStepper;
         private static StepperControl _lobbyBotsStepper;
@@ -977,6 +980,13 @@ namespace ValheimPropHunt.UI
                     () => SelectLoadout(capturedClass));
                 KitButtons[i] = btn;
                 KitButtonTexts[i] = ExtractLabelRef(btn != null ? btn.gameObject : null);
+                KitIconImages[i] = AttachLeadingButtonIcon(
+                    btn != null ? btn.gameObject : null,
+                    $"SeekerKitIcon_{i + 1}",
+                    PropHuntIconAtlas.GetKitSprite(capturedClass),
+                    iconSize: 28f,
+                    leftPad: 6f,
+                    shiftTextRightPx: 32f);
             }
 
             _utilityButton = CreateMenuButton(
@@ -989,6 +999,13 @@ namespace ValheimPropHunt.UI
                 13,
                 OnToggleUtilityClicked);
             _utilityButtonText = ExtractLabelRef(_utilityButton != null ? _utilityButton.gameObject : null);
+            _utilityIconImage = AttachLeadingButtonIcon(
+                _utilityButton != null ? _utilityButton.gameObject : null,
+                "SeekerUtilityIcon",
+                PropHuntIconAtlas.GetUtilitySprite(PropHuntState.LocalSeekerUtility),
+                iconSize: 24f,
+                leftPad: 10f,
+                shiftTextRightPx: 0f);
 
             // Section 2 — End-of-Round Map Vote (always interactive when vote active)
             CreateMenuLabel(
@@ -1053,6 +1070,11 @@ namespace ValheimPropHunt.UI
                 () => OnStepMatchModeClicked(-1),
                 () => OnStepMatchModeClicked(1),
                 buttonWidth: 26f);
+            _lobbyModeBadgeImage = AttachStepperBadgeIcon(
+                _lobbyModeStepper,
+                "LobbyModeBadgeIcon",
+                PropHuntIconAtlas.GetModeSprite(PropHuntConfig.EffectiveSelectedMatchMode),
+                iconSize: 22f);
 
             _lobbyPresetStepper = CreateStepperControl(
                 "LobbyPreset",
@@ -2128,10 +2150,12 @@ namespace ValheimPropHunt.UI
             {
                 KitButtons[i] = null;
                 KitButtonTexts[i] = default;
+                KitIconImages[i] = null;
             }
 
             _utilityButton = null;
             _utilityButtonText = default;
+            _utilityIconImage = null;
 
             for (int i = 0; i < MaxVoteSlots; i++)
             {
@@ -2143,6 +2167,7 @@ namespace ValheimPropHunt.UI
             AdminActionStaticLabels.Clear();
 
             _lobbyModeStepper = default;
+            _lobbyModeBadgeImage = null;
             _lobbyPresetStepper = default;
             _lobbyArenaStepper = default;
             _lobbyBotsStepper = default;
@@ -3049,6 +3074,16 @@ namespace ValheimPropHunt.UI
 
                     txt.SetText(MenuSb.ToString());
                     txt.SetColor(selected ? SelectedGoldTextColor : DefaultButtonTextColor);
+
+                    if (KitIconImages[i] != null)
+                    {
+                        Sprite kitSprite = PropHuntIconAtlas.GetKitSprite(cls);
+                        KitIconImages[i].sprite = kitSprite;
+                        KitIconImages[i].enabled = kitSprite != null;
+                        KitIconImages[i].color = selected
+                            ? Color.white
+                            : new Color(0.84f, 0.84f, 0.84f, 0.90f);
+                    }
                 }
             }
 
@@ -3058,6 +3093,13 @@ namespace ValheimPropHunt.UI
                 if (_utilityButton != null)
                 {
                     _utilityButton.interactable = true;
+                }
+
+                if (_utilityIconImage != null)
+                {
+                    Sprite utilSprite = PropHuntIconAtlas.GetUtilitySprite(activeUtility);
+                    _utilityIconImage.sprite = utilSprite;
+                    _utilityIconImage.enabled = utilSprite != null;
                 }
 
                 if (_utilityButtonText.IsValid)
@@ -3168,6 +3210,13 @@ namespace ValheimPropHunt.UI
                     canStepDown: modeIdx > 0,
                     canStepUp: modeIdx >= 0 && modeIdx < CompetitiveModeCycle.Length - 1,
                     activeColor: selectedMode != MatchMode.Standard ? ActiveRuleTextColor : DefaultButtonTextColor);
+
+                if (_lobbyModeBadgeImage != null)
+                {
+                    Sprite modeSprite = PropHuntIconAtlas.GetModeSprite(selectedMode);
+                    _lobbyModeBadgeImage.sprite = modeSprite;
+                    _lobbyModeBadgeImage.enabled = modeSprite != null;
+                }
             }
 
             if (presetChanged)
@@ -4236,6 +4285,83 @@ namespace ValheimPropHunt.UI
             }
 
             return btn;
+        }
+
+        private static Image AttachLeadingButtonIcon(
+            GameObject buttonObj,
+            string iconName,
+            Sprite sprite,
+            float iconSize,
+            float leftPad,
+            float shiftTextRightPx)
+        {
+            if (buttonObj == null)
+            {
+                return null;
+            }
+
+            var iconGo = new GameObject(iconName, typeof(RectTransform), typeof(Image));
+            iconGo.transform.SetParent(buttonObj.transform, false);
+            RectTransform rt = iconGo.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0f, 0.5f);
+            rt.anchorMax = new Vector2(0f, 0.5f);
+            rt.pivot = new Vector2(0f, 0.5f);
+            rt.anchoredPosition = new Vector2(leftPad, 0f);
+            rt.sizeDelta = new Vector2(iconSize, iconSize);
+
+            Image img = iconGo.GetComponent<Image>();
+            img.preserveAspect = true;
+            img.raycastTarget = false;
+            img.sprite = sprite;
+            img.enabled = sprite != null;
+
+            if (shiftTextRightPx > 0.5f)
+            {
+                LabelRef lbl = ExtractLabelRef(buttonObj);
+                RectTransform textRt = lbl.UiText != null
+                    ? lbl.UiText.rectTransform
+                    : (lbl.TmpText != null ? lbl.TmpText.rectTransform : null);
+                if (textRt != null)
+                {
+                    textRt.offsetMin = new Vector2(textRt.offsetMin.x + shiftTextRightPx, textRt.offsetMin.y);
+                }
+            }
+
+            return img;
+        }
+
+        private static Image AttachStepperBadgeIcon(
+            StepperControl stepper,
+            string iconName,
+            Sprite sprite,
+            float iconSize)
+        {
+            RectTransform labelRt = stepper.ValueLabel.UiText != null
+                ? stepper.ValueLabel.UiText.rectTransform
+                : (stepper.ValueLabel.TmpText != null ? stepper.ValueLabel.TmpText.rectTransform : null);
+            if (labelRt == null || labelRt.parent == null)
+            {
+                return null;
+            }
+
+            var iconGo = new GameObject(iconName, typeof(RectTransform), typeof(Image));
+            iconGo.transform.SetParent(labelRt.parent, false);
+            RectTransform rt = iconGo.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0f, 0.5f);
+            rt.anchorMax = new Vector2(0f, 0.5f);
+            rt.pivot = new Vector2(0f, 0.5f);
+            rt.anchoredPosition = new Vector2(3f, 0f);
+            rt.sizeDelta = new Vector2(iconSize, iconSize);
+
+            Image img = iconGo.GetComponent<Image>();
+            img.preserveAspect = true;
+            img.raycastTarget = false;
+            img.sprite = sprite;
+            img.enabled = sprite != null;
+
+            labelRt.anchoredPosition = new Vector2(labelRt.anchoredPosition.x + (iconSize * 0.5f) + 2f, labelRt.anchoredPosition.y);
+            labelRt.sizeDelta = new Vector2(Mathf.Max(40f, labelRt.sizeDelta.x - iconSize - 2f), labelRt.sizeDelta.y);
+            return img;
         }
 
         private static LabelRef ExtractLabelRef(GameObject go)

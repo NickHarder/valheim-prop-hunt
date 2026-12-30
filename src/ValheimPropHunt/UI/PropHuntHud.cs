@@ -29,6 +29,30 @@ namespace ValheimPropHunt.UI
         private static readonly Color StatusPillAmberColor = new Color(1.0f, 0.74f, 0.28f, 1f);
         private static readonly Color BeehiveVignetteBaseColor = new Color(0.98f, 0.68f, 0.14f, 0.30f);
         private static readonly Color BeehiveBannerColor = new Color(1.0f, 0.82f, 0.26f, 0.96f);
+        private static readonly Color AbilityReadyIconColor = Color.white;
+        private static readonly Color AbilityCooldownIconColor = new Color(0.55f, 0.58f, 0.64f, 0.44f);
+        private static readonly Color AbilityActiveIconColor = new Color(1.0f, 0.92f, 0.46f, 1f);
+        private static readonly Color AbilityPillBgNormal = new Color(0.06f, 0.07f, 0.11f, 0.82f);
+        private static readonly Color AbilityPillBgActive = new Color(0.20f, 0.16f, 0.06f, 0.90f);
+        private static readonly Color AbilityPillBgCooldown = new Color(0.05f, 0.05f, 0.08f, 0.64f);
+        private static readonly Color AbilityCooldownTextColor = new Color(0.76f, 0.78f, 0.82f, 0.85f);
+        private static readonly Color RadarLegendTextColor = new Color(0.90f, 0.90f, 0.86f, 0.94f);
+
+        private const int MaxAbilityPillSlots = 8;
+        private const int RadarLegendCount = 7;
+
+        private struct AbilityPillSlot
+        {
+            public GameObject Root;
+            public Image Background;
+            public Image Icon;
+            public Text KeyText;
+            public Text StatusText;
+            public string LastIconKey;
+            public int LastStateCode; // 0=normal, 1=cooldown, 2=active
+            public string LastKeyLabel;
+            public string LastStatusLabel;
+        }
 
         private static bool _initialized;
         private static bool _isHudHidden;
@@ -38,9 +62,16 @@ namespace ValheimPropHunt.UI
         private static GameObject _blindfoldObj;
         private static Text _blindfoldText;
         private static GameObject _topBarObj;
+        private static Image _topBarModeBadgeImage;
+        private static MatchMode _lastTopBarBadgeMode = (MatchMode)(-1);
         private static Text _topBarText;
         private static GameObject _statusPillObj;
         private static Text _statusPillText;
+        private static GameObject _abilityStripObj;
+        private static readonly AbilityPillSlot[] AbilityPills = new AbilityPillSlot[MaxAbilityPillSlots];
+        private static GameObject _radarLegendObj;
+        private static readonly Image[] RadarLegendIcons = new Image[RadarLegendCount];
+        private static readonly StringBuilder AbilityPillSb = new StringBuilder(24);
         private static GameObject _beehiveVignetteObj;
         private static readonly Image[] BeehiveEdgeImages = new Image[4];
         private static Text _beehiveBannerText;
@@ -238,6 +269,7 @@ namespace ValheimPropHunt.UI
             _initialized = false;
             GUIManager.OnCustomGUIAvailable -= BuildGui;
             DestroyGui();
+            PropHuntIconAtlas.Dispose();
         }
 
         public static bool IsLocalDecoyCloneActive => _localDecoyCloneActive;
@@ -338,6 +370,8 @@ namespace ValheimPropHunt.UI
                 SetActiveSafe(_blindfoldObj, false);
                 SetActiveSafe(_topBarObj, false);
                 SetActiveSafe(_statusPillObj, false);
+                SetActiveSafe(_abilityStripObj, false);
+                SetActiveSafe(_radarLegendObj, false);
                 SetActiveSafe(_beehiveVignetteObj, false);
                 SetActiveSafe(_controlsHintObj, false);
                 SetActiveSafe(_roundBannerObj, false);
@@ -429,6 +463,14 @@ namespace ValheimPropHunt.UI
             // 2. Top-Center Phase / Timer / Alive Bar
             bool showTopBar = phase != PropHuntPhase.Lobby;
             SetActiveSafe(_topBarObj, showTopBar);
+            if (showTopBar && _topBarModeBadgeImage != null && _lastTopBarBadgeMode != mode)
+            {
+                _lastTopBarBadgeMode = mode;
+                Sprite modeSprite = PropHuntIconAtlas.GetModeSprite(mode);
+                _topBarModeBadgeImage.sprite = modeSprite;
+                _topBarModeBadgeImage.enabled = modeSprite != null;
+            }
+
             if (showTopBar && _topBarText != null)
             {
                 bool isOverdrive = PropHuntState.IsHuntOverdrive;
@@ -983,6 +1025,13 @@ namespace ValheimPropHunt.UI
                 }
             }
 
+            // 3b. Visual uGUI Ability Pill Strip & Tactical Radar Legend Strip
+            UpdateAbilityPillStrip(hintKind, phase, mode, local);
+            bool showRadarLegend = PropHuntState.IsRoundActive &&
+                                   PropHuntConfig.EffectiveTacticalRadarEnabled &&
+                                   PropHuntTacticalRadar.IsRadarActive;
+            SetActiveSafe(_radarLegendObj, showRadarLegend);
+
             // 4. End-of-Round Banner
             bool showRoundBanner = phase == PropHuntPhase.RoundEnd;
             SetActiveSafe(_roundBannerObj, showRoundBanner);
@@ -1094,7 +1143,7 @@ namespace ValheimPropHunt.UI
                 string menuKeyLabel = GetCachedKeyLabel(ref _cachedMenuKey, ref _cachedMenuKeyLabel, menuKey);
                 local.Message(
                     MessageHud.MessageType.TopLeft,
-                    $"Valheim Prop Hunt v1.6 ready! Press [{menuKeyLabel}] for Quick Start, Bots, Loadouts & Rules",
+                    $"Valheim Prop Hunt v1.7 ready! Press [{menuKeyLabel}] for Quick Start, Bots, Loadouts & Rules",
                     0,
                     null,
                     false);
@@ -1583,6 +1632,8 @@ namespace ValheimPropHunt.UI
             SetActiveSafe(_blindfoldObj, false);
             SetActiveSafe(_topBarObj, false);
             SetActiveSafe(_statusPillObj, false);
+            SetActiveSafe(_abilityStripObj, false);
+            SetActiveSafe(_radarLegendObj, false);
             SetActiveSafe(_beehiveVignetteObj, false);
             SetActiveSafe(_lateJoinBannerObj, false);
             SetActiveSafe(_controlsHintObj, false);
@@ -1616,7 +1667,16 @@ namespace ValheimPropHunt.UI
             _lastTopBarSec = -1;
             _lastTopBarRole = (PlayerRole)(-1);
             _lastTopBarMode = (MatchMode)(-1);
+            _lastTopBarBadgeMode = (MatchMode)(-1);
             _lastTopBarArena = null;
+
+            for (int i = 0; i < MaxAbilityPillSlots; i++)
+            {
+                AbilityPills[i].LastIconKey = null;
+                AbilityPills[i].LastStateCode = -1;
+                AbilityPills[i].LastKeyLabel = null;
+                AbilityPills[i].LastStatusLabel = null;
+            }
             _lastTopBarCountA = -1;
             _lastTopBarCountB = -1;
             _lastTopBarCountC = -1;
@@ -1750,6 +1810,21 @@ namespace ValheimPropHunt.UI
                 new Vector2(-580f, -52f),
                 new Vector2(580f, -12f),
                 new Color(0.05f, 0.05f, 0.08f, 0.78f));
+
+            var modeBadgeGo = new GameObject("TopBarModeBadgeIcon", typeof(RectTransform), typeof(Image));
+            modeBadgeGo.transform.SetParent(_topBarObj.transform, false);
+            RectTransform badgeRt = modeBadgeGo.GetComponent<RectTransform>();
+            badgeRt.anchorMin = new Vector2(0f, 0.5f);
+            badgeRt.anchorMax = new Vector2(0f, 0.5f);
+            badgeRt.pivot = new Vector2(0f, 0.5f);
+            badgeRt.anchoredPosition = new Vector2(8f, 0f);
+            badgeRt.sizeDelta = new Vector2(30f, 30f);
+            _topBarModeBadgeImage = modeBadgeGo.GetComponent<Image>();
+            _topBarModeBadgeImage.preserveAspect = true;
+            _topBarModeBadgeImage.raycastTarget = false;
+            _topBarModeBadgeImage.sprite = PropHuntIconAtlas.GetModeSprite(MatchMode.Standard);
+            _topBarModeBadgeImage.enabled = _topBarModeBadgeImage.sprite != null;
+
             _topBarText = CreateTextElement(
                 "TopBarText",
                 _topBarObj.transform,
@@ -1759,7 +1834,7 @@ namespace ValheimPropHunt.UI
                 TextAnchor.MiddleCenter,
                 Vector2.zero,
                 Vector2.one,
-                new Vector2(10f, 2f),
+                new Vector2(44f, 2f),
                 new Vector2(-10f, -2f));
             _topBarText.resizeTextForBestFit = true;
             _topBarText.resizeTextMinSize = 13;
@@ -1893,6 +1968,12 @@ namespace ValheimPropHunt.UI
             _controlsHintText.resizeTextMinSize = 10;
             _controlsHintText.resizeTextMaxSize = 15;
 
+            // Visual uGUI Ability Pill Strip above bottom-left controls hint
+            BuildAbilityPillStrip(font);
+
+            // Compact Radar Legend Strip anchored directly under the top-right tactical minimap
+            BuildRadarLegendStrip(font);
+
             // End-of-round banner
             _roundBannerObj = CreatePanel(
                 "PropHuntRoundBanner",
@@ -1960,9 +2041,21 @@ namespace ValheimPropHunt.UI
             _blindfoldObj = null;
             _blindfoldText = null;
             _topBarObj = null;
+            _topBarModeBadgeImage = null;
+            _lastTopBarBadgeMode = (MatchMode)(-1);
             _topBarText = null;
             _statusPillObj = null;
             _statusPillText = null;
+            _abilityStripObj = null;
+            for (int i = 0; i < MaxAbilityPillSlots; i++)
+            {
+                AbilityPills[i] = default;
+            }
+            _radarLegendObj = null;
+            for (int i = 0; i < RadarLegendCount; i++)
+            {
+                RadarLegendIcons[i] = null;
+            }
             _beehiveVignetteObj = null;
             for (int i = 0; i < BeehiveEdgeImages.Length; i++)
             {
@@ -1978,6 +2071,492 @@ namespace ValheimPropHunt.UI
             _scoreboardObj = null;
             _scoreboardText = null;
             _isHudHidden = false;
+        }
+
+        private static void BuildAbilityPillStrip(Font font)
+        {
+            _abilityStripObj = new GameObject("PropHuntAbilityPillStrip", typeof(RectTransform));
+            _abilityStripObj.transform.SetParent(_rootObj.transform, false);
+            RectTransform stripRt = _abilityStripObj.GetComponent<RectTransform>();
+            stripRt.anchorMin = new Vector2(0f, 0f);
+            stripRt.anchorMax = new Vector2(0f, 0f);
+            stripRt.pivot = new Vector2(0f, 0f);
+            stripRt.anchoredPosition = new Vector2(20f, 76f);
+            stripRt.sizeDelta = new Vector2(MaxAbilityPillSlots * 102f, 44f);
+
+            const float pillWidth = 96f;
+            const float pillSpacing = 6f;
+            for (int i = 0; i < MaxAbilityPillSlots; i++)
+            {
+                float x = i * (pillWidth + pillSpacing);
+                GameObject pillGo = CreatePanel(
+                    $"AbilityPill_{i}",
+                    _abilityStripObj.transform,
+                    new Vector2(0f, 0f),
+                    new Vector2(0f, 0f),
+                    new Vector2(x, 0f),
+                    new Vector2(x + pillWidth, 44f),
+                    AbilityPillBgNormal);
+
+                var iconGo = new GameObject("Icon", typeof(RectTransform), typeof(Image));
+                iconGo.transform.SetParent(pillGo.transform, false);
+                RectTransform iconRt = iconGo.GetComponent<RectTransform>();
+                iconRt.anchorMin = new Vector2(0f, 0.5f);
+                iconRt.anchorMax = new Vector2(0f, 0.5f);
+                iconRt.pivot = new Vector2(0f, 0.5f);
+                iconRt.anchoredPosition = new Vector2(6f, 0f);
+                iconRt.sizeDelta = new Vector2(30f, 30f);
+                Image iconImg = iconGo.GetComponent<Image>();
+                iconImg.preserveAspect = true;
+                iconImg.raycastTarget = false;
+
+                Text keyText = CreateTextElement(
+                    "KeyLabel",
+                    pillGo.transform,
+                    font,
+                    11,
+                    DefaultTopBarColor,
+                    TextAnchor.UpperLeft,
+                    Vector2.zero,
+                    Vector2.one,
+                    new Vector2(40f, 20f),
+                    new Vector2(-4f, -3f));
+                keyText.resizeTextForBestFit = true;
+                keyText.resizeTextMinSize = 8;
+                keyText.resizeTextMaxSize = 11;
+
+                Text statusText = CreateTextElement(
+                    "StatusLabel",
+                    pillGo.transform,
+                    font,
+                    11,
+                    Color.white,
+                    TextAnchor.LowerLeft,
+                    Vector2.zero,
+                    Vector2.one,
+                    new Vector2(40f, 3f),
+                    new Vector2(-4f, -20f));
+                statusText.resizeTextForBestFit = true;
+                statusText.resizeTextMinSize = 8;
+                statusText.resizeTextMaxSize = 11;
+
+                AbilityPills[i] = new AbilityPillSlot
+                {
+                    Root = pillGo,
+                    Background = pillGo.GetComponent<Image>(),
+                    Icon = iconImg,
+                    KeyText = keyText,
+                    StatusText = statusText,
+                    LastIconKey = null,
+                    LastStateCode = -1,
+                    LastKeyLabel = null,
+                    LastStatusLabel = null
+                };
+                pillGo.SetActive(false);
+            }
+        }
+
+        private static void BuildRadarLegendStrip(Font font)
+        {
+            _radarLegendObj = CreatePanel(
+                "PropHuntRadarLegend",
+                _rootObj.transform,
+                new Vector2(1f, 1f),
+                new Vector2(1f, 1f),
+                new Vector2(-248f, -264f),
+                new Vector2(-12f, -218f),
+                new Color(0.05f, 0.06f, 0.09f, 0.76f));
+
+            PropHuntRadarLegendIcon[] legendIcons =
+            {
+                PropHuntRadarLegendIcon.PlayerHider,
+                PropHuntRadarLegendIcon.Seeker,
+                PropHuntRadarLegendIcon.StormRing,
+                PropHuntRadarLegendIcon.BifrostPortal,
+                PropHuntRadarLegendIcon.MeadFermenter,
+                PropHuntRadarLegendIcon.WardBell,
+                PropHuntRadarLegendIcon.ReconMunin
+            };
+
+            string[] legendLabels =
+            {
+                "Ally",
+                "Seeker",
+                "Storm",
+                "Portal",
+                "Mead",
+                "Bell",
+                "Ping"
+            };
+
+            for (int i = 0; i < RadarLegendCount; i++)
+            {
+                int row = i < 4 ? 0 : 1;
+                int col = i < 4 ? i : (i - 4);
+                float cellW = row == 0 ? 57f : 74f;
+                float x = 5f + col * cellW;
+                float y = row == 0 ? -12f : -33f;
+
+                var iconGo = new GameObject($"RadarLegendIcon_{i}", typeof(RectTransform), typeof(Image));
+                iconGo.transform.SetParent(_radarLegendObj.transform, false);
+                RectTransform iconRt = iconGo.GetComponent<RectTransform>();
+                iconRt.anchorMin = new Vector2(0f, 1f);
+                iconRt.anchorMax = new Vector2(0f, 1f);
+                iconRt.pivot = new Vector2(0f, 0.5f);
+                iconRt.anchoredPosition = new Vector2(x, y);
+                iconRt.sizeDelta = new Vector2(16f, 16f);
+
+                Image img = iconGo.GetComponent<Image>();
+                img.preserveAspect = true;
+                img.raycastTarget = false;
+                img.sprite = PropHuntIconAtlas.GetRadarLegendSprite(legendIcons[i]);
+                img.enabled = img.sprite != null;
+                RadarLegendIcons[i] = img;
+
+                Text lbl = CreateTextElement(
+                    $"RadarLegendText_{i}",
+                    _radarLegendObj.transform,
+                    font,
+                    10,
+                    RadarLegendTextColor,
+                    TextAnchor.MiddleLeft,
+                    new Vector2(0f, 1f),
+                    new Vector2(0f, 1f),
+                    new Vector2(x + 18f, y - 9f),
+                    new Vector2(x + cellW - 2f, y + 9f));
+                lbl.text = legendLabels[i];
+            }
+
+            _radarLegendObj.SetActive(false);
+        }
+
+        private static void UpdateAbilityPillStrip(int hintKind, PropHuntPhase phase, MatchMode mode, Player local)
+        {
+            if (_abilityStripObj == null)
+            {
+                return;
+            }
+
+            if ((hintKind != 1 && hintKind != 2) || local == null)
+            {
+                SetActiveSafe(_abilityStripObj, false);
+                return;
+            }
+
+            int slot = 0;
+
+            if (hintKind == 1)
+            {
+                bool isPetrified = PropHuntState.IsPlayerPetrified(local);
+                if (isPetrified)
+                {
+                    SetActiveSafe(_abilityStripObj, false);
+                    return;
+                }
+
+                // [G] Disguise / Copy (or Body-Swap in GuessWho)
+                KeyCode disguiseKey = PropHuntConfig.DisguiseKey != null ? PropHuntConfig.DisguiseKey.Value : KeyCode.G;
+                string disguiseKeyStr = GetCachedKeyLabel(ref _cachedDisguiseKey, ref _cachedDisguiseKeyLabel, disguiseKey);
+                if (mode == MatchMode.GuessWho)
+                {
+                    int gwCdSec = PropHuntState.LocalGuessWhoSwapCooldownRemaining > 0.05f
+                        ? Mathf.CeilToInt(PropHuntState.LocalGuessWhoSwapCooldownRemaining)
+                        : 0;
+                    SetAbilityPill(
+                        slot++,
+                        PropHuntIconAtlas.KeyAbilityDisguise,
+                        disguiseKeyStr,
+                        gwCdSec > 0 ? FormatSecondsShort(gwCdSec) : "Swap",
+                        gwCdSec > 0 ? 1 : 0);
+                }
+                else if (mode == MatchMode.PropRoulette && phase == PropHuntPhase.ActiveHunt)
+                {
+                    int morphSec = Mathf.Max(0, Mathf.CeilToInt(PropHuntState.PropRouletteNextMorphSec));
+                    SetAbilityPill(
+                        slot++,
+                        PropHuntIconAtlas.KeyAbilityDisguise,
+                        "Auto",
+                        FormatSecondsShort(morphSec),
+                        1);
+                }
+                else
+                {
+                    int maxSwaps = PropHuntConfig.EffectiveMaxHuntDisguiseSwaps;
+                    bool hasLimit = phase == PropHuntPhase.ActiveHunt && maxSwaps >= 0;
+                    int rem = hasLimit ? Math.Max(0, maxSwaps - PropHuntState.LocalDisguiseSwapsUsed) : -1;
+                    bool exhausted = hasLimit && rem <= 0;
+                    SetAbilityPill(
+                        slot++,
+                        PropHuntIconAtlas.KeyAbilityDisguise,
+                        disguiseKeyStr,
+                        hasLimit ? FormatChargesShort(rem) : "Copy",
+                        exhausted ? 1 : 0);
+                }
+
+                // [F] Freeze Lock
+                KeyCode lockKey = PropHuntConfig.LockPositionKey != null ? PropHuntConfig.LockPositionKey.Value : KeyCode.F;
+                string lockKeyStr = GetCachedKeyLabel(ref _cachedLockKey, ref _cachedLockKeyLabel, lockKey);
+                bool isLocked = PropHuntState.IsPositionLocked(local);
+                SetAbilityPill(
+                    slot++,
+                    PropHuntIconAtlas.KeyAbilityFreezeLock,
+                    lockKeyStr,
+                    isLocked ? "LOCK" : "Free",
+                    isLocked ? 2 : 0);
+
+                // [T] Taunt
+                KeyCode tauntKey = PropHuntConfig.TauntKey != null ? PropHuntConfig.TauntKey.Value : KeyCode.T;
+                string tauntKeyStr = GetCachedKeyLabel(ref _cachedTauntKey, ref _cachedTauntKeyLabel, tauntKey);
+                float tauntCd = TauntAudioManager.CooldownRemaining;
+                int tauntSec = tauntCd > 0.05f ? Mathf.CeilToInt(tauntCd) : 0;
+                SetAbilityPill(
+                    slot++,
+                    PropHuntIconAtlas.KeyAbilityTaunt,
+                    tauntKeyStr,
+                    tauntSec > 0 ? FormatSecondsShort(tauntSec) : "Ready",
+                    tauntSec > 0 ? 1 : 0);
+
+                // [X] Decoy Clone
+                KeyCode decoyKey = PropHuntConfig.DecoyDropKey != null ? PropHuntConfig.DecoyDropKey.Value : KeyCode.X;
+                string decoyKeyStr = GetCachedKeyLabel(ref _cachedDecoyKey, ref _cachedDecoyKeyLabel, decoyKey);
+                int decoyCharges = Math.Max(0, PropHuntState.LocalDecoyCharges);
+                bool decoyReady = phase == PropHuntPhase.ActiveHunt && decoyCharges > 0;
+                SetAbilityPill(
+                    slot++,
+                    PropHuntIconAtlas.KeyAbilityDecoyClone,
+                    decoyKeyStr,
+                    FormatChargesShort(decoyCharges),
+                    decoyReady ? 0 : 1);
+
+                // [Alt+X] Mirage Swap (shown when enabled & active decoy exists)
+                if (phase == PropHuntPhase.ActiveHunt &&
+                    PropHuntConfig.EffectiveMirageDecoySwapEnabled &&
+                    _localDecoyCloneActive &&
+                    slot < MaxAbilityPillSlots)
+                {
+                    int mirageSec = PropHuntState.LocalMirageSwapCooldownRemaining > 0.05f
+                        ? Mathf.CeilToInt(PropHuntState.LocalMirageSwapCooldownRemaining)
+                        : 0;
+                    SetAbilityPill(
+                        slot++,
+                        PropHuntIconAtlas.KeyAbilityMirageSwap,
+                        "Alt+" + decoyKeyStr,
+                        mirageSec > 0 ? FormatSecondsShort(mirageSec) : "Swap",
+                        mirageSec > 0 ? 1 : 2);
+                }
+
+                // [C] Smoke Puff
+                KeyCode smokeKey = PropHuntConfig.SmokePuffKey != null ? PropHuntConfig.SmokePuffKey.Value : KeyCode.C;
+                string smokeKeyStr = GetCachedKeyLabel(ref _cachedSmokeKey, ref _cachedSmokeKeyLabel, smokeKey);
+                int smokeCharges = Math.Max(0, PropHuntState.LocalSmokeCharges);
+                bool smokeReady = phase == PropHuntPhase.ActiveHunt && smokeCharges > 0;
+                if (slot < MaxAbilityPillSlots)
+                {
+                    SetAbilityPill(
+                        slot++,
+                        PropHuntIconAtlas.KeyAbilitySmokePuff,
+                        smokeKeyStr,
+                        FormatChargesShort(smokeCharges),
+                        smokeReady ? 0 : 1);
+                }
+
+                // [K] Ankle-Biter Tackle (Small prop in ActiveHunt when enabled)
+                int localDisguiseHash = PropHuntState.GetDisguiseHash(local);
+                bool isSmallProp = localDisguiseHash != 0 &&
+                                   PropWhitelist.TryGetEntry(localDisguiseHash, out PropWhitelistEntry localPropEntry) &&
+                                   localPropEntry.Tier == PropSizeTier.Small;
+                if (phase == PropHuntPhase.ActiveHunt &&
+                    isSmallProp &&
+                    HiderAbilityController.IsAnkleBiterActiveNow() &&
+                    slot < MaxAbilityPillSlots)
+                {
+                    KeyCode tackleKey = PropHuntConfig.TackleKey != null ? PropHuntConfig.TackleKey.Value : KeyCode.K;
+                    string tackleKeyStr = GetCachedKeyLabel(ref _cachedTackleKey, ref _cachedTackleKeyLabel, tackleKey);
+                    float ankleCd = HiderAbilityController.GetAnkleBiterCooldownRemaining();
+                    int ankleSec = ankleCd > 0.05f ? Mathf.CeilToInt(ankleCd) : 0;
+                    SetAbilityPill(
+                        slot++,
+                        PropHuntIconAtlas.KeyAbilityAnkleBiter,
+                        tackleKeyStr,
+                        ankleSec > 0 ? FormatSecondsShort(ankleSec) : "Ready",
+                        ankleSec > 0 ? 1 : 0);
+                }
+
+                // [U] Forsaken Surge
+                if (phase == PropHuntPhase.ActiveHunt &&
+                    PropHuntConfig.EffectiveForsakenSurgesEnabled &&
+                    slot < MaxAbilityPillSlots)
+                {
+                    AppendForsakenAbilityPill(ref slot);
+                }
+            }
+            else if (hintKind == 2)
+            {
+                // Seeker active melee kit
+                SeekerLoadoutClass loadout = PropHuntState.LocalSeekerLoadout;
+                SetAbilityPill(
+                    slot++,
+                    PropHuntIconAtlas.GetKitKey(loadout),
+                    "1",
+                    "Melee",
+                    0);
+
+                // Seeker tactical utility
+                SeekerUtilityType utility = PropHuntState.LocalSeekerUtility;
+                float utilRem = PropHuntState.LocalUtilityCooldownUntil - Time.unscaledTime;
+                int utilSec = utilRem > 0.05f ? Mathf.CeilToInt(utilRem) : 0;
+                SetAbilityPill(
+                    slot++,
+                    PropHuntIconAtlas.GetUtilityKey(utility),
+                    "2",
+                    utilSec > 0 ? FormatSecondsShort(utilSec) : "Ready",
+                    utilSec > 0 ? 1 : 0);
+
+                // [R] Echo Recon
+                if (PropHuntConfig.EffectiveSeekerEchoCooldownSeconds > 0f && slot < MaxAbilityPillSlots)
+                {
+                    KeyCode reconKey = PropHuntConfig.ReconKey != null ? PropHuntConfig.ReconKey.Value : KeyCode.R;
+                    string reconKeyStr = GetCachedKeyLabel(ref _cachedReconKey, ref _cachedReconKeyLabel, reconKey);
+                    float echoRem = ForcedPvpPatches.GetSeekerEchoCooldownRemaining();
+                    int echoSec = echoRem > 0.05f ? Mathf.CeilToInt(echoRem) : 0;
+                    SetAbilityPill(
+                        slot++,
+                        PropHuntIconAtlas.KeyAbilityEchoRecon,
+                        reconKeyStr,
+                        echoSec > 0 ? FormatSecondsShort(echoSec) : "Ready",
+                        echoSec > 0 ? 1 : 0);
+                }
+
+                // [U] Forsaken Surge
+                if (PropHuntConfig.EffectiveForsakenSurgesEnabled && slot < MaxAbilityPillSlots)
+                {
+                    AppendForsakenAbilityPill(ref slot);
+                }
+            }
+
+            SetActiveSafe(_abilityStripObj, slot > 0);
+            for (int i = slot; i < MaxAbilityPillSlots; i++)
+            {
+                SetActiveSafe(AbilityPills[i].Root, false);
+            }
+        }
+
+        private static void AppendForsakenAbilityPill(ref int slot)
+        {
+            KeyCode forsakenKey = PropHuntConfig.ForsakenSurgeKey != null ? PropHuntConfig.ForsakenSurgeKey.Value : KeyCode.U;
+            string keyStr = GetCachedKeyLabel(ref _cachedForsakenKey, ref _cachedForsakenKeyLabel, forsakenKey);
+            if (PropHuntState.LocalForsakenActiveRemaining > 0.05f)
+            {
+                int sec = Mathf.CeilToInt(PropHuntState.LocalForsakenActiveRemaining);
+                SetAbilityPill(slot++, PropHuntIconAtlas.KeyAbilityForsakenSurge, keyStr, FormatSecondsShort(sec), 2);
+            }
+            else if (PropHuntState.LocalForsakenCharge >= PropHuntState.ForsakenReadyThreshold)
+            {
+                SetAbilityPill(slot++, PropHuntIconAtlas.KeyAbilityForsakenSurge, keyStr, "READY", 2);
+            }
+            else
+            {
+                int pct = Mathf.Clamp(Mathf.RoundToInt(PropHuntState.LocalForsakenCharge), 0, 99);
+                SetAbilityPill(slot++, PropHuntIconAtlas.KeyAbilityForsakenSurge, keyStr, FormatPercentShort(pct), 1);
+            }
+        }
+
+        private static void SetAbilityPill(int index, string iconKey, string keyLabel, string statusLabel, int stateCode)
+        {
+            if (index < 0 || index >= MaxAbilityPillSlots)
+            {
+                return;
+            }
+
+            ref AbilityPillSlot pill = ref AbilityPills[index];
+            if (pill.Root == null)
+            {
+                return;
+            }
+
+            SetActiveSafe(pill.Root, true);
+
+            if (!string.Equals(pill.LastIconKey, iconKey, StringComparison.Ordinal))
+            {
+                pill.LastIconKey = iconKey;
+                if (pill.Icon != null)
+                {
+                    Sprite sp = PropHuntIconAtlas.GetSprite(iconKey);
+                    pill.Icon.sprite = sp;
+                    pill.Icon.enabled = sp != null;
+                }
+            }
+
+            if (pill.LastStateCode != stateCode)
+            {
+                pill.LastStateCode = stateCode;
+                if (pill.Icon != null)
+                {
+                    pill.Icon.color = stateCode == 2
+                        ? AbilityActiveIconColor
+                        : (stateCode == 1 ? AbilityCooldownIconColor : AbilityReadyIconColor);
+                }
+
+                if (pill.Background != null)
+                {
+                    pill.Background.color = stateCode == 2
+                        ? AbilityPillBgActive
+                        : (stateCode == 1 ? AbilityPillBgCooldown : AbilityPillBgNormal);
+                }
+
+                if (pill.StatusText != null)
+                {
+                    pill.StatusText.color = stateCode == 2
+                        ? StatusPillGoldColor
+                        : (stateCode == 1 ? AbilityCooldownTextColor : Color.white);
+                }
+            }
+
+            if (!string.Equals(pill.LastKeyLabel, keyLabel, StringComparison.Ordinal))
+            {
+                pill.LastKeyLabel = keyLabel;
+                if (pill.KeyText != null)
+                {
+                    AbilityPillSb.Clear();
+                    AbilityPillSb.Append('[');
+                    AbilityPillSb.Append(keyLabel ?? string.Empty);
+                    AbilityPillSb.Append(']');
+                    pill.KeyText.text = AbilityPillSb.ToString();
+                }
+            }
+
+            if (!string.Equals(pill.LastStatusLabel, statusLabel, StringComparison.Ordinal))
+            {
+                pill.LastStatusLabel = statusLabel;
+                if (pill.StatusText != null)
+                {
+                    pill.StatusText.text = statusLabel ?? string.Empty;
+                }
+            }
+        }
+
+        private static string FormatSecondsShort(int seconds)
+        {
+            AbilityPillSb.Clear();
+            AbilityPillSb.Append(Math.Max(0, seconds));
+            AbilityPillSb.Append('s');
+            return AbilityPillSb.ToString();
+        }
+
+        private static string FormatChargesShort(int charges)
+        {
+            AbilityPillSb.Clear();
+            AbilityPillSb.Append('x');
+            AbilityPillSb.Append(Math.Max(0, charges));
+            return AbilityPillSb.ToString();
+        }
+
+        private static string FormatPercentShort(int pct)
+        {
+            AbilityPillSb.Clear();
+            AbilityPillSb.Append(Math.Max(0, pct));
+            AbilityPillSb.Append('%');
+            return AbilityPillSb.ToString();
         }
 
         private static GameObject CreatePanel(

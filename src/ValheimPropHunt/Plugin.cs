@@ -27,7 +27,7 @@ namespace ValheimPropHunt
     {
         public const string PluginGuid = "com.nharder.valheimprophunt";
         public const string PluginName = "ValheimPropHunt";
-        public const string PluginVersion = "1.6.1";
+        public const string PluginVersion = "1.7.0";
 
         public static Plugin Instance { get; private set; }
 

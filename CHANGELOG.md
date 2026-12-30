@@ -4,6 +4,24 @@ All notable changes to **Valheim Prop Hunt** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.0]
+
+### Added
+- **9th Built-In Sky Arena — `DeepNorthMeadhall`**:
+  - Added `DeepNorthMeadhall.blueprint`, a Valheim 1.0 Deep North frost Jarl's meadhall and glacial courtyard embedded directly into `ValheimPropHunt.dll` and registered in `SkyArenaManager` (9 total built-in sky arenas).
+- **Procedural `4x-SSAA` `64×64` SDF/Vector Icon Atlas (`PropHuntIconAtlas`) & Visual HUD/Menu Upgrade**:
+  - Built a headless-safe (`GUIManager.IsHeadless()`), `HideFlags.HideAndDontSave`, `FilterMode.Bilinear`, `TextureWrapMode.Clamp`, `SpriteMeshType.FullRect` procedural 34-icon sprite atlas covering all **9** ability pills (`[G]`, `[F]`, `[T]`, `[X]`, `[Alt+X]`, `[C]`, `[R]`, `[K]`, `[U]`), **12** `MatchMode` crest badges, **4** Seeker weapon kits, **2** Seeker tactical utilities (`FrostTagBow`, `HarpoonTether`), and **7** Tactical Radar legend entries (`Ally`, `Seeker`, `Storm`, `Portal`, `Mead`, `Bell`, `Ping`) — with zero `m_shared.m_icons` vanilla mutations and zero new hotkeys (exact 12-hotkey contract preserved).
+  - Wired `PropHuntIconAtlas` into `PropHuntHud` (visual uGUI ability pill strip with ready/cooldown/active tinting, top-bar `MatchMode` crest badge, and compact 7-icon Tactical Radar legend strip under the minimap) and `PropHuntMenuPanel` (mode crest icon + 4 Seeker kit & utility button icons) with clean `PropHuntIconAtlas.Dispose()` teardown.
+- **Signature Prop Hunt Animations & `GuessWho` Villager Life**:
+  - Upgraded `GuessWho` ambient villagers with bench sitting (`emote_sit`), workbench hammering (`swing_hammer` + zero-ZDO `vfx_SawDust`), hearth rest/relax, and expanded tavern emotes, with Hider mimic parity.
+  - Added network-synced 360° pirouette + volume-preserving squash-and-stretch prop taunt animation (working cleanly while `[F]` position-locked) and `[Alt+X]` Mirage Swap 3-echo translucent Bifrost ghost afterimage trail with elastic arrival pop.
+- **Expanded Valheim 1.0 Static Audit & Blueprint Regression Suite**:
+  - Expanded `ArenaBlueprintValidationTests` to verify all **9** built-in sky arenas including `DeepNorthMeadhall`.
+  - Added `ExpansionsV17Tests` (`Mono.Cecil 0.11.6`) verifying `VikingVisualCloneFactory` hashes `"onGround"` (zero `"onground"` typos) and `"swing_longsword0"`, `PropHuntIconAtlas` gates GPU allocations behind `GUIManager.IsHeadless()` with safe texture/sprite flags and 34 unique keys, zero writes to `m_shared.m_icons`, zero `"clap"` emotes, and exactly 12 `ConfigEntry<KeyCode>` hotkeys.
+
+### Fixed
+- **AI 2.0 `VikingVisualCloneFactory` Valheim 1.0 Animator Contract**: Fixed `"onground"` -> `"onGround"`, upgraded chain-indexed attack triggers (`"swing_longsword0"`, `"swing_hammer"`, `"bow_fire"`, `"crossbow_fire"`, `"throw_bomb"`, `"knife_stab0"`), added `"statei"`/`"statef"` upper-body weapon stance driving, and expanded the emote hash cache across verified Valheim 1.0 emotes.
+
 ## [1.6.1]
 
 ### Fixed & Hardened

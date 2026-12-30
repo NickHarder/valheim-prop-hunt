@@ -43,6 +43,11 @@ namespace ValheimPropHunt.Arena
         private const float PortalMinSeparationMeters = 18f;
         private const float FermenterMinSpacingMeters = 10f;
         private const int MaxFermenterTaps = 2;
+        private const int MirageGhostEchoCount = 3;
+        private const int MaxActiveMirageGhostVisuals = 24;
+        private const float MirageGhostDurationSeconds = 0.35f;
+        private const float MirageGhostStaggerSeconds = 0.03f;
+        private const float MirageGhostUpwardDissolveMeters = 0.85f;
 
         public sealed class ArenaBuildResult
         {
@@ -69,7 +74,8 @@ namespace ValheimPropHunt.Arena
             "DvergrDockyard",
             "AshlandsCitadel",
             "MistlandsLibrary",
-            "SunkenCryptCourtyard"
+            "SunkenCryptCourtyard",
+            "DeepNorthMeadhall"
         };
 
         private static readonly string[] PreferredDecoyPrefabs =
@@ -157,6 +163,19 @@ namespace ValheimPropHunt.Arena
         private static readonly List<GameObject> ActiveRavenVisuals = new List<GameObject>();
         private static Material _huginFeatherMaterial;
         private static Material _muninFeatherMaterial;
+
+        private static readonly float[] MirageGhostFractions = { 0.25f, 0.55f, 0.85f };
+        private static readonly Color[] MirageGhostColors =
+        {
+            new Color(0.28f, 0.90f, 1.00f, 0.62f),
+            new Color(0.54f, 0.62f, 1.00f, 0.58f),
+            new Color(0.76f, 0.36f, 1.00f, 0.54f)
+        };
+        private static readonly List<GameObject> ActiveMirageGhostVisuals = new List<GameObject>();
+        private static Material _mirageGhostMaterial;
+        private static bool _mirageGhostPropIdsInitialized;
+        private static int _mirageGhostColorPropId;
+        private static int _mirageGhostEmissionPropId;
 
         private static GameObject _gadgetVisualsRoot;
         private static GameObject _wardBellVisualRoot;
@@ -926,6 +945,7 @@ namespace ValheimPropHunt.Arena
             ClearOdinStormRingVisual();
             ClearWisplightShroudVisual();
             ClearOdinRavenVisuals();
+            ClearMirageGhostVisuals();
             ClearArenaGadgetVisuals();
             PinnedArenaZdos.Clear();
             PinnedArenaZdoSet.Clear();
@@ -957,6 +977,7 @@ namespace ValheimPropHunt.Arena
             ClearOdinStormRingVisual();
             ClearWisplightShroudVisual();
             ClearOdinRavenVisuals();
+            ClearMirageGhostVisuals();
             ClearArenaGadgetVisuals();
             RestoreEnvManOverride();
         }
@@ -1915,20 +1936,400 @@ namespace ValheimPropHunt.Arena
 
         public static void PlayMirageSwapEffect(Vector3 posA, Vector3 posB)
         {
+            PlayMirageSwapEffect(posA, posB, null);
+        }
+
+        public static void PlayMirageSwapEffect(Vector3 posA, Vector3 posB, string propPrefabName = null)
+        {
             if (GUIManager.IsHeadless() || ZNetScene.instance == null)
             {
                 return;
             }
 
-            if (IsFiniteVector(posA))
+            bool validA = IsFiniteVector(posA);
+            bool validB = IsFiniteVector(posB);
+
+            if (validA)
             {
                 SpawnOneShotVisualPrefab("vfx_odin_despawn", "vfx_SawDust", null, posA + Vector3.up * 0.4f, 2.5f);
                 SpawnOneShotVisualPrefab("sfx_portal_pass", "sfx_GP_Activation", null, posA, 3.0f);
             }
 
-            if (IsFiniteVector(posB))
+            if (validB)
             {
                 SpawnOneShotVisualPrefab("vfx_odin_despawn", "vfx_SawDust", null, posB + Vector3.up * 0.4f, 2.5f);
+            }
+
+            if (!validA || !validB)
+            {
+                return;
+            }
+
+            SpawnMirageGhostAfterimageTrail(posA, posB, propPrefabName);
+        }
+
+        public static void ClearMirageGhostVisuals()
+        {
+            for (int i = 0; i < ActiveMirageGhostVisuals.Count; i++)
+            {
+                if (ActiveMirageGhostVisuals[i] != null)
+                {
+                    UnityEngine.Object.Destroy(ActiveMirageGhostVisuals[i]);
+                }
+            }
+
+            ActiveMirageGhostVisuals.Clear();
+
+            if (_mirageGhostMaterial != null)
+            {
+                UnityEngine.Object.Destroy(_mirageGhostMaterial);
+                _mirageGhostMaterial = null;
+            }
+        }
+
+        private static void SpawnMirageGhostAfterimageTrail(Vector3 posA, Vector3 posB, string propPrefabName)
+        {
+            PruneMirageGhostVisuals();
+
+            Material ghostMaterial = GetOrCreateMirageGhostMaterial();
+            EnsureMirageGhostPropertyIds();
+            GameObject propPrefab = !string.IsNullOrWhiteSpace(propPrefabName)
+                ? ZNetScene.instance.GetPrefab(propPrefabName)
+                : null;
+
+            Vector3 delta = posB - posA;
+            float distance = delta.magnitude;
+            Vector3 travelDir = distance > 0.001f ? (delta / distance) : Vector3.forward;
+            Quaternion trailRot = HorizontalLookRotation(posA, posB);
+            float stretchZ = Mathf.Clamp(1f + distance * 0.04f, 1.05f, 1.38f);
+            Vector3 baseScale = new Vector3(1f, 1f, stretchZ);
+
+            for (int i = 0; i < MirageGhostEchoCount; i++)
+            {
+                while (ActiveMirageGhostVisuals.Count >= MaxActiveMirageGhostVisuals)
+                {
+                    GameObject oldest = ActiveMirageGhostVisuals[0];
+                    ActiveMirageGhostVisuals.RemoveAt(0);
+                    if (oldest != null)
+                    {
+                        UnityEngine.Object.Destroy(oldest);
+                    }
+                }
+
+                float frac = MirageGhostFractions[i];
+                Color echoColor = MirageGhostColors[i];
+                Vector3 echoPos = Vector3.Lerp(posA, posB, frac);
+
+                var echoRoot = new GameObject($"PH_MirageGhostEcho_{i}");
+                echoRoot.hideFlags = HideFlags.HideAndDontSave;
+                echoRoot.SetActive(false);
+                echoRoot.transform.position = echoPos;
+                echoRoot.transform.rotation = trailRot;
+                echoRoot.transform.localScale = baseScale;
+
+                bool hasClonedMesh = false;
+                if (propPrefab != null)
+                {
+                    GameObject clone = SpawnZeroZdoVisualClone(propPrefab, echoRoot.transform);
+                    if (clone != null)
+                    {
+                        clone.transform.localPosition = Vector3.zero;
+                        clone.transform.localRotation = Quaternion.identity;
+                        StripVisualCloneComponents(clone);
+                        DisableClonedAnimators(clone);
+                        hasClonedMesh = ApplyMirageGhostMaterial(clone, ghostMaterial);
+                    }
+                }
+
+                if (!hasClonedMesh)
+                {
+                    BuildFallbackMirageGhostSilhouette(echoRoot.transform, ghostMaterial);
+                }
+
+                Light echoLight = null;
+                if (i == 1)
+                {
+                    var lightObj = new GameObject("MirageGhostGlow");
+                    lightObj.transform.SetParent(echoRoot.transform, false);
+                    lightObj.transform.localPosition = new Vector3(0f, 0.75f, 0f);
+                    echoLight = lightObj.AddComponent<Light>();
+                    echoLight.type = LightType.Point;
+                    echoLight.color = new Color(echoColor.r, echoColor.g, echoColor.b, 1f);
+                    echoLight.range = 4.2f;
+                    echoLight.intensity = 1.6f;
+                    echoLight.shadows = LightShadows.None;
+                }
+
+                Renderer[] renderers = echoRoot.GetComponentsInChildren<Renderer>(true);
+                MirageGhostEchoVisual driver = echoRoot.AddComponent<MirageGhostEchoVisual>();
+                driver.BasePosition = echoPos;
+                driver.TravelDirection = travelDir;
+                driver.BaseScale = baseScale;
+                driver.BaseColor = echoColor;
+                driver.Duration = MirageGhostDurationSeconds;
+                driver.StartDelay = i * MirageGhostStaggerSeconds;
+                driver.UpwardDissolveMeters = MirageGhostUpwardDissolveMeters;
+                driver.Renderers = renderers;
+                driver.GlowLight = echoLight;
+                driver.InitialLightIntensity = echoLight != null ? echoLight.intensity : 0f;
+                driver.InitializeVisualState();
+
+                echoRoot.SetActive(true);
+                ActiveMirageGhostVisuals.Add(echoRoot);
+            }
+        }
+
+        private static void PruneMirageGhostVisuals()
+        {
+            for (int i = ActiveMirageGhostVisuals.Count - 1; i >= 0; i--)
+            {
+                if (ActiveMirageGhostVisuals[i] == null)
+                {
+                    ActiveMirageGhostVisuals.RemoveAt(i);
+                }
+            }
+        }
+
+        private static void EnsureMirageGhostPropertyIds()
+        {
+            if (_mirageGhostPropIdsInitialized)
+            {
+                return;
+            }
+
+            _mirageGhostColorPropId = Shader.PropertyToID("_Color");
+            _mirageGhostEmissionPropId = Shader.PropertyToID("_EmissionColor");
+            _mirageGhostPropIdsInitialized = true;
+        }
+
+        private static Material GetOrCreateMirageGhostMaterial()
+        {
+            if (_mirageGhostMaterial != null)
+            {
+                return _mirageGhostMaterial;
+            }
+
+            Shader shader = Shader.Find("Sprites/Default")
+                            ?? Shader.Find("Standard")
+                            ?? Shader.Find("Hidden/Internal-Colored");
+            if (shader == null)
+            {
+                return null;
+            }
+
+            var mat = new Material(shader);
+            mat.hideFlags = HideFlags.HideAndDontSave;
+            mat.color = MirageGhostColors[0];
+
+            if (string.Equals(shader.name, "Standard", StringComparison.OrdinalIgnoreCase))
+            {
+                mat.SetFloat("_Mode", 2f);
+                mat.SetInt("_SrcBlend", (int)BlendMode.SrcAlpha);
+                mat.SetInt("_DstBlend", (int)BlendMode.OneMinusSrcAlpha);
+                mat.SetInt("_ZWrite", 0);
+                mat.DisableKeyword("_ALPHATEST_ON");
+                mat.EnableKeyword("_ALPHABLEND_ON");
+                mat.DisableKeyword("_ALPHAPREMULTIPLY_ON");
+                mat.renderQueue = 3000;
+            }
+
+            if (mat.HasProperty("_EmissionColor"))
+            {
+                mat.EnableKeyword("_EMISSION");
+                mat.SetColor("_EmissionColor", new Color(0.45f, 0.72f, 1.00f, 1f) * 1.4f);
+            }
+
+            _mirageGhostMaterial = mat;
+            return _mirageGhostMaterial;
+        }
+
+        private static void DisableClonedAnimators(GameObject root)
+        {
+            if (root == null)
+            {
+                return;
+            }
+
+            Animator[] animators = root.GetComponentsInChildren<Animator>(true);
+            for (int i = 0; i < animators.Length; i++)
+            {
+                if (animators[i] != null)
+                {
+                    animators[i].fireEvents = false;
+                    animators[i].enabled = false;
+                }
+            }
+        }
+
+        private static bool ApplyMirageGhostMaterial(GameObject root, Material ghostMaterial)
+        {
+            if (root == null)
+            {
+                return false;
+            }
+
+            int meshRendererCount = 0;
+            try
+            {
+                SharedVisualRenderers.Clear();
+                root.GetComponentsInChildren(true, SharedVisualRenderers);
+                for (int i = 0; i < SharedVisualRenderers.Count; i++)
+                {
+                    Renderer rend = SharedVisualRenderers[i];
+                    if (rend == null)
+                    {
+                        continue;
+                    }
+
+                    if (rend is MeshRenderer || rend is SkinnedMeshRenderer)
+                    {
+                        if (ghostMaterial != null)
+                        {
+                            Material[] mats = rend.sharedMaterials;
+                            if (mats != null && mats.Length > 1)
+                            {
+                                var replaced = new Material[mats.Length];
+                                for (int m = 0; m < replaced.Length; m++)
+                                {
+                                    replaced[m] = ghostMaterial;
+                                }
+
+                                rend.sharedMaterials = replaced;
+                            }
+                            else
+                            {
+                                rend.sharedMaterial = ghostMaterial;
+                            }
+                        }
+
+                        rend.shadowCastingMode = ShadowCastingMode.Off;
+                        rend.receiveShadows = false;
+                        rend.enabled = true;
+                        meshRendererCount++;
+                    }
+                    else
+                    {
+                        rend.enabled = false;
+                    }
+                }
+            }
+            finally
+            {
+                SharedVisualRenderers.Clear();
+            }
+
+            return meshRendererCount > 0;
+        }
+
+        private static void BuildFallbackMirageGhostSilhouette(Transform parent, Material ghostMaterial)
+        {
+            GameObject wispBody = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+            wispBody.name = "MirageGhostWisp";
+            wispBody.hideFlags = HideFlags.HideAndDontSave;
+            wispBody.transform.SetParent(parent, false);
+            wispBody.transform.localPosition = new Vector3(0f, 0.58f, 0f);
+            wispBody.transform.localScale = new Vector3(0.46f, 0.56f, 0.58f);
+            PrepareFallbackPrimitive(wispBody, ghostMaterial);
+
+            GameObject wispCore = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            wispCore.name = "MirageGhostCore";
+            wispCore.hideFlags = HideFlags.HideAndDontSave;
+            wispCore.transform.SetParent(parent, false);
+            wispCore.transform.localPosition = new Vector3(0f, 0.85f, 0f);
+            wispCore.transform.localScale = new Vector3(0.32f, 0.42f, 0.36f);
+            PrepareFallbackPrimitive(wispCore, ghostMaterial);
+        }
+
+        private sealed class MirageGhostEchoVisual : MonoBehaviour
+        {
+            public Vector3 BasePosition;
+            public Vector3 TravelDirection = Vector3.forward;
+            public Vector3 BaseScale = Vector3.one;
+            public Color BaseColor = new Color(0.28f, 0.90f, 1.00f, 0.60f);
+            public float Duration = MirageGhostDurationSeconds;
+            public float StartDelay;
+            public float UpwardDissolveMeters = MirageGhostUpwardDissolveMeters;
+            public Renderer[] Renderers;
+            public Light GlowLight;
+            public float InitialLightIntensity;
+
+            private float _elapsed;
+            private MaterialPropertyBlock _propertyBlock;
+
+            internal void InitializeVisualState()
+            {
+                _propertyBlock = new MaterialPropertyBlock();
+                ApplyFadeVisual(StartDelay > 0.0001f ? 0f : 1f, 0f);
+            }
+
+            private void Update()
+            {
+                _elapsed += Time.deltaTime;
+                if (_elapsed < StartDelay)
+                {
+                    return;
+                }
+
+                float activeElapsed = _elapsed - StartDelay;
+                float safeDuration = Mathf.Max(0.05f, Duration);
+                float u = Mathf.Clamp01(activeElapsed / safeDuration);
+                if (u >= 1f)
+                {
+                    Destroy(gameObject);
+                    return;
+                }
+
+                float fade = (1f - u) * (1f - u);
+                ApplyFadeVisual(fade, u);
+            }
+
+            private void ApplyFadeVisual(float fade, float progress)
+            {
+                transform.position = BasePosition
+                    + Vector3.up * (progress * UpwardDissolveMeters)
+                    + TravelDirection * (progress * 0.25f);
+
+                float lateralScale = Mathf.Lerp(1.0f, 0.58f, progress);
+                float verticalScale = Mathf.Lerp(1.0f, 1.32f, progress);
+                transform.localScale = new Vector3(
+                    BaseScale.x * lateralScale,
+                    BaseScale.y * verticalScale,
+                    BaseScale.z * lateralScale);
+
+                if (GlowLight != null)
+                {
+                    GlowLight.intensity = InitialLightIntensity * fade;
+                }
+
+                if (Renderers == null || Renderers.Length == 0)
+                {
+                    return;
+                }
+
+                if (_propertyBlock == null)
+                {
+                    _propertyBlock = new MaterialPropertyBlock();
+                }
+
+                EnsureMirageGhostPropertyIds();
+                Color tinted = new Color(BaseColor.r, BaseColor.g, BaseColor.b, BaseColor.a * fade);
+                Color emission = new Color(BaseColor.r, BaseColor.g, BaseColor.b, 1f) * (1.45f * fade);
+                _propertyBlock.SetColor(_mirageGhostColorPropId, tinted);
+                _propertyBlock.SetColor(_mirageGhostEmissionPropId, emission);
+
+                for (int i = 0; i < Renderers.Length; i++)
+                {
+                    Renderer rend = Renderers[i];
+                    if (rend != null && rend.enabled)
+                    {
+                        rend.SetPropertyBlock(_propertyBlock);
+                    }
+                }
+            }
+
+            private void OnDestroy()
+            {
+                ActiveMirageGhostVisuals.Remove(gameObject);
             }
         }
 
@@ -2362,6 +2763,7 @@ namespace ValheimPropHunt.Arena
                 ClearOdinStormRingVisual();
                 ClearWisplightShroudVisual();
                 ClearOdinRavenVisuals();
+                ClearMirageGhostVisuals();
                 ClearArenaGadgetVisuals();
             }
             else
@@ -3334,6 +3736,11 @@ namespace ValheimPropHunt.Arena
                     if (ActiveRavenVisuals.Count > 0)
                     {
                         ClearOdinRavenVisuals();
+                    }
+
+                    if (ActiveMirageGhostVisuals.Count > 0 || _mirageGhostMaterial != null)
+                    {
+                        ClearMirageGhostVisuals();
                     }
 
                     if (_gadgetVisualsRoot != null || _wardBellVisualRoot != null)

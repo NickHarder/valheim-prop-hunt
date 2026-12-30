@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using Jotunn.Managers;
 using UnityEngine;
 using ValheimPropHunt.Config;
 using ValheimPropHunt.Core;
+using ValheimPropHunt.Disguise;
 using ValheimPropHunt.Match;
 using ValheimPropHunt.UI;
 
@@ -77,6 +79,7 @@ namespace ValheimPropHunt.Audio
 
             int tauntIndex = UnityEngine.Random.Range(0, TauntPrefabs.Count);
             float pitch = UnityEngine.Random.Range(0.92f, 1.12f);
+            DisguiseVisualController.TriggerTauntBounce(local, tauntIndex);
             MatchStateMachine.SendTauntRequest(local.transform.position, tauntIndex, pitch);
 
             if (grantReward && PropHuntState.IsActiveHunt)
@@ -145,6 +148,7 @@ namespace ValheimPropHunt.Audio
                 _lastAutoTauntTime = Time.unscaledTime;
                 int idx = UnityEngine.Random.Range(0, TauntPrefabs.Count);
                 float pitch = UnityEngine.Random.Range(0.92f, 1.12f);
+                DisguiseVisualController.TriggerTauntBounce(local, idx);
                 MatchStateMachine.SendTauntRequest(local.transform.position, idx, pitch);
                 local.Message(
                     MessageHud.MessageType.Center,
@@ -164,6 +168,7 @@ namespace ValheimPropHunt.Audio
                     {
                         int idx = UnityEngine.Random.Range(0, TauntPrefabs.Count);
                         float pitch = UnityEngine.Random.Range(0.92f, 1.12f);
+                        DisguiseVisualController.TriggerTauntBounce(local, idx);
                         MatchStateMachine.SendTauntRequest(local.transform.position, idx, pitch);
                         local.Message(
                             MessageHud.MessageType.TopLeft,
@@ -279,12 +284,37 @@ namespace ValheimPropHunt.Audio
                 return;
             }
 
-            pkg.ReadLong(); // senderZdoId
+            long senderPlayerId = pkg.ReadLong();
             Vector3 worldPos = pkg.ReadVector3();
             int tauntIndex = pkg.ReadInt();
             float pitch = Mathf.Clamp(pkg.ReadSingle(), 0.75f, 1.35f);
 
             PlaySpatialTauntAt(worldPos, tauntIndex, pitch);
+            TriggerTauntBounceForSenderClient(senderPlayerId, tauntIndex);
+        }
+
+        private static void TriggerTauntBounceForSenderClient(long senderPlayerId, int tauntIndex)
+        {
+            if (senderPlayerId == 0L || GUIManager.IsHeadless())
+            {
+                return;
+            }
+
+            List<Player> allPlayers = Player.GetAllPlayers();
+            if (allPlayers == null)
+            {
+                return;
+            }
+
+            for (int i = 0; i < allPlayers.Count; i++)
+            {
+                Player player = allPlayers[i];
+                if (player != null && player.GetPlayerID() == senderPlayerId)
+                {
+                    DisguiseVisualController.TriggerTauntBounce(player, tauntIndex);
+                    return;
+                }
+            }
         }
 
         public static void PlaySpatialTauntAt(Vector3 worldPos, int tauntIndex, float pitch)

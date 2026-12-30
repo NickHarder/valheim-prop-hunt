@@ -1,6 +1,6 @@
-# Valheim Prop Hunt (`v1.6.1`)
+# Valheim Prop Hunt (`v1.7.0`)
 
-A crash-safe, Valheim 1.0 multiplayer **Prop Hunt** minigame mod designed for PC Steam friend groups (1–10 players, listen-server and dedicated-server compatible) featuring **10 competitive game modes + 2 solo practice modes (12 total, including *Guess Who* crowd stealth)**, **AI 2.0 (`VisEquipment` Vikings, `Y = 5600m` Sky NavMesh, realistic *Guess Who* crowds & mode-aware bots)**, **8 built-in sky arenas**, **Live Balance Studio (`PropHuntBalance.json` + `/ph profile`)**, **dynamic `MusicMan` atmosphere & live `128×128` Tactical Minimap Radar**, **8 authentic Valheim 1.0 signature twists** (**Hugin & Munin** ravens, **`[U]` Forsaken Altar Surges**, **Mistlands Wisplight & Shroud Hunt**, **Bifrost Portal Pairs & Mead Hall Fermenter Taps**, **Weather Footprints & Hearth Drying**, **`[Alt+X]` Loki's Mirage Swap**, **Beehive Booby-Decoys**, and **Dvergr Ward Recon Bell**), **Hunter Revenge** (`[K]` Small-prop Ankle-Biter Tackle), **Odin's Storm** shrinking storm ring, a **3-tab `[F4]` Valheim woodpanel with `[-]`/`[+]` steppers & server-synced Profile Bar**, **Seeker `[R]` Echo Recon Pulse**, **Possess Prop** swap-in-place mutator, **4 Seeker weapon archetypes + tactical utilities**, **6 sky-arena weather presets**, **1-click rule presets**, **`ValheimPartyHub` `[F2]` playlist provider integration**, and **crash-safe inventory + character snapshots**.
+A crash-safe, Valheim 1.0 multiplayer **Prop Hunt** minigame mod designed for PC Steam friend groups (1–10 players, listen-server and dedicated-server compatible) featuring **10 competitive game modes + 2 solo practice modes (12 total, including *Guess Who* crowd stealth)**, **AI 2.0 (`VisEquipment` Vikings, `Y = 5600m` Sky NavMesh, realistic *Guess Who* crowds & mode-aware bots)**, **9 built-in sky arenas (including *Deep North Meadhall*)**, **procedural `4x-SSAA` `64×64` SDF HUD & `[F4]` menu icons**, **Live Balance Studio (`PropHuntBalance.json` + `/ph profile`)**, **dynamic `MusicMan` atmosphere & live `128×128` Tactical Minimap Radar with legend**, **8 authentic Valheim 1.0 signature twists** (**Hugin & Munin** ravens, **`[U]` Forsaken Altar Surges**, **Mistlands Wisplight & Shroud Hunt**, **Bifrost Portal Pairs & Mead Hall Fermenter Taps**, **Weather Footprints & Hearth Drying**, **`[Alt+X]` Loki's Mirage Swap**, **Beehive Booby-Decoys**, and **Dvergr Ward Recon Bell**), **Hunter Revenge** (`[K]` Small-prop Ankle-Biter Tackle), **Odin's Storm** shrinking storm ring, a **3-tab `[F4]` Valheim woodpanel with `[-]`/`[+]` steppers & server-synced Profile Bar**, **Seeker `[R]` Echo Recon Pulse**, **Possess Prop** swap-in-place mutator, **4 Seeker weapon archetypes + tactical utilities**, **6 sky-arena weather presets**, **1-click rule presets**, **`ValheimPartyHub` `[F2]` playlist provider integration**, and **crash-safe inventory + character snapshots**.
 
 ## Documentation & Engineering Specs
 - **[PLAN.md](PLAN.md)** — Full architecture, `.csproj` & CI setup, network ZDO/RPC protocol, 45-prop whitelist, Valheim 1.0 Harmony signatures, sky arena blueprint spec, and playtest checklist.
@@ -12,13 +12,19 @@ A crash-safe, Valheim 1.0 multiplayer **Prop Hunt** minigame mod designed for PC
 
 ## 5-Mod Party Suite Coexistence & `ValheimPartyHub` Integration
 
-`ValheimPropHunt v1.6.1` coexists cleanly side-by-side with `ValheimTTT`, `ValheimFlood`, `ValheimDeathrun`, and **`ValheimPartyHub` (`[F2]`)** in the **same r2modman/Gale profile or dedicated server** with zero DLL swapping:
+`ValheimPropHunt v1.7.0` coexists cleanly side-by-side with `ValheimTTT`, `ValheimFlood`, `ValheimDeathrun`, and **`ValheimPartyHub` (`[F2]`)** in the **same r2modman/Gale profile or dedicated server** with zero DLL swapping:
 - **Disjoint Sky Arenas**: Prop Hunt builds in the NE quadrant at **`(4096, 5600, 4096)`** (`>= 8,192m` 2D separation from TTT SW, Flood NW, and Deathrun SE).
 - **Zero Hotkey Collisions (12 Prop Hunt Defaults)**: Prop Hunt uses **`F4`** (Menu), **`F3`** (Scoreboard), **`G`/`Q`/`E`/`F`/`T`/`X`/`C`/`R`/`K`/`U`** (`[Alt+X]` Loki's Mirage Swap reuses `X`, keeping zero overlap with TTT, Flood, Deathrun, or PartyHub's `[F2]`).
 - **Pure-BCL `AppDomain` Party Hub Bridge**: Registers `"PropHunt"` into `"ValheimPartyMods.Providers"` and emits normalized round summaries to `"ValheimPartyMods.OnRoundCompleted"` so `ValheimPartyHub` can rotate Prop Hunt legs cleanly across a party night with a `10s` snapshot-restore barrier — while remaining 100% standalone when installed alone.
 - **Cross-Mod Session Guard**: Prop Hunt stays dormant until started via **`[F4]`**, **`[F2]`**, or `/ph start`, checks `"ValheimPartyMods.ActiveGamemode"`, blocks `Minimap.UpdateExplore` during matches, and leaves non-participating survival players untouched.
 
 ---
+
+## What's New in `v1.7.0`
+
+- **9th Built-In Sky Arena — `DeepNorthMeadhall`**: Explore a frost-swept Deep North Jarl's meadhall and glacial courtyard embedded directly into the mod alongside the 8 existing arenas.
+- **Procedural `4x-SSAA` `64×64` SDF Icon Atlas (`PropHuntIconAtlas`)**: Adds crisp vector/SDF icons across the HUD (visual ability cooldown pill strip, top-bar `MatchMode` crest badge, and compact 7-icon Tactical Radar legend strip) and the `[F4]` woodpanel menu (mode crest badge + 4 Seeker kit & 2 utility button icons) — 100% headless-safe with zero vanilla `m_shared.m_icons` mutations and zero new hotkeys.
+- **Signature Animations & AI 2.0 `VikingVisualCloneFactory` Fixes**: Fixes Valheim 1.0 Animator hashes (`"onGround"`, `"swing_longsword0"`, `"statei"`/`"statef"`), adds `GuessWho` bench sitting, workbench hammering, hearth rest/relax, and tavern emotes, plus a network-synced 360° squash-and-stretch prop taunt and 3-echo Bifrost Mirage Swap ghost trail.
 
 ## What's New in `v1.6.1`
 
@@ -75,12 +81,12 @@ Recommended for Windows friend groups (PowerShell 5.1+ or PowerShell 7):
 
 # Or target a specific profile / local release archive:
 .\scripts\install-windows.ps1 -ProfilePath "$env:APPDATA\r2modmanPlus-local\Valheim\profiles\PropHunt"
-.\scripts\install-windows.ps1 -ZipPath ".\dist\ValheimPropHunt-1.6.1.zip" -DryRun
+.\scripts\install-windows.ps1 -ZipPath ".\dist\ValheimPropHunt-1.7.0.zip" -DryRun
 ```
 
 **Sharing a local/GitHub mod setup with friends in r2modman / Gale:**
 1. Create a fresh Valheim profile with dependencies `denikson-BepInExPack_Valheim` (`5.4.2360+`) and `ValheimModding-Jotunn` (`2.30.3+`).
-2. Import `dist/ValheimPropHunt-1.6.1.zip` (**Settings -> Import local mod**) or run `scripts/install-windows.ps1`.
+2. Import `dist/ValheimPropHunt-1.7.0.zip` (**Settings -> Import local mod**) or run `scripts/install-windows.ps1`.
 3. **Important:** Thunderstore profile codes do **not** include locally imported zips! Export a **`.r2z` profile file** (**Settings -> Export profile as a file**) and have friends import that `.r2z` file in 1 click — OR have everyone run `scripts/install-windows.ps1` so everyone stays on the exact same minor version (`EveryoneMustHaveMod`).
 
 ### 2. macOS Non-Destructive Modded Launch Harness
@@ -176,7 +182,7 @@ Apply via **`F4`** or `/ph preset <name>` (exact values from `PropCatalog.cs`):
 ## Commands & Controls
 
 - `/ph menu` / **`F4`** — 3-tab Valheim woodpanel (`[1] Play & Loadout`, `[2] Rules & Mutators`, `[3] Guide & Controls` — switch tabs live with `1`/`2`/`3`).
-- `/ph start [arena|random]` — Launches the configured competitive mode across **8 built-in sky arenas** (`TavernCourtyard`, `BlackForestOutpost`, `VikingMeadhall`, `MountainKeep`, `DvergrDockyard`, `AshlandsCitadel`, `MistlandsLibrary`, `SunkenCryptCourtyard`) or custom captured bases.
+- `/ph start [arena|random]` — Launches the configured competitive mode across **9 built-in sky arenas** (`TavernCourtyard`, `BlackForestOutpost`, `VikingMeadhall`, `MountainKeep`, `DvergrDockyard`, `AshlandsCitadel`, `MistlandsLibrary`, `SunkenCryptCourtyard`, `DeepNorthMeadhall`) or custom captured bases.
 - `/ph bots <0-4>` — Configures patrolling AI Seeker bots (`0` disables; solo starts automatically spawn 1 AI Seeker).
 - `/ph hiderbots <0-6>` — Configures disguised AI Hider bots (`0` disables; bots taunt, pop smoke, flee, and swap disguises for solo or co-op Seeker hunts).
 - `/ph spectate` — Opts a late-joining survival player into the active round as a Spectator.

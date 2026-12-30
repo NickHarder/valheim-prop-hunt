@@ -43,6 +43,8 @@ namespace ValheimPropHunt.Match
             public GuessWhoNpcAnimState LastAnimState;
             public float AnimPhase;
             public float NextEmoteTime;
+            public float NextHammerSwingTime;
+            public bool HasHammerEquipped;
             public int EmoteCycle;
 
             public GameObject Root => VikingVisual != null && VikingVisual.Root != null
@@ -61,8 +63,12 @@ namespace ValheimPropHunt.Match
 
         private const float SyncIntervalSec = 0.10f; // 10 Hz compact crowd snapshots
         private const float TeleportSnapDistSq = 3.5f * 3.5f;
+        private const float HammerSwingIntervalSec = 1.1f;
+        private const float SawDustVfxLifetimeSec = 1.4f;
+        private const float ClientPoiCacheRefreshSec = 1.5f;
         private const int FloorRayMask = ~((1 << 9) | (1 << 26));
         private static readonly int ShaderPropEmissionColor = Shader.PropertyToID("_EmissionColor");
+        private static readonly int HashVfxSawDust = "vfx_SawDust".GetStableHashCode();
 
         private static readonly Color[] VariantCloakColors =
         {
@@ -87,6 +93,7 @@ namespace ValheimPropHunt.Match
         private static readonly GuessWhoSimulation ServerSim = new GuessWhoSimulation();
         private static readonly ZPackage _reusableNpcSyncPkg = new ZPackage();
         private static readonly List<GuessWhoVec3> ScratchFloorWaypoints = new List<GuessWhoVec3>(64);
+        private static readonly List<GuessWhoPoiNode> ScratchAmbientPois = new List<GuessWhoPoiNode>(48);
         private static readonly List<Vector3> ScratchUnitySeekerPositions = new List<Vector3>(16);
         private static readonly List<GuessWhoVec3> ScratchSimSeekerPositions = new List<GuessWhoVec3>(16);
         private static readonly List<(long Id, GuessWhoVec3 Pos, float Speed)> ScratchSimHiderCandidates =
@@ -96,11 +103,30 @@ namespace ValheimPropHunt.Match
         private static readonly List<byte> ScratchRemoveNpcIds = new List<byte>(GuessWhoSimulation.MaxNpcCount);
         private static readonly List<ClientTaskBeacon> ClientTaskBeacons = new List<ClientTaskBeacon>(8);
 
+        private static readonly List<Vector3> CachedClientBenches = new List<Vector3>(24);
+        private static readonly List<Vector3> CachedClientWorkbenches = new List<Vector3>(24);
+        private static readonly List<Fireplace> CachedClientFireplaces = new List<Fireplace>(16);
+        private static float _nextClientPoiCacheRefreshTime;
+
+        // Verified Valheim 1.0 tavern & social emotes (zero unverified names; never uses "clap").
         private static readonly string[] SocialEmoteNames =
         {
             "emote_wave",
             "emote_toast",
-            "emote_laugh"
+            "emote_laugh",
+            "emote_cheer",
+            "emote_vibe",
+            "emote_dance",
+            "emote_shrug",
+            "emote_thumbsup",
+            "emote_headbang"
+        };
+
+        // Verified Valheim 1.0 hearth warming emotes.
+        private static readonly string[] HearthEmoteNames =
+        {
+            "emote_rest",
+            "emote_relax"
         };
 
         public static Action<List<Vector3>> PopulateServerSeekerPositions;
@@ -208,6 +234,8 @@ namespace ValheimPropHunt.Match
             }
 
             ServerSim.Initialize(ScratchFloorWaypoints, effectiveNpcCount, hiderPlayerIds, effectiveTasksPerHider, seed);
+            CollectServerAmbientPois(arenaCenter, arenaRadius);
+            ServerSim.SetAmbientPois(ScratchAmbientPois);
             _serverSyncAccum = SyncIntervalSec; // Force immediate initial snapshot on first tick.
         }
 
@@ -376,6 +404,7 @@ namespace ValheimPropHunt.Match
             _serverSyncAccum = 0f;
             _reusableNpcSyncPkg.Clear();
             ScratchFloorWaypoints.Clear();
+            ScratchAmbientPois.Clear();
         }
 
         public static bool TryHandleBodySwapServer(
@@ -785,10 +814,69 @@ namespace ValheimPropHunt.Match
                     float turnSpeed = Mathf.DeltaAngle(prevYaw, nextYaw) * Mathf.Deg2Rad / Mathf.Max(0.001f, safeDt);
 
                     bool stateEntered = vis.AnimState != vis.LastAnimState;
+                    GuessWhoNpcAnimState previousState = vis.LastAnimState;
                     vis.LastAnimState = vis.AnimState;
 
+                    // Clear any looping seated/hearth emote cleanly when transitioning out of an ambient posture.
+                    if (stateEntered &&
+                        (previousState == GuessWhoNpcAnimState.SitBench ||
+                         previousState == GuessWhoNpcAnimState.WarmHearth ||
+                         previousState == GuessWhoNpcAnimState.SocialChat ||
+                         previousState == GuessWhoNpcAnimState.Emote) &&
+                        vis.AnimState != GuessWhoNpcAnimState.SitBench &&
+                        vis.AnimState != GuessWhoNpcAnimState.WarmHearth &&
+                        vis.VikingVisual != null)
+                    {
+                        VikingVisualCloneFactory.ClearLoopEmote(vis.VikingVisual);
+                    }
+
+                    // Manage temporary Hammer equip & rhythmic swings during workbench/fence hammering.
+                    if (vis.AnimState == GuessWhoNpcAnimState.HammerWork)
+                    {
+                        if (!vis.HasHammerEquipped && vis.VikingVisual != null && vis.VikingVisual.Root != null)
+                        {
+                            VikingVisualCloneFactory.SetRightHandItem(vis.VikingVisual, "Hammer", 1);
+                            vis.HasHammerEquipped = true;
+                        }
+
+                        if (stateEntered || nowUnscaled >= vis.NextHammerSwingTime)
+                        {
+                            if (vis.VikingVisual != null && vis.VikingVisual.Root != null)
+                            {
+                                VikingVisualCloneFactory.TriggerAttack(vis.VikingVisual, "swing_hammer");
+                            }
+
+                            Vector3 dustPos = rootTf.position + rootTf.forward * 0.55f + Vector3.up * 0.90f;
+                            SpawnZeroZdoSawDustPuff(dustPos);
+                            vis.NextHammerSwingTime = nowUnscaled + HammerSwingIntervalSec;
+                        }
+                    }
+                    else if (vis.HasHammerEquipped)
+                    {
+                        if (vis.VikingVisual != null && vis.VikingVisual.Root != null)
+                        {
+                            VikingVisualCloneFactory.SetRightHandItem(vis.VikingVisual, string.Empty, 1);
+                        }
+
+                        vis.HasHammerEquipped = false;
+                        vis.NextHammerSwingTime = 0f;
+                    }
+
                     string emoteTrigger = null;
-                    if (vis.AnimState == GuessWhoNpcAnimState.InspectTask)
+                    if (vis.AnimState == GuessWhoNpcAnimState.SitBench)
+                    {
+                        emoteTrigger = "emote_sit";
+                    }
+                    else if (vis.AnimState == GuessWhoNpcAnimState.WarmHearth)
+                    {
+                        if (stateEntered || nowUnscaled >= vis.NextEmoteTime)
+                        {
+                            emoteTrigger = HearthEmoteNames[(vis.Id + vis.EmoteCycle) % HearthEmoteNames.Length];
+                            vis.EmoteCycle++;
+                            vis.NextEmoteTime = nowUnscaled + 4.8f;
+                        }
+                    }
+                    else if (vis.AnimState == GuessWhoNpcAnimState.InspectTask)
                     {
                         if (stateEntered || nowUnscaled >= vis.NextEmoteTime)
                         {
@@ -800,9 +888,9 @@ namespace ValheimPropHunt.Match
                     {
                         if (stateEntered || nowUnscaled >= vis.NextEmoteTime)
                         {
-                            emoteTrigger = SocialEmoteNames[vis.EmoteCycle % SocialEmoteNames.Length];
+                            emoteTrigger = SocialEmoteNames[(vis.Id + vis.EmoteCycle) % SocialEmoteNames.Length];
                             vis.EmoteCycle++;
-                            vis.NextEmoteTime = nowUnscaled + 2.2f + (vis.Id % 3) * 0.45f;
+                            vis.NextEmoteTime = nowUnscaled + 2.4f + (vis.Id % 3) * 0.45f;
                         }
                     }
                     else if (vis.AnimState == GuessWhoNpcAnimState.Emote)
@@ -811,7 +899,7 @@ namespace ValheimPropHunt.Match
                         {
                             emoteTrigger = SocialEmoteNames[(vis.Id + vis.EmoteCycle) % SocialEmoteNames.Length];
                             vis.EmoteCycle++;
-                            vis.NextEmoteTime = nowUnscaled + 2.6f;
+                            vis.NextEmoteTime = nowUnscaled + 2.8f;
                         }
                     }
                     else
@@ -916,6 +1004,133 @@ namespace ValheimPropHunt.Match
         {
             ClearClientNpcVisualsOnly();
             ClearClientTaskBeaconsOnly();
+            CachedClientBenches.Clear();
+            CachedClientWorkbenches.Clear();
+            CachedClientFireplaces.Clear();
+            _nextClientPoiCacheRefreshTime = 0f;
+        }
+
+        internal static bool ResolveHiderContextActivityClient(
+            Vector3 worldPos,
+            int variantSeed,
+            bool allowGenericTavernEmote,
+            out string emoteName,
+            out bool isHammerWork)
+        {
+            emoteName = null;
+            isHammerWork = false;
+
+            if (GUIManager.IsHeadless())
+            {
+                return false;
+            }
+
+            float now = Time.unscaledTime;
+            if (now >= _nextClientPoiCacheRefreshTime)
+            {
+                RefreshClientPoiCache();
+                _nextClientPoiCacheRefreshTime = now + ClientPoiCacheRefreshSec;
+            }
+
+            // 1. Bench sitting within 2.2m
+            const float benchRadiusSq = 2.2f * 2.2f;
+            for (int i = 0; i < CachedClientBenches.Count; i++)
+            {
+                Vector3 p = CachedClientBenches[i];
+                if (Mathf.Abs(p.y - worldPos.y) <= 2.4f && HorizontalDistSq(p, worldPos) <= benchRadiusSq)
+                {
+                    emoteName = "emote_sit";
+                    return true;
+                }
+            }
+
+            // 2. Workbench / fence hammering within 2.5m
+            const float workRadiusSq = 2.5f * 2.5f;
+            for (int i = 0; i < CachedClientWorkbenches.Count; i++)
+            {
+                Vector3 p = CachedClientWorkbenches[i];
+                if (Mathf.Abs(p.y - worldPos.y) <= 2.6f && HorizontalDistSq(p, worldPos) <= workRadiusSq)
+                {
+                    isHammerWork = true;
+                    return true;
+                }
+            }
+
+            // 3. Lit hearth warming within 4.5m
+            const float hearthRadiusSq = 4.5f * 4.5f;
+            for (int i = CachedClientFireplaces.Count - 1; i >= 0; i--)
+            {
+                Fireplace fp = CachedClientFireplaces[i];
+                if (fp == null)
+                {
+                    CachedClientFireplaces.RemoveAt(i);
+                    continue;
+                }
+
+                if (!fp.gameObject.activeInHierarchy || !fp.IsBurning())
+                {
+                    continue;
+                }
+
+                Vector3 p = fp.transform.position;
+                if (Mathf.Abs(p.y - worldPos.y) <= 3.0f && HorizontalDistSq(p, worldPos) <= hearthRadiusSq)
+                {
+                    int idx = ((variantSeed % HearthEmoteNames.Length) + HearthEmoteNames.Length) % HearthEmoteNames.Length;
+                    emoteName = HearthEmoteNames[idx];
+                    return true;
+                }
+            }
+
+            if (!allowGenericTavernEmote)
+            {
+                return false;
+            }
+
+            int socialIdx = ((variantSeed % SocialEmoteNames.Length) + SocialEmoteNames.Length) % SocialEmoteNames.Length;
+            emoteName = SocialEmoteNames[socialIdx];
+            return true;
+        }
+
+        internal static void SpawnZeroZdoSawDustPuff(Vector3 worldPos)
+        {
+            if (GUIManager.IsHeadless() || ZNetScene.instance == null)
+            {
+                return;
+            }
+
+            GameObject prefab = ZNetScene.instance.GetPrefab(HashVfxSawDust);
+            if (prefab == null)
+            {
+                return;
+            }
+
+            GameObject instance = null;
+            ZNetView.m_forceDisableInit = true;
+            try
+            {
+                instance = UnityEngine.Object.Instantiate(prefab, worldPos, Quaternion.identity);
+            }
+            finally
+            {
+                ZNetView.m_forceDisableInit = false;
+            }
+
+            if (instance == null)
+            {
+                return;
+            }
+
+            ZNetView[] views = instance.GetComponentsInChildren<ZNetView>(true);
+            for (int i = 0; i < views.Length; i++)
+            {
+                if (views[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(views[i], false);
+                }
+            }
+
+            instance.hideFlags = HideFlags.HideAndDontSave;
+            UnityEngine.Object.Destroy(instance, SawDustVfxLifetimeSec);
         }
 
         public static void DestroyMaterials()
@@ -1084,10 +1299,14 @@ namespace ValheimPropHunt.Match
 
             bool isScattering = animState == GuessWhoNpcAnimState.Scatter || animState == GuessWhoNpcAnimState.JogBurst;
             bool isHop = animState == GuessWhoNpcAnimState.Hop;
+            bool isSitting = animState == GuessWhoNpcAnimState.SitBench;
+            bool isHammering = animState == GuessWhoNpcAnimState.HammerWork;
+            bool isWarmingHearth = animState == GuessWhoNpcAnimState.WarmHearth;
             bool isEmoting = animState == GuessWhoNpcAnimState.Emote ||
                              animState == GuessWhoNpcAnimState.SocialChat ||
                              animState == GuessWhoNpcAnimState.InspectTask;
-            bool isWalking = isScattering || isHop || animState == GuessWhoNpcAnimState.Walk || horizSpeed > 0.30f;
+            bool isWalking = !isSitting && !isHammering && !isWarmingHearth &&
+                             (isScattering || isHop || animState == GuessWhoNpcAnimState.Walk || horizSpeed > 0.30f);
 
             if (isScattering)
             {
@@ -1096,6 +1315,10 @@ namespace ValheimPropHunt.Match
             else if (isWalking)
             {
                 animPhase += dt * Mathf.Clamp(horizSpeed * 2.8f, 4.5f, 11.5f);
+            }
+            else if (isHammering)
+            {
+                animPhase += dt * 5.7f;
             }
             else if (isEmoting)
             {
@@ -1111,7 +1334,107 @@ namespace ValheimPropHunt.Match
                 animPhase -= Mathf.PI * 200f;
             }
 
-            if (isScattering)
+            if (isSitting)
+            {
+                if (rig.BodyPivot != null)
+                {
+                    rig.BodyPivot.localPosition = new Vector3(0f, -0.34f, 0f);
+                    rig.BodyPivot.localRotation = Quaternion.identity;
+                }
+
+                if (rig.HeadPivot != null)
+                {
+                    rig.HeadPivot.localRotation = Quaternion.Euler(0f, Mathf.Sin(animPhase * 0.5f) * 14f, 0f);
+                }
+
+                if (rig.LeftLegPivot != null)
+                {
+                    rig.LeftLegPivot.localRotation = Quaternion.Euler(-82f, 0f, 0f);
+                }
+
+                if (rig.RightLegPivot != null)
+                {
+                    rig.RightLegPivot.localRotation = Quaternion.Euler(-82f, 0f, 0f);
+                }
+
+                if (rig.LeftArmPivot != null)
+                {
+                    rig.LeftArmPivot.localRotation = Quaternion.Euler(-24f, 0f, 0f);
+                }
+
+                if (rig.RightArmPivot != null)
+                {
+                    rig.RightArmPivot.localRotation = Quaternion.Euler(-24f, 0f, 0f);
+                }
+            }
+            else if (isHammering)
+            {
+                float swing = Mathf.Sin(animPhase);
+                if (rig.BodyPivot != null)
+                {
+                    rig.BodyPivot.localPosition = Vector3.zero;
+                    rig.BodyPivot.localRotation = Quaternion.Euler(6f + swing * 4f, 0f, 0f);
+                }
+
+                if (rig.HeadPivot != null)
+                {
+                    rig.HeadPivot.localRotation = Quaternion.Euler(10f, 0f, 0f);
+                }
+
+                if (rig.LeftLegPivot != null)
+                {
+                    rig.LeftLegPivot.localRotation = Quaternion.identity;
+                }
+
+                if (rig.RightLegPivot != null)
+                {
+                    rig.RightLegPivot.localRotation = Quaternion.identity;
+                }
+
+                if (rig.LeftArmPivot != null)
+                {
+                    rig.LeftArmPivot.localRotation = Quaternion.Euler(-38f, 0f, 6f);
+                }
+
+                if (rig.RightArmPivot != null)
+                {
+                    rig.RightArmPivot.localRotation = Quaternion.Euler(-75f + swing * 52f, 0f, 0f);
+                }
+            }
+            else if (isWarmingHearth)
+            {
+                if (rig.BodyPivot != null)
+                {
+                    rig.BodyPivot.localPosition = new Vector3(0f, Mathf.Sin(animPhase) * 0.015f, 0f);
+                    rig.BodyPivot.localRotation = Quaternion.Euler(6f, 0f, 0f);
+                }
+
+                if (rig.HeadPivot != null)
+                {
+                    rig.HeadPivot.localRotation = Quaternion.Euler(4f, Mathf.Sin(animPhase * 0.5f) * 8f, 0f);
+                }
+
+                if (rig.LeftLegPivot != null)
+                {
+                    rig.LeftLegPivot.localRotation = Quaternion.identity;
+                }
+
+                if (rig.RightLegPivot != null)
+                {
+                    rig.RightLegPivot.localRotation = Quaternion.identity;
+                }
+
+                if (rig.LeftArmPivot != null)
+                {
+                    rig.LeftArmPivot.localRotation = Quaternion.Euler(-52f + Mathf.Sin(animPhase * 1.4f) * 4f, 0f, 10f);
+                }
+
+                if (rig.RightArmPivot != null)
+                {
+                    rig.RightArmPivot.localRotation = Quaternion.Euler(-52f - Mathf.Sin(animPhase * 1.4f) * 4f, 0f, -10f);
+                }
+            }
+            else if (isScattering)
             {
                 float legSwing = Mathf.Sin(animPhase) * 44f;
                 float bobY = Mathf.Abs(Mathf.Sin(animPhase)) * 0.08f;
@@ -1438,6 +1761,203 @@ namespace ValheimPropHunt.Match
             }
 
             return go;
+        }
+
+        private static void CollectServerAmbientPois(Vector3 arenaCenter, float arenaRadius)
+        {
+            ScratchAmbientPois.Clear();
+            float maxDist = Mathf.Max(12f, arenaRadius + 4.0f);
+            float maxDistSq = maxDist * maxDist;
+
+            // 1. Benches & chairs
+            Chair[] chairs = UnityEngine.Object.FindObjectsByType<Chair>(FindObjectsSortMode.None);
+            if (chairs != null)
+            {
+                for (int i = 0; i < chairs.Length && ScratchAmbientPois.Count < 48; i++)
+                {
+                    Chair chair = chairs[i];
+                    if (chair == null || !chair.gameObject.activeInHierarchy)
+                    {
+                        continue;
+                    }
+
+                    Vector3 pos = chair.m_attachPoint != null ? chair.m_attachPoint.position : chair.transform.position;
+                    if (Mathf.Abs(pos.y - arenaCenter.y) > 6.0f || HorizontalDistSq(pos, arenaCenter) > maxDistSq)
+                    {
+                        continue;
+                    }
+
+                    Transform facingTf = chair.m_attachPoint != null ? chair.m_attachPoint : chair.transform;
+                    Vector3 snapped = SnapToArenaFloor(pos, arenaCenter.y);
+                    AddAmbientPoiUnique(GuessWhoPoiKind.Bench, snapped, facingTf.eulerAngles.y);
+                }
+            }
+
+            // 2. Workbenches / forges / fences
+            Piece[] pieces = UnityEngine.Object.FindObjectsByType<Piece>(FindObjectsSortMode.None);
+            if (pieces != null)
+            {
+                for (int i = 0; i < pieces.Length && ScratchAmbientPois.Count < 48; i++)
+                {
+                    Piece piece = pieces[i];
+                    if (piece == null || !piece.gameObject.activeInHierarchy)
+                    {
+                        continue;
+                    }
+
+                    Vector3 pos = piece.transform.position;
+                    if (Mathf.Abs(pos.y - arenaCenter.y) > 6.0f || HorizontalDistSq(pos, arenaCenter) > maxDistSq)
+                    {
+                        continue;
+                    }
+
+                    string objName = piece.gameObject.name;
+                    if (string.IsNullOrEmpty(objName))
+                    {
+                        continue;
+                    }
+
+                    if (IsBenchPrefabName(objName))
+                    {
+                        Vector3 snapped = SnapToArenaFloor(pos, arenaCenter.y);
+                        AddAmbientPoiUnique(GuessWhoPoiKind.Bench, snapped, piece.transform.eulerAngles.y);
+                    }
+                    else if (IsWorkbenchOrFencePrefabName(objName))
+                    {
+                        Vector3 toCenter = arenaCenter - pos;
+                        toCenter.y = 0f;
+                        Vector3 standOffset = toCenter.sqrMagnitude > 0.01f
+                            ? toCenter.normalized * 0.95f
+                            : piece.transform.forward * 0.95f;
+                        Vector3 standPos = SnapToArenaFloor(pos + standOffset, arenaCenter.y);
+                        float faceYaw = Mathf.Atan2(pos.x - standPos.x, pos.z - standPos.z) * Mathf.Rad2Deg;
+                        AddAmbientPoiUnique(GuessWhoPoiKind.Workbench, standPos, faceYaw);
+                    }
+                }
+            }
+
+            // 3. Lit fireplaces / hearths
+            Fireplace[] fireplaces = UnityEngine.Object.FindObjectsByType<Fireplace>(FindObjectsSortMode.None);
+            if (fireplaces != null)
+            {
+                for (int i = 0; i < fireplaces.Length && ScratchAmbientPois.Count < 48; i++)
+                {
+                    Fireplace fp = fireplaces[i];
+                    if (fp == null || !fp.gameObject.activeInHierarchy || !fp.IsBurning())
+                    {
+                        continue;
+                    }
+
+                    Vector3 fpPos = fp.transform.position;
+                    if (Mathf.Abs(fpPos.y - arenaCenter.y) > 6.0f || HorizontalDistSq(fpPos, arenaCenter) > maxDistSq)
+                    {
+                        continue;
+                    }
+
+                    for (int s = 0; s < 2 && ScratchAmbientPois.Count < 48; s++)
+                    {
+                        float ang = (s * Mathf.PI) + (i * 0.7f);
+                        Vector3 standPos = SnapToArenaFloor(
+                            new Vector3(fpPos.x + Mathf.Cos(ang) * 2.1f, fpPos.y, fpPos.z + Mathf.Sin(ang) * 2.1f),
+                            arenaCenter.y);
+                        float faceYaw = Mathf.Atan2(fpPos.x - standPos.x, fpPos.z - standPos.z) * Mathf.Rad2Deg;
+                        AddAmbientPoiUnique(GuessWhoPoiKind.Hearth, standPos, faceYaw);
+                    }
+                }
+            }
+        }
+
+        private static void AddAmbientPoiUnique(GuessWhoPoiKind kind, Vector3 pos, float facingYawDeg)
+        {
+            GuessWhoVec3 simPos = ToSimVec(pos);
+            for (int i = 0; i < ScratchAmbientPois.Count; i++)
+            {
+                if (ScratchAmbientPois[i].Position.HorizontalDistanceSq(simPos) <= 1.2f * 1.2f)
+                {
+                    return;
+                }
+            }
+
+            ScratchAmbientPois.Add(new GuessWhoPoiNode(kind, simPos, facingYawDeg));
+        }
+
+        private static void RefreshClientPoiCache()
+        {
+            CachedClientBenches.Clear();
+            CachedClientWorkbenches.Clear();
+            CachedClientFireplaces.Clear();
+
+            Chair[] chairs = UnityEngine.Object.FindObjectsByType<Chair>(FindObjectsSortMode.None);
+            if (chairs != null)
+            {
+                for (int i = 0; i < chairs.Length; i++)
+                {
+                    Chair chair = chairs[i];
+                    if (chair != null && chair.gameObject.activeInHierarchy)
+                    {
+                        Vector3 p = chair.m_attachPoint != null ? chair.m_attachPoint.position : chair.transform.position;
+                        CachedClientBenches.Add(p);
+                    }
+                }
+            }
+
+            Piece[] pieces = UnityEngine.Object.FindObjectsByType<Piece>(FindObjectsSortMode.None);
+            if (pieces != null)
+            {
+                for (int i = 0; i < pieces.Length; i++)
+                {
+                    Piece piece = pieces[i];
+                    if (piece == null || !piece.gameObject.activeInHierarchy)
+                    {
+                        continue;
+                    }
+
+                    string objName = piece.gameObject.name;
+                    if (string.IsNullOrEmpty(objName))
+                    {
+                        continue;
+                    }
+
+                    if (IsBenchPrefabName(objName))
+                    {
+                        CachedClientBenches.Add(piece.transform.position);
+                    }
+                    else if (IsWorkbenchOrFencePrefabName(objName))
+                    {
+                        CachedClientWorkbenches.Add(piece.transform.position);
+                    }
+                }
+            }
+
+            Fireplace[] fireplaces = UnityEngine.Object.FindObjectsByType<Fireplace>(FindObjectsSortMode.None);
+            if (fireplaces != null)
+            {
+                for (int i = 0; i < fireplaces.Length; i++)
+                {
+                    if (fireplaces[i] != null)
+                    {
+                        CachedClientFireplaces.Add(fireplaces[i]);
+                    }
+                }
+            }
+        }
+
+        private static bool IsBenchPrefabName(string name)
+        {
+            return name.IndexOf("bench", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   name.IndexOf("chair", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   name.IndexOf("stool", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   name.IndexOf("throne", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private static bool IsWorkbenchOrFencePrefabName(string name)
+        {
+            return name.IndexOf("workbench", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   name.IndexOf("forge", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   name.IndexOf("stonecutter", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   name.IndexOf("artisan", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   name.IndexOf("fence", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   name.IndexOf("stakewall", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
         private static Vector3 SnapToArenaFloor(Vector3 pos, float fallbackY)

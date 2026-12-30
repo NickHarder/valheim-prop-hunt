@@ -18,7 +18,11 @@ namespace ValheimPropHunt.Disguise
     {
         private const float SuppressSweepIntervalSeconds = 0.25f;
         private const float LandingSquashDuration = 0.14f;
-        private const float TauntBounceDuration = 0.24f;
+        private const float TauntBounceDuration = 0.65f;
+        private const float MirageArrivalPopDuration = 0.28f;
+        private const float GuessWhoHammerSwingIntervalSec = 1.1f;
+        private const float GuessWhoHiderHammerDurationSec = 2.6f;
+        private const float GuessWhoStationaryAutoEmoteDelaySec = 2.0f;
         private const float WispSparkIntervalSeconds = 0.28f;
         private const float WispSparkLifetimeSeconds = 0.45f;
         private const float IceVfxLifetimeSeconds = 3.0f;
@@ -60,6 +64,14 @@ namespace ValheimPropHunt.Disguise
             public float MovePhase;
             public float LandingSquashTimer;
             public float TauntBounceTimer;
+            public float TauntSpinDirection = 1f;
+            public float MiragePopTimer;
+            public float GuessWhoStationaryTimer;
+            public float GuessWhoHammerTimer;
+            public float GuessWhoNextHammerSwingTime;
+            public bool GuessWhoHasHammerEquipped;
+            public bool GuessWhoAutoPoiEmoteActive;
+            public int GuessWhoEmoteCycle;
             public float NextWispSparkTime;
 
             public bool HasLastFootprintPos;
@@ -230,6 +242,8 @@ namespace ValheimPropHunt.Disguise
             state.WasGrounded = player.IsOnGround();
             state.MovePhase = 0f;
             state.LandingSquashTimer = 0f;
+            state.TauntBounceTimer = 0f;
+            state.MiragePopTimer = 0f;
 
             ApplyPetrifiedVisualOnNewHolder(player, state);
 
@@ -295,6 +309,8 @@ namespace ValheimPropHunt.Disguise
             state.WasGrounded = player.IsOnGround();
             state.MovePhase = 0f;
             state.LandingSquashTimer = 0f;
+            state.TauntBounceTimer = 0f;
+            state.MiragePopTimer = 0f;
 
             ApplyPetrifiedVisualOnNewHolder(player, state);
 
@@ -400,6 +416,11 @@ namespace ValheimPropHunt.Disguise
             state.LastYawDeg = player.transform.eulerAngles.y;
             state.WasGrounded = player.IsOnGround();
             state.MovePhase = 0f;
+            state.GuessWhoStationaryTimer = 0f;
+            state.GuessWhoHammerTimer = 0f;
+            state.GuessWhoNextHammerSwingTime = 0f;
+            state.GuessWhoHasHammerEquipped = false;
+            state.GuessWhoAutoPoiEmoteActive = false;
 
             SuppressPlayerVisuals(player, state);
             state.NextSuppressSweepTime = Time.unscaledTime + SuppressSweepIntervalSeconds;
@@ -450,6 +471,13 @@ namespace ValheimPropHunt.Disguise
             state.MovePhase = 0f;
             state.LandingSquashTimer = 0f;
             state.TauntBounceTimer = 0f;
+            state.TauntSpinDirection = 1f;
+            state.MiragePopTimer = 0f;
+            state.GuessWhoStationaryTimer = 0f;
+            state.GuessWhoHammerTimer = 0f;
+            state.GuessWhoNextHammerSwingTime = 0f;
+            state.GuessWhoHasHammerEquipped = false;
+            state.GuessWhoAutoPoiEmoteActive = false;
             state.NextWispSparkTime = 0f;
 
             if (state.VisualHolder != null)
@@ -583,14 +611,121 @@ namespace ValheimPropHunt.Disguise
 
         public static void TriggerLocalTauntBounce(Player player)
         {
-            if (player == null)
+            TriggerTauntBounce(player, 0);
+        }
+
+        public static void TriggerTauntBounce(Player player, int tauntVariant = 0)
+        {
+            if (player == null || GUIManager.IsHeadless())
             {
                 return;
             }
 
-            if (States.TryGetValue(player, out DisguiseVisualState state) && state.IsDisguised)
+            if (!States.TryGetValue(player, out DisguiseVisualState state))
             {
-                state.TauntBounceTimer = TauntBounceDuration;
+                return;
+            }
+
+            if (state.IsGuessWhoVariant)
+            {
+                TriggerGuessWhoContextEmote(player, tauntVariant);
+                return;
+            }
+
+            if (!state.IsDisguised || state.VisualHolder == null)
+            {
+                return;
+            }
+
+            // Avoid restarting mid-crouch when local tap and server broadcast arrive back-to-back.
+            if (state.TauntBounceTimer > TauntBounceDuration * 0.82f)
+            {
+                return;
+            }
+
+            state.TauntBounceTimer = TauntBounceDuration;
+            state.TauntSpinDirection = (tauntVariant & 1) == 0 ? 1f : -1f;
+        }
+
+        public static void TriggerMirageArrivalPop(Player player)
+        {
+            if (player == null || GUIManager.IsHeadless())
+            {
+                return;
+            }
+
+            if (States.TryGetValue(player, out DisguiseVisualState state) &&
+                state.IsDisguised &&
+                state.VisualHolder != null)
+            {
+                state.MiragePopTimer = MirageArrivalPopDuration;
+            }
+        }
+
+        public static void TriggerGuessWhoContextEmote(Player player, int variantSeed = 0)
+        {
+            if (player == null || GUIManager.IsHeadless())
+            {
+                return;
+            }
+
+            if (!States.TryGetValue(player, out DisguiseVisualState state) ||
+                !state.IsGuessWhoVariant ||
+                state.GuessWhoVikingVisual == null ||
+                state.GuessWhoVikingVisual.Root == null)
+            {
+                return;
+            }
+
+            int seed = variantSeed + state.GuessWhoEmoteCycle;
+            state.GuessWhoEmoteCycle++;
+
+            if (!GuessWhoNpcController.ResolveHiderContextActivityClient(
+                    player.transform.position,
+                    seed,
+                    allowGenericTavernEmote: true,
+                    out string emoteName,
+                    out bool isHammerWork))
+            {
+                return;
+            }
+
+            if (isHammerWork)
+            {
+                VikingVisualCloneFactory.ClearLoopEmote(state.GuessWhoVikingVisual);
+                if (!state.GuessWhoHasHammerEquipped)
+                {
+                    VikingVisualCloneFactory.SetRightHandItem(state.GuessWhoVikingVisual, "Hammer", 1);
+                    state.GuessWhoHasHammerEquipped = true;
+                }
+
+                state.GuessWhoHammerTimer = GuessWhoHiderHammerDurationSec;
+                VikingVisualCloneFactory.TriggerAttack(state.GuessWhoVikingVisual, "swing_hammer");
+                Vector3 dustPos = player.transform.position + player.transform.forward * 0.55f + Vector3.up * 0.90f;
+                GuessWhoNpcController.SpawnZeroZdoSawDustPuff(dustPos);
+                state.GuessWhoNextHammerSwingTime = Time.unscaledTime + GuessWhoHammerSwingIntervalSec;
+                state.GuessWhoAutoPoiEmoteActive = true;
+                return;
+            }
+
+            if (state.GuessWhoHasHammerEquipped)
+            {
+                VikingVisualCloneFactory.SetRightHandItem(state.GuessWhoVikingVisual, string.Empty, 1);
+                state.GuessWhoHasHammerEquipped = false;
+                state.GuessWhoHammerTimer = 0f;
+                state.GuessWhoNextHammerSwingTime = 0f;
+            }
+
+            if (!string.IsNullOrEmpty(emoteName))
+            {
+                VikingVisualCloneFactory.UpdateLocomotion(
+                    state.GuessWhoVikingVisual,
+                    forwardSpeed: 0f,
+                    turnSpeed: 0f,
+                    isGrounded: player.IsOnGround(),
+                    isAttacking: false,
+                    emoteTrigger: emoteName);
+                state.GuessWhoAutoPoiEmoteActive = true;
             }
         }
 
@@ -677,12 +812,85 @@ namespace ValheimPropHunt.Disguise
                     if (state.GuessWhoVikingVisual != null && state.GuessWhoVikingVisual.Root != null)
                     {
                         float forwardSpeed = Vector3.Dot(planarVelGw, p.transform.forward);
+                        bool groundedGw = p.IsOnGround();
+                        string autoEmoteTrigger = null;
+
+                        if (speed > 0.35f || !groundedGw)
+                        {
+                            state.GuessWhoStationaryTimer = 0f;
+                            if (state.GuessWhoHasHammerEquipped)
+                            {
+                                VikingVisualCloneFactory.SetRightHandItem(state.GuessWhoVikingVisual, string.Empty, 1);
+                                state.GuessWhoHasHammerEquipped = false;
+                                state.GuessWhoHammerTimer = 0f;
+                                state.GuessWhoNextHammerSwingTime = 0f;
+                            }
+
+                            if (state.GuessWhoAutoPoiEmoteActive)
+                            {
+                                VikingVisualCloneFactory.ClearLoopEmote(state.GuessWhoVikingVisual);
+                                state.GuessWhoAutoPoiEmoteActive = false;
+                            }
+                        }
+                        else
+                        {
+                            if (state.GuessWhoHammerTimer > 0f)
+                            {
+                                state.GuessWhoHammerTimer = Mathf.Max(0f, state.GuessWhoHammerTimer - safeDt);
+                                if (state.GuessWhoHammerTimer > 0f && now >= state.GuessWhoNextHammerSwingTime)
+                                {
+                                    VikingVisualCloneFactory.TriggerAttack(state.GuessWhoVikingVisual, "swing_hammer");
+                                    Vector3 dustPos = curPos + p.transform.forward * 0.55f + Vector3.up * 0.90f;
+                                    GuessWhoNpcController.SpawnZeroZdoSawDustPuff(dustPos);
+                                    state.GuessWhoNextHammerSwingTime = now + GuessWhoHammerSwingIntervalSec;
+                                }
+                                else if (state.GuessWhoHammerTimer <= 0f && state.GuessWhoHasHammerEquipped)
+                                {
+                                    VikingVisualCloneFactory.SetRightHandItem(state.GuessWhoVikingVisual, string.Empty, 1);
+                                    state.GuessWhoHasHammerEquipped = false;
+                                    state.GuessWhoNextHammerSwingTime = 0f;
+                                    state.GuessWhoAutoPoiEmoteActive = false;
+                                }
+                            }
+                            else
+                            {
+                                state.GuessWhoStationaryTimer += safeDt;
+                                if (!state.GuessWhoAutoPoiEmoteActive &&
+                                    state.GuessWhoStationaryTimer >= GuessWhoStationaryAutoEmoteDelaySec &&
+                                    GuessWhoNpcController.ResolveHiderContextActivityClient(
+                                        curPos,
+                                        state.GuessWhoEmoteCycle,
+                                        allowGenericTavernEmote: false,
+                                        out string poiEmote,
+                                        out bool poiHammer))
+                                {
+                                    state.GuessWhoEmoteCycle++;
+                                    state.GuessWhoAutoPoiEmoteActive = true;
+                                    if (poiHammer)
+                                    {
+                                        VikingVisualCloneFactory.SetRightHandItem(state.GuessWhoVikingVisual, "Hammer", 1);
+                                        state.GuessWhoHasHammerEquipped = true;
+                                        state.GuessWhoHammerTimer = GuessWhoHiderHammerDurationSec;
+                                        VikingVisualCloneFactory.TriggerAttack(state.GuessWhoVikingVisual, "swing_hammer");
+                                        Vector3 dustPos = curPos + p.transform.forward * 0.55f + Vector3.up * 0.90f;
+                                        GuessWhoNpcController.SpawnZeroZdoSawDustPuff(dustPos);
+                                        state.GuessWhoNextHammerSwingTime = now + GuessWhoHammerSwingIntervalSec;
+                                    }
+                                    else
+                                    {
+                                        autoEmoteTrigger = poiEmote;
+                                    }
+                                }
+                            }
+                        }
+
                         VikingVisualCloneFactory.UpdateLocomotion(
                             state.GuessWhoVikingVisual,
                             forwardSpeed,
                             turnSpeedRad,
-                            p.IsOnGround(),
-                            isAttacking: false);
+                            groundedGw,
+                            isAttacking: false,
+                            emoteTrigger: autoEmoteTrigger);
                     }
                     else if (state.GuessWhoRig != null && state.GuessWhoRig.Root != null)
                     {
@@ -749,23 +957,30 @@ namespace ValheimPropHunt.Disguise
                     state.TauntBounceTimer = Mathf.Max(0f, state.TauntBounceTimer - safeDt);
                 }
 
-                if (isLocked ||
-                    isPetrified ||
-                    (grounded && planarSpeed <= 0.25f && state.LandingSquashTimer <= 0f && state.TauntBounceTimer <= 0f))
+                if (state.MiragePopTimer > 0f)
+                {
+                    state.MiragePopTimer = Mathf.Max(0f, state.MiragePopTimer - safeDt);
+                }
+
+                bool hasActiveBounce = state.TauntBounceTimer > 0f;
+                bool hasActiveMiragePop = state.MiragePopTimer > 0f;
+
+                if (isPetrified)
                 {
                     state.MovePhase = 0f;
-                    if (holderTf.localPosition != Vector3.zero)
-                    {
-                        holderTf.localPosition = Vector3.zero;
-                    }
-                    if (holderTf.localRotation != Quaternion.identity)
-                    {
-                        holderTf.localRotation = Quaternion.identity;
-                    }
-                    if (holderTf.localScale != Vector3.one)
-                    {
-                        holderTf.localScale = Vector3.one;
-                    }
+                    state.LandingSquashTimer = 0f;
+                    state.TauntBounceTimer = 0f;
+                    state.MiragePopTimer = 0f;
+                    RestoreVisualHolderLocalTransform(holderTf);
+                    continue;
+                }
+
+                if ((isLocked && !hasActiveBounce && !hasActiveMiragePop) ||
+                    (!isLocked && grounded && planarSpeed <= 0.25f &&
+                     state.LandingSquashTimer <= 0f && !hasActiveBounce && !hasActiveMiragePop))
+                {
+                    state.MovePhase = 0f;
+                    RestoreVisualHolderLocalTransform(holderTf);
                     continue;
                 }
 
@@ -773,7 +988,7 @@ namespace ValheimPropHunt.Disguise
                 Quaternion targetLocalRot = Quaternion.identity;
                 Vector3 targetLocalScale = Vector3.one;
 
-                if (grounded && planarSpeed > 0.25f)
+                if (!isLocked && grounded && planarSpeed > 0.25f)
                 {
                     float speedFactor = Mathf.Clamp01(planarSpeed / 6.5f);
                     state.MovePhase += safeDt * Mathf.Lerp(7.5f, 13.5f, speedFactor);
@@ -794,25 +1009,89 @@ namespace ValheimPropHunt.Disguise
                     state.MovePhase = 0f;
                 }
 
-                if (state.LandingSquashTimer > 0f)
+                if (!isLocked && state.LandingSquashTimer > 0f)
                 {
                     float squashT = 1f - (state.LandingSquashTimer / LandingSquashDuration);
                     Vector3 squashScale = Vector3.Lerp(new Vector3(1.12f, 0.86f, 1.12f), Vector3.one, squashT);
                     targetLocalScale = Vector3.Scale(targetLocalScale, squashScale);
                 }
 
-                if (state.TauntBounceTimer > 0f)
+                Quaternion tauntRot = Quaternion.identity;
+                if (hasActiveBounce)
                 {
-                    float bounceT = 1f - (state.TauntBounceTimer / TauntBounceDuration);
-                    float arc = Mathf.Sin(bounceT * Mathf.PI);
-                    hopY += arc * 0.14f;
-                    float xzScale = 1f + arc * 0.14f;
-                    float yScale = 1f + arc * 0.20f;
-                    targetLocalScale = Vector3.Scale(targetLocalScale, new Vector3(xzScale, yScale, xzScale));
+                    // Full 360° mid-air pirouette + volume-preserving squash-and-stretch (runs even while [F] locked).
+                    float t = Mathf.Clamp01(1f - (state.TauntBounceTimer / TauntBounceDuration));
+                    float spinDir = state.TauntSpinDirection >= 0f ? 1f : -1f;
+                    Vector3 crouchScale = new Vector3(1.18f, 0.76f, 1.18f);
+                    Vector3 stretchScale = new Vector3(0.86f, 1.26f, 0.86f);
+                    Vector3 landScale = new Vector3(1.15f, 0.82f, 1.15f);
+                    Vector3 tauntScale;
+
+                    if (t < 0.15f)
+                    {
+                        float u = t / 0.15f;
+                        float ease = u * u * (3f - 2f * u);
+                        tauntScale = Vector3.Lerp(Vector3.one, crouchScale, ease);
+                    }
+                    else if (t < 0.75f)
+                    {
+                        float u = (t - 0.15f) / 0.60f;
+                        float arc = Mathf.Sin(u * Mathf.PI);
+                        hopY += arc * 0.42f;
+
+                        float spinU = u * u * (3f - 2f * u);
+                        float spinYaw = spinU * 360f * spinDir;
+                        float tiltDeg = arc * 8f * spinDir;
+                        tauntRot = Quaternion.Euler(0f, spinYaw, tiltDeg);
+
+                        if (u < 0.5f)
+                        {
+                            float s = u / 0.5f;
+                            float ease = s * s * (3f - 2f * s);
+                            tauntScale = Vector3.Lerp(crouchScale, stretchScale, ease);
+                        }
+                        else
+                        {
+                            float s = (u - 0.5f) / 0.5f;
+                            float ease = s * s * (3f - 2f * s);
+                            tauntScale = Vector3.Lerp(stretchScale, landScale, ease);
+                        }
+                    }
+                    else
+                    {
+                        float u = (t - 0.75f) / 0.25f;
+                        float elastic = 1f - Mathf.Exp(-6.5f * u) * Mathf.Cos(u * Mathf.PI * 1.5f);
+                        tauntScale = Vector3.LerpUnclamped(landScale, Vector3.one, elastic);
+                    }
+
+                    targetLocalScale = Vector3.Scale(targetLocalScale, tauntScale);
+                }
+
+                if (hasActiveMiragePop)
+                {
+                    // Elastic Mirage arrival pop: 0.40 -> 1.12 -> 1.00 over 0.28s.
+                    float popT = Mathf.Clamp01(1f - (state.MiragePopTimer / MirageArrivalPopDuration));
+                    float popScale;
+                    if (popT < 0.62f)
+                    {
+                        float u = popT / 0.62f;
+                        float easeOut = 1f - (1f - u) * (1f - u);
+                        popScale = Mathf.Lerp(0.40f, 1.12f, easeOut);
+                    }
+                    else
+                    {
+                        float u = (popT - 0.62f) / 0.38f;
+                        float ease = u * u * (3f - 2f * u);
+                        popScale = Mathf.Lerp(1.12f, 1.00f, ease);
+                    }
+
+                    targetLocalScale *= popScale;
                 }
 
                 holderTf.localPosition = new Vector3(0f, hopY, 0f);
-                holderTf.localRotation = Quaternion.Slerp(holderTf.localRotation, targetLocalRot, Mathf.Clamp01(safeDt * 14f));
+                holderTf.localRotation = hasActiveBounce
+                    ? (targetLocalRot * tauntRot)
+                    : Quaternion.Slerp(holderTf.localRotation, targetLocalRot, Mathf.Clamp01(safeDt * 14f));
                 holderTf.localScale = targetLocalScale;
 
                 if (wisplightActive && !isLocked && !isPetrified && planarSpeed > 3.5f && now >= state.NextWispSparkTime)
@@ -823,6 +1102,29 @@ namespace ValheimPropHunt.Disguise
             }
 
             SharedTickPlayers.Clear();
+        }
+
+        private static void RestoreVisualHolderLocalTransform(Transform holderTf)
+        {
+            if (holderTf == null)
+            {
+                return;
+            }
+
+            if (holderTf.localPosition != Vector3.zero)
+            {
+                holderTf.localPosition = Vector3.zero;
+            }
+
+            if (holderTf.localRotation != Quaternion.identity)
+            {
+                holderTf.localRotation = Quaternion.identity;
+            }
+
+            if (holderTf.localScale != Vector3.one)
+            {
+                holderTf.localScale = Vector3.one;
+            }
         }
 
         private static void ApplyPetrifiedVisualOnNewHolder(Player player, DisguiseVisualState state)

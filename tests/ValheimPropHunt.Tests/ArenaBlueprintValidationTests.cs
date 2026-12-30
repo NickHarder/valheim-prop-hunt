@@ -22,7 +22,8 @@ namespace ValheimPropHunt.Tests
             "DvergrDockyard.blueprint",
             "AshlandsCitadel.blueprint",
             "MistlandsLibrary.blueprint",
-            "SunkenCryptCourtyard.blueprint"
+            "SunkenCryptCourtyard.blueprint",
+            "DeepNorthMeadhall.blueprint"
         };
 
         /// <summary>
@@ -174,6 +175,8 @@ namespace ValheimPropHunt.Tests
             "woodiron_pole",
             "woodiron_beam_26",
             "woodiron_beam_45",
+            "piece_icecube",
+            "piece_groundtorch_blue",
 
             // Verified Valheim 1.0 Spatial Taunt SFX Prefabs
             "sfx_greydwarf_idle",
@@ -616,6 +619,7 @@ namespace ValheimPropHunt.Tests
         [InlineData("AshlandsCitadel.blueprint")]
         [InlineData("MistlandsLibrary.blueprint")]
         [InlineData("SunkenCryptCourtyard.blueprint")]
+        [InlineData("DeepNorthMeadhall.blueprint")]
         public void BuiltInArenaBlueprint_PassesAllGeometryPrefabDiversityAndAntiEscapeInvariants(string fileName)
         {
             string bpPath = GetArenaBlueprintPath(fileName);
@@ -872,9 +876,9 @@ namespace ValheimPropHunt.Tests
         }
 
         [Fact]
-        public void CompiledModAssembly_EmbedsAllEightDefaultArenaBlueprints()
+        public void CompiledModAssembly_EmbedsAllNineDefaultArenaBlueprints()
         {
-            Assert.Equal(8, BuiltInArenaFiles.Length);
+            Assert.Equal(9, BuiltInArenaFiles.Length);
 
             string modPath = LocateCompiledModAssembly();
             using var modAssembly = AssemblyDefinition.ReadAssembly(modPath, new ReaderParameters { ReadSymbols = false });

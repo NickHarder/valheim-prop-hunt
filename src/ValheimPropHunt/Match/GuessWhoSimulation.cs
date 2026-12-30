@@ -70,7 +70,32 @@ namespace ValheimPropHunt.Match
         InspectTask = 4,
         SocialChat = 5,
         JogBurst = 6,
-        Hop = 7
+        Hop = 7,
+        SitBench = 8,
+        HammerWork = 9,
+        WarmHearth = 10
+    }
+
+    public enum GuessWhoPoiKind : byte
+    {
+        None = 0,
+        Bench = 1,
+        Workbench = 2,
+        Hearth = 3
+    }
+
+    public readonly struct GuessWhoPoiNode
+    {
+        public readonly GuessWhoPoiKind Kind;
+        public readonly GuessWhoVec3 Position;
+        public readonly float FacingYawDeg;
+
+        public GuessWhoPoiNode(GuessWhoPoiKind kind, GuessWhoVec3 position, float facingYawDeg)
+        {
+            Kind = kind;
+            Position = position;
+            FacingYawDeg = facingYawDeg;
+        }
     }
 
     public sealed class GuessWhoNpcState
@@ -97,6 +122,8 @@ namespace ValheimPropHunt.Match
         internal float RedirectCooldownUntil;
         internal float SocialCooldownUntil;
         internal float SuspicionClearUntil;
+        internal float AmbientPoiCooldownUntil;
+        internal int TargetAmbientPoiIndex = -1;
         internal byte SocialPartnerId;
     }
 
@@ -132,6 +159,12 @@ namespace ValheimPropHunt.Match
         private const float EmoteMaxSec = 3.2f;
         private const float InspectTaskMinSec = 2.5f;
         private const float InspectTaskMaxSec = 4.5f;
+        private const float SitBenchMinSec = 6.0f;
+        private const float SitBenchMaxSec = 13.0f;
+        private const float HammerWorkMinSec = 4.5f;
+        private const float HammerWorkMaxSec = 8.5f;
+        private const float WarmHearthMinSec = 5.5f;
+        private const float WarmHearthMaxSec = 11.0f;
         private const float SocialChatMinSec = 4.0f;
         private const float SocialChatMaxSec = 7.0f;
         private const float SocialClusterRangeMeters = 2.4f;
@@ -150,6 +183,7 @@ namespace ValheimPropHunt.Match
         private readonly List<GuessWhoNpcState> _npcs = new List<GuessWhoNpcState>(MaxNpcCount);
         private readonly List<GuessWhoVec3> _waypoints = new List<GuessWhoVec3>(64);
         private readonly List<GuessWhoVec3> _taskPoiPositions = new List<GuessWhoVec3>(16);
+        private readonly List<GuessWhoPoiNode> _ambientPois = new List<GuessWhoPoiNode>(48);
         private readonly Dictionary<long, List<GuessWhoTaskNode>> _hiderTasks = new Dictionary<long, List<GuessWhoTaskNode>>();
         private readonly Dictionary<long, byte> _hiderVariants = new Dictionary<long, byte>();
         private readonly Dictionary<long, float> _hiderSwapReadyTime = new Dictionary<long, float>();
@@ -163,7 +197,25 @@ namespace ValheimPropHunt.Match
 
         public IReadOnlyList<GuessWhoNpcState> Npcs => _npcs;
         public IReadOnlyList<GuessWhoVec3> Waypoints => _waypoints;
+        public IReadOnlyList<GuessWhoPoiNode> AmbientPois => _ambientPois;
         public bool IsInitialized { get; private set; }
+
+        public void SetAmbientPois(IReadOnlyList<GuessWhoPoiNode> pois)
+        {
+            _ambientPois.Clear();
+            if (pois == null)
+            {
+                return;
+            }
+
+            for (int i = 0; i < pois.Count; i++)
+            {
+                if (pois[i].Kind != GuessWhoPoiKind.None)
+                {
+                    _ambientPois.Add(pois[i]);
+                }
+            }
+        }
 
         public void Initialize(
             IReadOnlyList<GuessWhoVec3> floorWaypoints,
@@ -343,6 +395,7 @@ namespace ValheimPropHunt.Match
                     npc.AnimState = GuessWhoNpcAnimState.Scatter;
                     npc.IsTurning = false;
                     npc.SocialPartnerId = 0;
+                    npc.TargetAmbientPoiIndex = -1;
 
                     if (!npc.HasScatterDir)
                     {
@@ -453,6 +506,7 @@ namespace ValheimPropHunt.Match
                             npc.CurrentSpeed = NormalStrollSpeed;
                             npc.AnimState = GuessWhoNpcAnimState.Walk;
                             npc.SocialPartnerId = 0;
+                            npc.TargetAmbientPoiIndex = -1;
                             if (nearestSeekerDistSq > stepAsideRadiusSq * 0.65f)
                             {
                                 npc.StepAsideCooldownUntil = nowTime + 0.65f;
@@ -521,8 +575,11 @@ namespace ValheimPropHunt.Match
                         npc.TargetWaypointIndex = PickDifferentWaypointIndex(-1);
                     }
 
+                    bool hasTargetAmbientPoi = npc.TargetAmbientPoiIndex >= 0 && npc.TargetAmbientPoiIndex < _ambientPois.Count;
+
                     // Human-like mid-path waypoint redirect (occasional spontaneous course change)
-                    if (npc.AnimState == GuessWhoNpcAnimState.Walk &&
+                    if (!hasTargetAmbientPoi &&
+                        npc.AnimState == GuessWhoNpcAnimState.Walk &&
                         nowTime >= npc.RedirectCooldownUntil &&
                         _rng.NextDouble() < 0.08 * safeDt)
                     {
@@ -538,7 +595,9 @@ namespace ValheimPropHunt.Match
                         npc.HopUntil = nowTime + HopDurationSec;
                     }
 
-                    GuessWhoVec3 target = _waypoints[npc.TargetWaypointIndex];
+                    GuessWhoVec3 target = hasTargetAmbientPoi
+                        ? _ambientPois[npc.TargetAmbientPoiIndex].Position
+                        : _waypoints[npc.TargetWaypointIndex];
                     float dx = target.X - npc.Position.X;
                     float dz = target.Z - npc.Position.Z;
                     float distSq = dx * dx + dz * dz;
@@ -548,7 +607,26 @@ namespace ValheimPropHunt.Match
                         npc.Position = new GuessWhoVec3(target.X, target.Y, target.Z);
                         npc.CurrentSpeed = 0f;
 
-                        // Fake Rune-Touch Task Inspecting when arriving near a task node (or 22% fallback)
+                        if (hasTargetAmbientPoi)
+                        {
+                            EnterAmbientPoiActivity(npc, _ambientPois[npc.TargetAmbientPoiIndex]);
+                            continue;
+                        }
+
+                        // Ambient POI interaction if arriving near a free bench / workbench / lit hearth
+                        if (_ambientPois.Count > 0 &&
+                            nowTime >= npc.AmbientPoiCooldownUntil &&
+                            TryFindNearestAvailableAmbientPoi(npc.Id, npc.Position, 2.8f, out int nearPoiIdx) &&
+                            _rng.NextDouble() < 0.55)
+                        {
+                            npc.TargetAmbientPoiIndex = nearPoiIdx;
+                            GuessWhoPoiNode nearPoi = _ambientPois[nearPoiIdx];
+                            npc.Position = nearPoi.Position;
+                            EnterAmbientPoiActivity(npc, nearPoi);
+                            continue;
+                        }
+
+                        // Fake Rune-Touch Task Inspecting when arriving near a task node (or 14% fallback)
                         if (TryFindNearestTaskPoi(npc.Position, 2.8f, out GuessWhoVec3 poiPos) && _rng.NextDouble() < 0.45)
                         {
                             npc.AnimState = GuessWhoNpcAnimState.InspectTask;
@@ -596,19 +674,35 @@ namespace ValheimPropHunt.Match
                     continue;
                 }
 
-                // 5. InspectTask (Fake Rune-Touch Task channeling 2.5-4.5s) -> Turning -> Walk
+                // 5. Ambient POI states (SitBench / HammerWork / WarmHearth) -> Turning -> Walk
+                if (npc.AnimState == GuessWhoNpcAnimState.SitBench ||
+                    npc.AnimState == GuessWhoNpcAnimState.HammerWork ||
+                    npc.AnimState == GuessWhoNpcAnimState.WarmHearth)
+                {
+                    npc.CurrentSpeed = 0f;
+                    npc.StateTimer -= safeDt;
+                    if (npc.StateTimer <= 0f)
+                    {
+                        npc.TargetAmbientPoiIndex = -1;
+                        npc.AmbientPoiCooldownUntil = nowTime + 9.0f;
+                        BeginTurnToNewWaypoint(npc, nowTime);
+                    }
+                    continue;
+                }
+
+                // 6. InspectTask (Fake Rune-Touch Task channeling 2.5-4.5s) -> Turning -> Walk
                 if (npc.AnimState == GuessWhoNpcAnimState.InspectTask)
                 {
                     npc.CurrentSpeed = 0f;
                     npc.StateTimer -= safeDt;
                     if (npc.StateTimer <= 0f)
                     {
-                        BeginTurnToNewWaypoint(npc);
+                        BeginTurnToNewWaypoint(npc, nowTime);
                     }
                     continue;
                 }
 
-                // 6. SocialChat (Paired 2-3 NPC conversation clusters) -> Turning -> Walk
+                // 7. SocialChat (Paired 2-3 NPC conversation clusters) -> Turning -> Walk
                 if (npc.AnimState == GuessWhoNpcAnimState.SocialChat)
                 {
                     npc.CurrentSpeed = 0f;
@@ -617,12 +711,12 @@ namespace ValheimPropHunt.Match
                     {
                         npc.SocialPartnerId = 0;
                         npc.SocialCooldownUntil = nowTime + 6.0f;
-                        BeginTurnToNewWaypoint(npc);
+                        BeginTurnToNewWaypoint(npc, nowTime);
                     }
                     continue;
                 }
 
-                // 7. PausingAtPoi (Idle) -> IdleEmote or Turning -> Walk
+                // 8. PausingAtPoi (Idle) -> IdleEmote or Turning -> Walk
                 if (npc.AnimState == GuessWhoNpcAnimState.Idle)
                 {
                     npc.CurrentSpeed = 0f;
@@ -632,25 +726,25 @@ namespace ValheimPropHunt.Match
                         if (_rng.NextDouble() < 0.55)
                         {
                             npc.AnimState = GuessWhoNpcAnimState.Emote;
-                            npc.EmoteVariant = (byte)_rng.Next(0, 3); // wave / toast / laugh
+                            npc.EmoteVariant = (byte)_rng.Next(0, 9);
                             npc.StateTimer = NextRange(EmoteMinSec, EmoteMaxSec);
                         }
                         else
                         {
-                            BeginTurnToNewWaypoint(npc);
+                            BeginTurnToNewWaypoint(npc, nowTime);
                         }
                     }
                     continue;
                 }
 
-                // 8. IdleEmote -> Turning -> Walk
+                // 9. IdleEmote -> Turning -> Walk
                 if (npc.AnimState == GuessWhoNpcAnimState.Emote)
                 {
                     npc.CurrentSpeed = 0f;
                     npc.StateTimer -= safeDt;
                     if (npc.StateTimer <= 0f)
                     {
-                        BeginTurnToNewWaypoint(npc);
+                        BeginTurnToNewWaypoint(npc, nowTime);
                     }
                 }
 
@@ -747,11 +841,15 @@ namespace ValheimPropHunt.Match
                 }
 
                 bool isScattering = npc.AnimState == GuessWhoNpcAnimState.Scatter;
+                bool isCalmAmbient = npc.AnimState == GuessWhoNpcAnimState.SocialChat ||
+                                     npc.AnimState == GuessWhoNpcAnimState.SitBench ||
+                                     npc.AnimState == GuessWhoNpcAnimState.HammerWork ||
+                                     npc.AnimState == GuessWhoNpcAnimState.WarmHearth;
                 float score = ComputeObservableSuspicionScore(
                     npc.Position,
                     npc.CurrentSpeed,
                     isScattering,
-                    isSocialCluster: npc.AnimState == GuessWhoNpcAnimState.SocialChat,
+                    isSocialCluster: isCalmAmbient,
                     excludeNpcId: npc.Id,
                     distSq: distSq,
                     visionRangeSq: visionRangeSq);
@@ -887,6 +985,7 @@ namespace ValheimPropHunt.Match
             nearest.VariantId = oldHiderVariant;
             nearest.IsTurning = false;
             nearest.HasScatterDir = false;
+            nearest.TargetAmbientPoiIndex = -1;
             if (nowTime >= nearest.ScatterUntil)
             {
                 nearest.TargetWaypointIndex = PickDifferentWaypointIndex(nearest.TargetWaypointIndex);
@@ -1085,6 +1184,7 @@ namespace ValheimPropHunt.Match
             _npcs.Clear();
             _waypoints.Clear();
             _taskPoiPositions.Clear();
+            _ambientPois.Clear();
             _hiderTasks.Clear();
             _hiderVariants.Clear();
             _hiderSwapReadyTime.Clear();
@@ -1310,10 +1410,145 @@ namespace ValheimPropHunt.Match
             return score;
         }
 
-        private void BeginTurnToNewWaypoint(GuessWhoNpcState npc)
+        private void EnterAmbientPoiActivity(GuessWhoNpcState npc, GuessWhoPoiNode poi)
         {
-            npc.TargetWaypointIndex = PickDifferentWaypointIndex(npc.TargetWaypointIndex);
-            npc.DesiredYawDeg = ComputeYawDeg(npc.Position, _waypoints[npc.TargetWaypointIndex]);
+            npc.YawDeg = NormalizeAngle(poi.FacingYawDeg);
+            npc.DesiredYawDeg = npc.YawDeg;
+            npc.IsTurning = false;
+            npc.CurrentSpeed = 0f;
+
+            switch (poi.Kind)
+            {
+                case GuessWhoPoiKind.Bench:
+                    npc.AnimState = GuessWhoNpcAnimState.SitBench;
+                    npc.StateTimer = NextRange(SitBenchMinSec, SitBenchMaxSec);
+                    break;
+                case GuessWhoPoiKind.Workbench:
+                    npc.AnimState = GuessWhoNpcAnimState.HammerWork;
+                    npc.StateTimer = NextRange(HammerWorkMinSec, HammerWorkMaxSec);
+                    break;
+                case GuessWhoPoiKind.Hearth:
+                    npc.AnimState = GuessWhoNpcAnimState.WarmHearth;
+                    npc.StateTimer = NextRange(WarmHearthMinSec, WarmHearthMaxSec);
+                    break;
+                default:
+                    npc.AnimState = GuessWhoNpcAnimState.Idle;
+                    npc.StateTimer = NextRange(PauseMinSec, PauseMaxSec);
+                    break;
+            }
+        }
+
+        private bool IsAmbientPoiOccupied(byte excludeNpcId, int poiIndex)
+        {
+            if (poiIndex < 0 || poiIndex >= _ambientPois.Count)
+            {
+                return true;
+            }
+
+            GuessWhoVec3 poiPos = _ambientPois[poiIndex].Position;
+            for (int i = 0; i < _npcs.Count; i++)
+            {
+                GuessWhoNpcState other = _npcs[i];
+                if (other.Id == excludeNpcId)
+                {
+                    continue;
+                }
+
+                if (other.TargetAmbientPoiIndex == poiIndex)
+                {
+                    return true;
+                }
+
+                if ((other.AnimState == GuessWhoNpcAnimState.SitBench ||
+                     other.AnimState == GuessWhoNpcAnimState.HammerWork ||
+                     other.AnimState == GuessWhoNpcAnimState.WarmHearth) &&
+                    other.Position.HorizontalDistanceSq(poiPos) <= 1.25f * 1.25f)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private bool TryFindNearestAvailableAmbientPoi(byte npcId, GuessWhoVec3 pos, float maxRange, out int poiIndex)
+        {
+            poiIndex = -1;
+            if (_ambientPois.Count == 0 || maxRange <= 0f)
+            {
+                return false;
+            }
+
+            float maxSq = maxRange * maxRange;
+            float bestSq = float.MaxValue;
+            for (int i = 0; i < _ambientPois.Count; i++)
+            {
+                GuessWhoPoiNode poi = _ambientPois[i];
+                if (Math.Abs(poi.Position.Y - pos.Y) > VerticalToleranceMeters)
+                {
+                    continue;
+                }
+
+                float dSq = poi.Position.HorizontalDistanceSq(pos);
+                if (dSq > maxSq || dSq >= bestSq)
+                {
+                    continue;
+                }
+
+                if (IsAmbientPoiOccupied(npcId, i))
+                {
+                    continue;
+                }
+
+                bestSq = dSq;
+                poiIndex = i;
+            }
+
+            return poiIndex >= 0;
+        }
+
+        private bool TryPickRandomAvailableAmbientPoi(byte npcId, out int poiIndex)
+        {
+            poiIndex = -1;
+            int count = _ambientPois.Count;
+            if (count == 0)
+            {
+                return false;
+            }
+
+            int start = _rng.Next(0, count);
+            for (int offset = 0; offset < count; offset++)
+            {
+                int idx = (start + offset) % count;
+                if (!IsAmbientPoiOccupied(npcId, idx))
+                {
+                    poiIndex = idx;
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private void BeginTurnToNewWaypoint(GuessWhoNpcState npc, float nowTime = 0f)
+        {
+            GuessWhoVec3 destination;
+            if (_ambientPois.Count > 0 &&
+                nowTime >= npc.AmbientPoiCooldownUntil &&
+                _rng.NextDouble() < 0.30 &&
+                TryPickRandomAvailableAmbientPoi(npc.Id, out int poiIdx))
+            {
+                npc.TargetAmbientPoiIndex = poiIdx;
+                destination = _ambientPois[poiIdx].Position;
+            }
+            else
+            {
+                npc.TargetAmbientPoiIndex = -1;
+                npc.TargetWaypointIndex = PickDifferentWaypointIndex(npc.TargetWaypointIndex);
+                destination = _waypoints[npc.TargetWaypointIndex];
+            }
+
+            npc.DesiredYawDeg = ComputeYawDeg(npc.Position, destination);
             if (Math.Abs(DeltaAngle(npc.YawDeg, npc.DesiredYawDeg)) <= 10.0f)
             {
                 npc.YawDeg = npc.DesiredYawDeg;

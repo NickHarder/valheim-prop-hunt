@@ -2940,6 +2940,21 @@ namespace ValheimPropHunt.Match
                 return;
             }
 
+            string propPrefabName = string.Empty;
+            int disguiseHash = hiderZdo != null ? hiderZdo.GetInt(PropHuntState.HashDisguiseHash, 0) : 0;
+            if (disguiseHash == 0 && decoyZdo != null)
+            {
+                disguiseHash = decoyZdo.GetPrefab();
+            }
+
+            if (disguiseHash != 0 &&
+                PropWhitelist.TryGetEntry(disguiseHash, out PropWhitelistEntry propEntry) &&
+                propEntry != null &&
+                !string.IsNullOrEmpty(propEntry.PrefabName))
+            {
+                propPrefabName = propEntry.PrefabName;
+            }
+
             var pkg = new ZPackage();
             pkg.Write(ModeEventMirageSwap);
             pkg.Write(hider.PlayerId);
@@ -2947,6 +2962,7 @@ namespace ValheimPropHunt.Match
             pkg.Write(decoyYaw);
             pkg.Write(hiderPos);
             pkg.Write(cooldownSec);
+            pkg.Write(propPrefabName);
             BroadcastRpc(_rpcModeEvent, pkg, HandleModeEventClient);
         }
 
@@ -7340,10 +7356,46 @@ namespace ValheimPropHunt.Match
                 float newPlayerYaw = pkg.ReadSingle();
                 Vector3 oldPlayerPos = pkg.ReadVector3();
                 float cooldownSec = pkg.GetPos() < pkg.Size() ? pkg.ReadSingle() : 18.0f;
-
-                SkyArenaManager.PlayMirageSwapEffect(oldPlayerPos, newPlayerPos);
+                string propPrefabName = pkg.GetPos() < pkg.Size() ? pkg.ReadString() : string.Empty;
 
                 Player mirageLocal = Player.m_localPlayer;
+                Player swappedPlayer = null;
+                List<Player> allMiragePlayers = Player.GetAllPlayers();
+                if (allMiragePlayers != null)
+                {
+                    for (int i = 0; i < allMiragePlayers.Count; i++)
+                    {
+                        Player cand = allMiragePlayers[i];
+                        if (cand != null && cand.GetPlayerID() == targetPlayerId)
+                        {
+                            swappedPlayer = cand;
+                            break;
+                        }
+                    }
+                }
+
+                if (swappedPlayer == null && mirageLocal != null && mirageLocal.GetPlayerID() == targetPlayerId)
+                {
+                    swappedPlayer = mirageLocal;
+                }
+
+                if (string.IsNullOrEmpty(propPrefabName) && swappedPlayer != null)
+                {
+                    int localDisguiseHash = PropHuntState.GetDisguiseHash(swappedPlayer);
+                    if (localDisguiseHash != 0 &&
+                        PropWhitelist.TryGetEntry(localDisguiseHash, out PropWhitelistEntry propEntry) &&
+                        propEntry != null &&
+                        !string.IsNullOrEmpty(propEntry.PrefabName))
+                    {
+                        propPrefabName = propEntry.PrefabName;
+                    }
+                }
+
+                SkyArenaManager.PlayMirageSwapEffect(
+                    oldPlayerPos,
+                    newPlayerPos,
+                    string.IsNullOrEmpty(propPrefabName) ? null : propPrefabName);
+
                 if (mirageLocal != null &&
                     mirageLocal.GetPlayerID() == targetPlayerId &&
                     PropHuntState.IsActiveHunt &&
@@ -7363,6 +7415,11 @@ namespace ValheimPropHunt.Match
                         0,
                         null,
                         false);
+                }
+
+                if (swappedPlayer != null)
+                {
+                    DisguiseVisualController.TriggerMirageArrivalPop(swappedPlayer);
                 }
 
                 return;
