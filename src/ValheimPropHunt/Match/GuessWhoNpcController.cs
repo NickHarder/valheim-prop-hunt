@@ -62,12 +62,24 @@ namespace ValheimPropHunt.Match
             public Transform CrystalTransform;
         }
 
+        private sealed class GroundedNpcNavState
+        {
+            public Vector3 PrevPosition;
+            public Vector3 StuckAnchorPos;
+            public float StuckWindowTimer;
+            public float UnwedgeUntilTime;
+            public float UnwedgeYawDeg;
+            public int UnwedgeAttemptCount;
+            public bool Initialized;
+        }
+
         private const float SyncIntervalSec = 0.10f; // 10 Hz compact crowd snapshots
         private const float TeleportSnapDistSq = 3.5f * 3.5f;
         private const float HammerSwingIntervalSec = 1.1f;
         private const float SawDustVfxLifetimeSec = 1.4f;
         private const float ClientPoiCacheRefreshSec = 1.5f;
         private const int FloorRayMask = ~((1 << 9) | (1 << 26));
+        private const int NpcObstacleWhiskerMask = (1 << 0) | (1 << 10) | (1 << 15);
         private static readonly int ShaderPropEmissionColor = Shader.PropertyToID("_EmissionColor");
         private static readonly int HashVfxSawDust = "vfx_SawDust".GetStableHashCode();
 
@@ -100,6 +112,8 @@ namespace ValheimPropHunt.Match
         private static readonly List<(long Id, GuessWhoVec3 Pos, float Speed)> ScratchSimHiderCandidates =
             new List<(long Id, GuessWhoVec3 Pos, float Speed)>(16);
         private static readonly Dictionary<byte, ClientNpcVisual> ClientNpcs = new Dictionary<byte, ClientNpcVisual>(GuessWhoSimulation.MaxNpcCount);
+        private static readonly Dictionary<byte, GroundedNpcNavState> GroundedNpcNavStates =
+            new Dictionary<byte, GroundedNpcNavState>(GuessWhoSimulation.MaxNpcCount);
         private static readonly HashSet<byte> ScratchSeenNpcIds = new HashSet<byte>();
         private static readonly List<byte> ScratchRemoveNpcIds = new List<byte>(GuessWhoSimulation.MaxNpcCount);
         private static readonly List<ClientTaskBeacon> ClientTaskBeacons = new List<ClientTaskBeacon>(8);
@@ -133,6 +147,7 @@ namespace ValheimPropHunt.Match
         public static Action<List<Vector3>> PopulateServerSeekerPositions;
 
         private static float _serverSyncAccum;
+        private static float _serverArenaRadius = 24f;
         private static float _beaconAnimPhase;
 
         private static Material[] _variantCloakMaterials;
@@ -263,6 +278,8 @@ namespace ValheimPropHunt.Match
                 }
             }
 
+            GroundedNpcNavStates.Clear();
+            _serverArenaRadius = Mathf.Max(8f, arenaRadius);
             ServerSim.Initialize(ScratchFloorWaypoints, effectiveNpcCount, hiderPlayerIds, effectiveTasksPerHider, seed);
             CollectServerAmbientPois(arenaCenter, arenaRadius);
             ServerSim.SetAmbientPois(ScratchAmbientPois);
@@ -297,19 +314,19 @@ namespace ValheimPropHunt.Match
                 }
             }
 
+            bool isGrounded = PropHuntState.ArenaOrigin.y < PropHuntState.SkyArenaMinAltitudeY;
+            if (isGrounded)
+            {
+                CaptureGroundedNpcPreTickPositions();
+            }
+
             ServerSim.Tick(dt, nowTime, ScratchSimSeekerPositions);
 
-            // On grounded/open-world terrain, continuously snap every villager NPC's Y to terrain/structures.
-            if (PropHuntState.ArenaOrigin.y < PropHuntState.SkyArenaMinAltitudeY)
+            // On grounded/open-world terrain, apply Bot AI 3.0 whisker avoidance, unwedge rotation,
+            // coastal water recovery, and dual-layer floorboard/terrain vertical snapping.
+            if (isGrounded)
             {
-                float fallbackY = PropHuntState.ArenaOrigin.y;
-                IReadOnlyList<GuessWhoNpcState> npcs = ServerSim.Npcs;
-                for (int i = 0; i < npcs.Count; i++)
-                {
-                    GuessWhoNpcState npc = npcs[i];
-                    Vector3 snapped = SnapToArenaFloor(ToUnityVec(npc.Position), fallbackY);
-                    npc.Position = new GuessWhoVec3(npc.Position.X, snapped.y, npc.Position.Z);
-                }
+                ApplyGroundedNpcNavigation(dt, nowTime);
             }
 
             _serverSyncAccum += dt;
@@ -445,6 +462,8 @@ namespace ValheimPropHunt.Match
         public static void ResetServer()
         {
             ServerSim.Reset();
+            GroundedNpcNavStates.Clear();
+            _serverArenaRadius = 24f;
             _serverSyncAccum = 0f;
             _reusableNpcSyncPkg.Clear();
             ScratchFloorWaypoints.Clear();
@@ -2004,22 +2023,302 @@ namespace ValheimPropHunt.Match
                    name.IndexOf("stakewall", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
+        private static void CaptureGroundedNpcPreTickPositions()
+        {
+            IReadOnlyList<GuessWhoNpcState> npcs = ServerSim.Npcs;
+            for (int i = 0; i < npcs.Count; i++)
+            {
+                GuessWhoNpcState npc = npcs[i];
+                Vector3 pos = ToUnityVec(npc.Position);
+                if (!GroundedNpcNavStates.TryGetValue(npc.Id, out GroundedNpcNavState nav))
+                {
+                    nav = new GroundedNpcNavState
+                    {
+                        PrevPosition = pos,
+                        StuckAnchorPos = pos,
+                        Initialized = true
+                    };
+                    GroundedNpcNavStates[npc.Id] = nav;
+                }
+                else
+                {
+                    nav.PrevPosition = pos;
+                    if (!nav.Initialized)
+                    {
+                        nav.StuckAnchorPos = pos;
+                        nav.Initialized = true;
+                    }
+                }
+            }
+        }
+
+        private static void ApplyGroundedNpcNavigation(float dt, float nowTime)
+        {
+            Vector3 arenaOrigin = PropHuntState.ArenaOrigin;
+            float maxArenaRadius = Mathf.Max(12f, _serverArenaRadius * 0.92f);
+            float maxArenaRadiusSq = maxArenaRadius * maxArenaRadius;
+            IReadOnlyList<GuessWhoNpcState> npcs = ServerSim.Npcs;
+
+            for (int i = 0; i < npcs.Count; i++)
+            {
+                GuessWhoNpcState npc = npcs[i];
+                Vector3 simPos = ToUnityVec(npc.Position);
+                if (!GroundedNpcNavStates.TryGetValue(npc.Id, out GroundedNpcNavState nav))
+                {
+                    nav = new GroundedNpcNavState
+                    {
+                        PrevPosition = simPos,
+                        StuckAnchorPos = simPos,
+                        Initialized = true
+                    };
+                    GroundedNpcNavStates[npc.Id] = nav;
+                }
+
+                Vector3 prevPos = nav.PrevPosition;
+                float dx = simPos.x - prevPos.x;
+                float dz = simPos.z - prevPos.z;
+                float moveDistSq = dx * dx + dz * dz;
+                bool isMoving = moveDistSq > 0.00001f;
+
+                Vector3 nextPos = simPos;
+                if (isMoving)
+                {
+                    float moveDist = Mathf.Sqrt(moveDistSq);
+                    float moveX = dx / moveDist;
+                    float moveZ = dz / moveDist;
+
+                    // 1. Stuck-unwedge rotation (1.1s window, < 0.35m displacement -> deterministic 80-115 deg turn)
+                    nav.StuckWindowTimer += dt;
+                    if (GroundedBotNavMath.ComputeUnwedgeHeading(
+                            npc.YawDeg,
+                            nav.StuckAnchorPos.x,
+                            nav.StuckAnchorPos.z,
+                            prevPos.x,
+                            prevPos.z,
+                            nav.StuckWindowTimer,
+                            isAttemptingMove: true,
+                            attemptSeed: npc.Id * 23 + nav.UnwedgeAttemptCount,
+                            out float unwedgeYaw,
+                            out bool resetWindow))
+                    {
+                        nav.UnwedgeAttemptCount++;
+                        nav.UnwedgeYawDeg = unwedgeYaw;
+                        nav.UnwedgeUntilTime = nowTime + GroundedBotNavMath.UnwedgeDurationSeconds;
+                    }
+
+                    if (resetWindow)
+                    {
+                        nav.StuckAnchorPos = prevPos;
+                        nav.StuckWindowTimer = 0f;
+                    }
+
+                    bool steered = false;
+                    if (nowTime < nav.UnwedgeUntilTime)
+                    {
+                        GroundedBotNavMath.YawToHorizontalDir(nav.UnwedgeYawDeg, out moveX, out moveZ);
+                        steered = true;
+                    }
+
+                    // 2. 3-Ray whisker obstacle avoidance (forward 1.5m, +/-35 deg)
+                    float preWhiskerX = moveX;
+                    float preWhiskerZ = moveZ;
+                    EvaluateNpcHorizontalWhiskers(prevPos, moveX, moveZ, npc.Id, out moveX, out moveZ);
+                    if (Mathf.Abs(moveX - preWhiskerX) > 0.02f || Mathf.Abs(moveZ - preWhiskerZ) > 0.02f)
+                    {
+                        steered = true;
+                    }
+
+                    // 3. Coastal/pond water recovery (< 29.8f -> clamp swim Y 29.6f + steer uphill toward dry arena center)
+                    if (GroundedBotNavMath.ComputeWaterRecoverySteer(
+                            prevPos.x,
+                            prevPos.y,
+                            prevPos.z,
+                            arenaOrigin.x,
+                            arenaOrigin.z,
+                            moveX,
+                            moveZ,
+                            out float waterClampedY,
+                            out moveX,
+                            out moveZ))
+                    {
+                        prevPos.y = waterClampedY;
+                        steered = true;
+                    }
+
+                    nextPos = new Vector3(
+                        prevPos.x + moveX * moveDist,
+                        prevPos.y,
+                        prevPos.z + moveZ * moveDist);
+
+                    Vector3 fromCenter = nextPos - arenaOrigin;
+                    fromCenter.y = 0f;
+                    if (fromCenter.sqrMagnitude > maxArenaRadiusSq)
+                    {
+                        fromCenter = fromCenter.normalized * maxArenaRadius;
+                        nextPos = new Vector3(arenaOrigin.x + fromCenter.x, nextPos.y, arenaOrigin.z + fromCenter.z);
+                    }
+
+                    if (steered)
+                    {
+                        float steeredYaw = Mathf.Atan2(moveX, moveZ) * Mathf.Rad2Deg;
+                        npc.YawDeg = Mathf.MoveTowardsAngle(npc.YawDeg, steeredYaw, 320f * dt);
+                    }
+                }
+                else
+                {
+                    GroundedBotNavMath.ComputeUnwedgeHeading(
+                        npc.YawDeg,
+                        nav.StuckAnchorPos.x,
+                        nav.StuckAnchorPos.z,
+                        prevPos.x,
+                        prevPos.z,
+                        nav.StuckWindowTimer,
+                        isAttemptingMove: false,
+                        attemptSeed: npc.Id,
+                        out _,
+                        out bool resetWindow);
+                    if (resetWindow)
+                    {
+                        nav.StuckAnchorPos = prevPos;
+                        nav.StuckWindowTimer = 0f;
+                    }
+
+                    if (GroundedBotNavMath.ComputeWaterRecoverySteer(
+                            prevPos.x,
+                            prevPos.y,
+                            prevPos.z,
+                            arenaOrigin.x,
+                            arenaOrigin.z,
+                            0f,
+                            1f,
+                            out float waterClampedY,
+                            out float rescueX,
+                            out float rescueZ))
+                    {
+                        float step = GuessWhoSimulation.NormalStrollSpeed * dt;
+                        nextPos = new Vector3(
+                            prevPos.x + rescueX * step,
+                            waterClampedY,
+                            prevPos.z + rescueZ * step);
+                        prevPos.y = waterClampedY;
+                    }
+                }
+
+                // 4. Dual-layer ground & stair snapping (structure floorboards/porch steps <= 1.4m + terrain)
+                bool hasGround = GroundedArenaLocator.TrySampleGroundHeight(nextPos, out float groundY);
+                float rayStartY = prevPos.y + GroundedBotNavMath.MaxStepUpMeters + 0.15f;
+                bool hasStructureHit = Physics.Raycast(
+                    new Vector3(nextPos.x, rayStartY, nextPos.z),
+                    Vector3.down,
+                    out RaycastHit floorHit,
+                    6.0f,
+                    FloorRayMask,
+                    QueryTriggerInteraction.Ignore);
+                float structureY = hasStructureHit ? floorHit.point.y : 0f;
+
+                float snappedY = GroundedBotNavMath.ComputeSmoothedVerticalSnap(
+                    prevPos.y,
+                    hasGround,
+                    groundY,
+                    hasStructureHit,
+                    structureY,
+                    arenaOrigin.y,
+                    dt);
+                if (snappedY < GroundedBotNavMath.WaterSubmergeThresholdY)
+                {
+                    snappedY = GroundedBotNavMath.SwimSurfaceClampY;
+                }
+
+                npc.Position = new GuessWhoVec3(nextPos.x, snappedY, nextPos.z);
+                nav.PrevPosition = new Vector3(nextPos.x, snappedY, nextPos.z);
+            }
+        }
+
+        private static void EvaluateNpcHorizontalWhiskers(
+            Vector3 currentPos,
+            float desiredDirX,
+            float desiredDirZ,
+            byte npcId,
+            out float steerX,
+            out float steerZ)
+        {
+            GroundedBotNavMath.NormalizeHorizontal(desiredDirX, desiredDirZ, out float fwdX, out float fwdZ);
+            GroundedBotNavMath.RotateHorizontal(fwdX, fwdZ, -GroundedBotNavMath.WhiskerAngleDegrees, out float leftX, out float leftZ);
+            GroundedBotNavMath.RotateHorizontal(fwdX, fwdZ, GroundedBotNavMath.WhiskerAngleDegrees, out float rightX, out float rightZ);
+
+            Vector3 rayOrigin = currentPos + Vector3.up * 0.85f;
+            float range = GroundedBotNavMath.WhiskerForwardRangeMeters;
+
+            bool fwdBlocked = Physics.Raycast(
+                rayOrigin,
+                new Vector3(fwdX, 0f, fwdZ),
+                out RaycastHit fwdHit,
+                range,
+                NpcObstacleWhiskerMask,
+                QueryTriggerInteraction.Ignore);
+            float fwdClear = fwdBlocked ? fwdHit.distance : range;
+
+            bool leftBlocked = Physics.Raycast(
+                rayOrigin,
+                new Vector3(leftX, 0f, leftZ),
+                out RaycastHit leftHit,
+                range,
+                NpcObstacleWhiskerMask,
+                QueryTriggerInteraction.Ignore);
+            float leftClear = leftBlocked ? leftHit.distance : range;
+
+            bool rightBlocked = Physics.Raycast(
+                rayOrigin,
+                new Vector3(rightX, 0f, rightZ),
+                out RaycastHit rightHit,
+                range,
+                NpcObstacleWhiskerMask,
+                QueryTriggerInteraction.Ignore);
+            float rightClear = rightBlocked ? rightHit.distance : range;
+
+            int preferTurnSign = (npcId % 2 == 0) ? 1 : -1;
+            GroundedBotNavMath.ComputeWhiskerSteerDirection(
+                fwdX,
+                fwdZ,
+                fwdBlocked,
+                fwdClear,
+                leftBlocked,
+                leftClear,
+                rightBlocked,
+                rightClear,
+                preferTurnSign,
+                out steerX,
+                out steerZ);
+        }
+
         private static Vector3 SnapToArenaFloor(Vector3 pos, float fallbackY)
         {
             if (fallbackY < PropHuntState.SkyArenaMinAltitudeY)
             {
                 bool hasGround = GroundedArenaLocator.TrySampleGroundHeight(pos, out float groundY);
                 float refY = hasGround ? groundY : fallbackY;
-                float rayStartY = Mathf.Max(pos.y, refY) + 15.0f;
-                if (Physics.Raycast(new Vector3(pos.x, rayStartY, pos.z), Vector3.down, out RaycastHit groundHit, 40.0f, FloorRayMask))
-                {
-                    if (groundHit.point.y >= refY - 2.0f && groundHit.point.y >= GroundedArenaLocator.BotWaterAvoidanceY)
-                    {
-                        return new Vector3(pos.x, groundHit.point.y, pos.z);
-                    }
-                }
+                float currentRefY = pos.y > -500f && Mathf.Abs(pos.y - refY) <= 4.0f ? pos.y : refY;
+                float rayStartY = currentRefY + GroundedBotNavMath.MaxStepUpMeters + 0.15f;
+                bool hasStructureHit = Physics.Raycast(
+                    new Vector3(pos.x, rayStartY, pos.z),
+                    Vector3.down,
+                    out RaycastHit groundHit,
+                    6.0f,
+                    FloorRayMask,
+                    QueryTriggerInteraction.Ignore);
+                float structureY = hasStructureHit ? groundHit.point.y : 0f;
 
-                float clampedY = Mathf.Max(refY, GroundedArenaLocator.BotWaterAvoidanceY);
+                float snappedY = GroundedBotNavMath.ComputeSmoothedVerticalSnap(
+                    currentRefY,
+                    hasGround,
+                    groundY,
+                    hasStructureHit,
+                    structureY,
+                    fallbackY,
+                    dt: 1.0f,
+                    maxStepRate: 0f);
+
+                float clampedY = Mathf.Max(snappedY, GroundedBotNavMath.SwimSurfaceClampY);
                 return new Vector3(pos.x, clampedY, pos.z);
             }
 

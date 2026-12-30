@@ -449,7 +449,7 @@ namespace ValheimPropHunt.Disguise
                 VikingOutfitPreset preset = VillagerPresets[clampedVariant];
                 ApplyOutfitPreset(rig.VisEquipment, preset);
                 rig.VisEquipment.UpdateVisuals();
-                ApplyWeaponStanceImmediate(rig, preset.RightItem);
+                ApplyWeaponStanceImmediate(rig, ResolveSafeVisItemName(preset.RightItem));
                 return true;
             }
 
@@ -543,6 +543,27 @@ namespace ValheimPropHunt.Disguise
             }
         }
 
+        public static string ResolveSafeVisItemName(string itemName, string fallbackItemName = "")
+        {
+            ObjectDB odb = ObjectDB.instance;
+            if (odb == null)
+            {
+                return string.Empty;
+            }
+
+            if (!string.IsNullOrEmpty(itemName) && odb.GetItemPrefab(itemName) != null)
+            {
+                return itemName;
+            }
+
+            if (!string.IsNullOrEmpty(fallbackItemName) && odb.GetItemPrefab(fallbackItemName) != null)
+            {
+                return fallbackItemName;
+            }
+
+            return string.Empty;
+        }
+
         public static bool SetRightHandItem(ClonedVikingVisual rig, string rightItemPrefab, int variant = 1)
         {
             if (rig == null || rig.Root == null || !rig.IsRealPlayerMesh || rig.VisEquipment == null || GUIManager.IsHeadless())
@@ -550,7 +571,7 @@ namespace ValheimPropHunt.Disguise
                 return false;
             }
 
-            string normalized = rightItemPrefab ?? string.Empty;
+            string normalized = ResolveSafeVisItemName(rightItemPrefab);
             if (string.Equals(rig.EquippedRightItem, normalized, StringComparison.Ordinal))
             {
                 return true;
@@ -825,7 +846,7 @@ namespace ValheimPropHunt.Disguise
                 }
 
                 Transform headBone = ResolveHeadBone(clone, animator);
-                string rightItem = preset.RightItem ?? string.Empty;
+                string rightItem = ResolveSafeVisItemName(preset.RightItem);
                 int initialStance = ResolveWeaponStance(rightItem);
 
                 var visual = new ClonedVikingVisual
@@ -1005,14 +1026,14 @@ namespace ValheimPropHunt.Disguise
             visEq.SetModel(preset.ModelIndex);
             visEq.SetSkinColor(preset.SkinColor);
             visEq.SetHairColor(preset.HairColor);
-            visEq.SetChestItem(HashOrZero(preset.ChestItem));
-            visEq.SetLegItem(HashOrZero(preset.LegItem));
-            visEq.SetHelmetItem(HashOrZero(preset.HelmetItem));
-            visEq.SetShoulderItem(HashOrZero(preset.ShoulderItem), preset.ShoulderVariant, 1);
-            visEq.SetBeardItem(HashOrZero(preset.BeardItem));
-            visEq.SetHairItem(HashOrZero(preset.HairItem));
-            visEq.SetRightItem(HashOrZero(preset.RightItem), 1);
-            visEq.SetLeftItem(HashOrZero(preset.LeftItem), preset.LeftVariant, 1);
+            visEq.SetChestItem(HashOrZero(ResolveSafeVisItemName(preset.ChestItem, "ArmorLeatherChest")));
+            visEq.SetLegItem(HashOrZero(ResolveSafeVisItemName(preset.LegItem, "ArmorLeatherLegs")));
+            visEq.SetHelmetItem(HashOrZero(ResolveSafeVisItemName(preset.HelmetItem)));
+            visEq.SetShoulderItem(HashOrZero(ResolveSafeVisItemName(preset.ShoulderItem)), preset.ShoulderVariant, 1);
+            visEq.SetBeardItem(HashOrZero(ResolveSafeVisItemName(preset.BeardItem)));
+            visEq.SetHairItem(HashOrZero(ResolveSafeVisItemName(preset.HairItem)));
+            visEq.SetRightItem(HashOrZero(ResolveSafeVisItemName(preset.RightItem)), 1);
+            visEq.SetLeftItem(HashOrZero(ResolveSafeVisItemName(preset.LeftItem)), preset.LeftVariant, 1);
         }
 
         private static int HashOrZero(string prefabName)

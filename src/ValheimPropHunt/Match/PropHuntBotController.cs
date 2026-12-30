@@ -32,6 +32,11 @@ namespace ValheimPropHunt.Match
             public float PortalWarpCooldownUntilTime;
             public Vector3 TauntInvestigatePos;
             public float TauntInvestigateUntil;
+            public Vector3 StuckAnchorPos;
+            public float StuckWindowTimer;
+            public float UnwedgeUntilTime;
+            public float UnwedgeYawDeg;
+            public int UnwedgeAttemptCount;
         }
 
         public sealed class BotHiderAgent
@@ -61,6 +66,11 @@ namespace ValheimPropHunt.Match
             public float GuessWhoWanderTimer;
             public float GuessWhoSwapCooldown;
             public float CurrentHorizSpeed;
+            public Vector3 StuckAnchorPos;
+            public float StuckWindowTimer;
+            public float UnwedgeUntilTime;
+            public float UnwedgeYawDeg;
+            public int UnwedgeAttemptCount;
         }
 
         public struct BotTargetInfo
@@ -114,6 +124,8 @@ namespace ValheimPropHunt.Match
         }
 
         private const int BotLosWallLayerMask = (1 << 0) | (1 << 10) | (1 << 11) | (1 << 15) | (1 << 20);
+        private const int BotObstacleWhiskerMask = (1 << 0) | (1 << 10) | (1 << 15);
+        private const int FloorRayMask = ~((1 << 9) | (1 << 26));
         private const float GuessWhoInnocentHitStunSec = 2.5f;
         private const float BotAnkleBiterRangeSq = 3.8f * 3.8f;
         private const float BotAnkleBiterCooldownSec = 14.0f;
@@ -316,7 +328,8 @@ namespace ValheimPropHunt.Match
                     SlowUntilTime = 0f,
                     StunUntilTime = 0f,
                     TauntInvestigatePos = Vector3.zero,
-                    TauntInvestigateUntil = 0f
+                    TauntInvestigateUntil = 0f,
+                    StuckAnchorPos = spawnPos
                 };
 
                 ServerBots.Add(agent);
@@ -403,7 +416,8 @@ namespace ValheimPropHunt.Match
                     AnkleBiterCooldown = 0f,
                     PortalWarpCooldown = 0f,
                     GuessWhoWanderTimer = 1.5f + (float)BotRng.NextDouble() * 2.5f,
-                    GuessWhoSwapCooldown = 4.0f
+                    GuessWhoSwapCooldown = 4.0f,
+                    StuckAnchorPos = spawnPos
                 });
             }
         }
@@ -502,7 +516,8 @@ namespace ValheimPropHunt.Match
                 HasSettled = false,
                 IsFleeing = true,
                 TauntCooldown = NextHiderBotTauntDelay(),
-                SmokeFleeCooldown = 2.0f
+                SmokeFleeCooldown = 2.0f,
+                StuckAnchorPos = startPos
             });
 
             return true;
@@ -530,7 +545,8 @@ namespace ValheimPropHunt.Match
                 SlowUntilTime = 0f,
                 StunUntilTime = 0f,
                 TauntInvestigatePos = Vector3.zero,
-                TauntInvestigateUntil = 0f
+                TauntInvestigateUntil = 0f,
+                StuckAnchorPos = startPos
             });
         }
 
@@ -617,7 +633,8 @@ namespace ValheimPropHunt.Match
                     HasSettled = false,
                     IsFleeing = false,
                     TauntCooldown = NextHiderBotTauntDelay(),
-                    SmokeFleeCooldown = 0f
+                    SmokeFleeCooldown = 0f,
+                    StuckAnchorPos = spawnPos
                 });
             }
         }
@@ -1634,30 +1651,35 @@ namespace ValheimPropHunt.Match
                     moveGoal = bot.TargetWaypoint;
                 }
 
-                // Steer & advance horizontally
+                // Steer & advance horizontally (Bot AI 3.0 grounded nav on grounded/open-world venues)
                 Vector3 delta = moveGoal - bot.Position;
                 delta.y = 0f;
                 float dist = delta.magnitude;
                 if (dist > 0.15f)
                 {
                     Vector3 dir = delta / dist;
-                    float desiredYaw = Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg;
-                    bot.Yaw = Mathf.MoveTowardsAngle(bot.Yaw, desiredYaw, 320f * dt);
-
                     float step = Mathf.Min(dist, effectiveSpeed * dt);
-                    Vector3 nextPos = bot.Position + dir * step;
-
-                    // Keep within sky arena perimeter
-                    Vector3 fromCenter = nextPos - arenaCenter;
-                    fromCenter.y = 0f;
-                    float maxDist = safeRadius * 0.88f;
-                    if (fromCenter.sqrMagnitude > maxDist * maxDist)
-                    {
-                        fromCenter = fromCenter.normalized * maxDist;
-                        nextPos = new Vector3(arenaCenter.x + fromCenter.x, nextPos.y, arenaCenter.z + fromCenter.z);
-                    }
-
-                    bot.Position = SnapToArenaFloor(nextPos, arenaCenter.y);
+                    AdvanceGroundedOrSkyAgent(
+                        bot.BotId,
+                        ref bot.Position,
+                        ref bot.Yaw,
+                        ref bot.StuckAnchorPos,
+                        ref bot.StuckWindowTimer,
+                        ref bot.UnwedgeUntilTime,
+                        ref bot.UnwedgeYawDeg,
+                        ref bot.UnwedgeAttemptCount,
+                        dir,
+                        step,
+                        arenaCenter,
+                        safeRadius,
+                        320f,
+                        dt,
+                        now);
+                }
+                else
+                {
+                    bot.StuckAnchorPos = bot.Position;
+                    bot.StuckWindowTimer = 0f;
                 }
 
                 // Execute periodic melee swing against nearby Guess Who NPC, Hider, AI Hider Bot, or Decoy
@@ -2366,25 +2388,36 @@ namespace ValheimPropHunt.Match
 
         private static Vector3 SnapToArenaFloor(Vector3 pos, float fallbackY)
         {
-            int floorMask = ~((1 << 9) | (1 << 26));
             if (fallbackY < PropHuntState.SkyArenaMinAltitudeY)
             {
                 bool hasGround = GroundedArenaLocator.TrySampleGroundHeight(pos, out float groundY);
                 float refY = hasGround ? groundY : fallbackY;
-                float rayStartY = Mathf.Max(pos.y, refY) + 15.0f;
-                if (Physics.Raycast(new Vector3(pos.x, rayStartY, pos.z), Vector3.down, out RaycastHit groundHit, 40.0f, floorMask))
-                {
-                    if (groundHit.point.y >= refY - 2.0f && groundHit.point.y >= GroundedArenaLocator.BotWaterAvoidanceY)
-                    {
-                        return new Vector3(pos.x, groundHit.point.y, pos.z);
-                    }
-                }
+                float currentRefY = pos.y > -500f && Mathf.Abs(pos.y - refY) <= 4.0f ? pos.y : refY;
+                float rayStartY = currentRefY + GroundedBotNavMath.MaxStepUpMeters + 0.15f;
+                bool hasStructureHit = Physics.Raycast(
+                    new Vector3(pos.x, rayStartY, pos.z),
+                    Vector3.down,
+                    out RaycastHit groundHit,
+                    6.0f,
+                    FloorRayMask,
+                    QueryTriggerInteraction.Ignore);
+                float structureY = hasStructureHit ? groundHit.point.y : 0f;
 
-                float clampedY = Mathf.Max(refY, GroundedArenaLocator.BotWaterAvoidanceY);
+                float snappedY = GroundedBotNavMath.ComputeSmoothedVerticalSnap(
+                    currentRefY,
+                    hasGround,
+                    groundY,
+                    hasStructureHit,
+                    structureY,
+                    fallbackY,
+                    dt: 1.0f,
+                    maxStepRate: 0f);
+
+                float clampedY = Mathf.Max(snappedY, GroundedBotNavMath.SwimSurfaceClampY);
                 return new Vector3(pos.x, clampedY, pos.z);
             }
 
-            if (Physics.Raycast(pos + Vector3.up * 2.5f, Vector3.down, out RaycastHit hit, 6.0f, floorMask))
+            if (Physics.Raycast(pos + Vector3.up * 2.5f, Vector3.down, out RaycastHit hit, 6.0f, FloorRayMask))
             {
                 if (hit.point.y >= fallbackY - 2.5f)
                 {
@@ -2393,6 +2426,208 @@ namespace ValheimPropHunt.Match
             }
 
             return new Vector3(pos.x, Mathf.Max(fallbackY, pos.y), pos.z);
+        }
+
+        private static void AdvanceGroundedOrSkyAgent(
+            int agentId,
+            ref Vector3 position,
+            ref float yaw,
+            ref Vector3 stuckAnchorPos,
+            ref float stuckWindowTimer,
+            ref float unwedgeUntilTime,
+            ref float unwedgeYawDeg,
+            ref int unwedgeAttemptCount,
+            Vector3 desiredDir,
+            float stepDist,
+            Vector3 arenaCenter,
+            float safeRadius,
+            float turnRateDegPerSec,
+            float dt,
+            float now)
+        {
+            bool isGrounded = arenaCenter.y < PropHuntState.SkyArenaMinAltitudeY;
+            float moveX = desiredDir.x;
+            float moveZ = desiredDir.z;
+
+            if (isGrounded)
+            {
+                if (stuckAnchorPos.sqrMagnitude < 0.0001f)
+                {
+                    stuckAnchorPos = position;
+                }
+
+                // 1. Stuck-unwedge rotation (1.1s window, < 0.35m displacement -> deterministic 80-115 deg turn)
+                stuckWindowTimer += dt;
+                if (GroundedBotNavMath.ComputeUnwedgeHeading(
+                        yaw,
+                        stuckAnchorPos.x,
+                        stuckAnchorPos.z,
+                        position.x,
+                        position.z,
+                        stuckWindowTimer,
+                        isAttemptingMove: true,
+                        attemptSeed: agentId * 17 + unwedgeAttemptCount,
+                        out float newUnwedgeYaw,
+                        out bool resetWindow))
+                {
+                    unwedgeAttemptCount++;
+                    unwedgeYawDeg = newUnwedgeYaw;
+                    unwedgeUntilTime = now + GroundedBotNavMath.UnwedgeDurationSeconds;
+                }
+
+                if (resetWindow)
+                {
+                    stuckAnchorPos = position;
+                    stuckWindowTimer = 0f;
+                }
+
+                if (now < unwedgeUntilTime)
+                {
+                    GroundedBotNavMath.YawToHorizontalDir(unwedgeYawDeg, out moveX, out moveZ);
+                }
+
+                // 2. 3-Ray whisker obstacle avoidance (forward 1.5m, +/-35 deg)
+                EvaluateHorizontalWhiskers(
+                    position,
+                    moveX,
+                    moveZ,
+                    agentId,
+                    out moveX,
+                    out moveZ);
+
+                // 3. Coastal/pond water recovery (< 29.8f -> clamp swim Y 29.6f + steer uphill toward dry arena center)
+                if (GroundedBotNavMath.ComputeWaterRecoverySteer(
+                        position.x,
+                        position.y,
+                        position.z,
+                        arenaCenter.x,
+                        arenaCenter.z,
+                        moveX,
+                        moveZ,
+                        out float waterClampedY,
+                        out moveX,
+                        out moveZ))
+                {
+                    position.y = waterClampedY;
+                }
+            }
+
+            float desiredYaw = Mathf.Atan2(moveX, moveZ) * Mathf.Rad2Deg;
+            yaw = Mathf.MoveTowardsAngle(yaw, desiredYaw, turnRateDegPerSec * dt);
+
+            Vector3 nextPos = new Vector3(
+                position.x + moveX * stepDist,
+                position.y,
+                position.z + moveZ * stepDist);
+
+            Vector3 fromCenter = nextPos - arenaCenter;
+            fromCenter.y = 0f;
+            float maxDist = safeRadius * 0.88f;
+            if (fromCenter.sqrMagnitude > maxDist * maxDist)
+            {
+                fromCenter = fromCenter.normalized * maxDist;
+                nextPos = new Vector3(arenaCenter.x + fromCenter.x, nextPos.y, arenaCenter.z + fromCenter.z);
+            }
+
+            if (isGrounded)
+            {
+                // 4. Dual-layer ground & stair snapping (structure floorboards/porch steps <= 1.4m + terrain)
+                float snappedY = SampleGroundedVerticalSnap(position.y, nextPos, arenaCenter.y, dt);
+                if (snappedY < GroundedBotNavMath.WaterSubmergeThresholdY)
+                {
+                    snappedY = GroundedBotNavMath.SwimSurfaceClampY;
+                }
+
+                position = new Vector3(nextPos.x, snappedY, nextPos.z);
+            }
+            else
+            {
+                position = SnapToArenaFloor(nextPos, arenaCenter.y);
+            }
+        }
+
+        private static void EvaluateHorizontalWhiskers(
+            Vector3 currentPos,
+            float desiredDirX,
+            float desiredDirZ,
+            int agentId,
+            out float steerX,
+            out float steerZ)
+        {
+            GroundedBotNavMath.NormalizeHorizontal(desiredDirX, desiredDirZ, out float fwdX, out float fwdZ);
+            GroundedBotNavMath.RotateHorizontal(fwdX, fwdZ, -GroundedBotNavMath.WhiskerAngleDegrees, out float leftX, out float leftZ);
+            GroundedBotNavMath.RotateHorizontal(fwdX, fwdZ, GroundedBotNavMath.WhiskerAngleDegrees, out float rightX, out float rightZ);
+
+            Vector3 rayOrigin = currentPos + Vector3.up * 0.85f;
+            float range = GroundedBotNavMath.WhiskerForwardRangeMeters;
+
+            bool fwdBlocked = Physics.Raycast(
+                rayOrigin,
+                new Vector3(fwdX, 0f, fwdZ),
+                out RaycastHit fwdHit,
+                range,
+                BotObstacleWhiskerMask,
+                QueryTriggerInteraction.Ignore);
+            float fwdClear = fwdBlocked ? fwdHit.distance : range;
+
+            bool leftBlocked = Physics.Raycast(
+                rayOrigin,
+                new Vector3(leftX, 0f, leftZ),
+                out RaycastHit leftHit,
+                range,
+                BotObstacleWhiskerMask,
+                QueryTriggerInteraction.Ignore);
+            float leftClear = leftBlocked ? leftHit.distance : range;
+
+            bool rightBlocked = Physics.Raycast(
+                rayOrigin,
+                new Vector3(rightX, 0f, rightZ),
+                out RaycastHit rightHit,
+                range,
+                BotObstacleWhiskerMask,
+                QueryTriggerInteraction.Ignore);
+            float rightClear = rightBlocked ? rightHit.distance : range;
+
+            int preferTurnSign = (agentId % 2 == 0) ? 1 : -1;
+            GroundedBotNavMath.ComputeWhiskerSteerDirection(
+                fwdX,
+                fwdZ,
+                fwdBlocked,
+                fwdClear,
+                leftBlocked,
+                leftClear,
+                rightBlocked,
+                rightClear,
+                preferTurnSign,
+                out steerX,
+                out steerZ);
+        }
+
+        private static float SampleGroundedVerticalSnap(
+            float currentY,
+            Vector3 probePos,
+            float fallbackY,
+            float dt)
+        {
+            bool hasGround = GroundedArenaLocator.TrySampleGroundHeight(probePos, out float groundY);
+            float rayStartY = currentY + GroundedBotNavMath.MaxStepUpMeters + 0.15f;
+            bool hasStructureHit = Physics.Raycast(
+                new Vector3(probePos.x, rayStartY, probePos.z),
+                Vector3.down,
+                out RaycastHit hit,
+                6.0f,
+                FloorRayMask,
+                QueryTriggerInteraction.Ignore);
+            float structureY = hasStructureHit ? hit.point.y : 0f;
+
+            return GroundedBotNavMath.ComputeSmoothedVerticalSnap(
+                currentY,
+                hasGround,
+                groundY,
+                hasStructureHit,
+                structureY,
+                fallbackY,
+                dt);
         }
 
         private static float HorizontalDistSq(Vector3 a, Vector3 b)
@@ -2667,26 +2902,29 @@ namespace ValheimPropHunt.Match
                 bot.HasSettled = true;
                 bot.IsFleeing = false;
                 bot.Yaw = Mathf.Repeat(Mathf.Round(bot.Yaw / 90f) * 90f, 360f);
+                bot.StuckAnchorPos = bot.Position;
+                bot.StuckWindowTimer = 0f;
                 return;
             }
 
             Vector3 dir = delta / dist;
-            float desiredYaw = Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg;
-            bot.Yaw = Mathf.MoveTowardsAngle(bot.Yaw, desiredYaw, 360f * dt);
-
             float step = Mathf.Min(dist, speed * dt);
-            Vector3 nextPos = bot.Position + dir * step;
-
-            Vector3 fromCenter = nextPos - arenaCenter;
-            fromCenter.y = 0f;
-            float maxDist = safeRadius * 0.88f;
-            if (fromCenter.sqrMagnitude > maxDist * maxDist)
-            {
-                fromCenter = fromCenter.normalized * maxDist;
-                nextPos = new Vector3(arenaCenter.x + fromCenter.x, nextPos.y, arenaCenter.z + fromCenter.z);
-            }
-
-            bot.Position = SnapToArenaFloor(nextPos, arenaCenter.y);
+            AdvanceGroundedOrSkyAgent(
+                bot.BotId + 100,
+                ref bot.Position,
+                ref bot.Yaw,
+                ref bot.StuckAnchorPos,
+                ref bot.StuckWindowTimer,
+                ref bot.UnwedgeUntilTime,
+                ref bot.UnwedgeYawDeg,
+                ref bot.UnwedgeAttemptCount,
+                dir,
+                step,
+                arenaCenter,
+                safeRadius,
+                360f,
+                dt,
+                Time.unscaledTime);
         }
 
         private static void TriggerHiderBotSmokeFlee(
