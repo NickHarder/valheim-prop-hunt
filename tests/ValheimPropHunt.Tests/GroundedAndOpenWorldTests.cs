@@ -536,6 +536,7 @@ namespace ValheimPropHunt.Tests
             Assert.NotNull(locatorType!.Methods.FirstOrDefault(m => m.Name == "TryScoutBiomeSite"));
             Assert.NotNull(locatorType.Methods.FirstOrDefault(m => m.Name == "HideOverlappingWorldFoliage"));
             Assert.NotNull(locatorType.Methods.FirstOrDefault(m => m.Name == "RestoreHiddenWorldFoliage"));
+            Assert.NotNull(locatorType.Methods.FirstOrDefault(m => m.Name == "ShouldSnapOutdoorPropToTerrain"));
 
             // 3. ArenaDamagePatches includes Pickable.Interact protection
             TypeDefinition? damageType = modAssembly.MainModule.GetType("ValheimPropHunt.Combat.ArenaDamagePatches");
@@ -665,13 +666,125 @@ namespace ValheimPropHunt.Tests
         [InlineData("shrub_2(Clone)", true)]
         [InlineData("stubbe(Clone)", true)]
         [InlineData("Beech_Sapling(Clone)", true)]
+        [InlineData("Birch_Sapling(Clone)", true)]
+        [InlineData("Beech_small1(Clone)", true)]
+        [InlineData("FirTree_small(Clone)", true)]
+        [InlineData("PineTree_01(Clone)", true)]
+        [InlineData("Oak1(Clone)", true)]
+        [InlineData("Pickable_Branch(Clone)", true)]
         [InlineData("piece_chair(Clone)", false)]
         [InlineData("guard_stone(Clone)", false)]
+        [InlineData("portal_wood(Clone)", false)]
+        [InlineData("ward_stone(Clone)", false)]
         public void GroundedArenaLocator_IsShrubOrBushDestructibleName_MatchesWorldFoliageAndSkipsPieces(
             string name,
             bool expected)
         {
             Assert.Equal(expected, GroundedArenaLocator.IsShrubOrBushDestructibleName(name));
+        }
+
+        [Theory]
+        [InlineData("piece_chest_barrel", 0.0f)]
+        [InlineData("wood_stack", 0.0f)]
+        [InlineData("stone_pile", 0.25f)]
+        [InlineData("piece_chair", 0.60f)]
+        [InlineData("fire_pit", 0.0f)]
+        [InlineData("dvergrprops_crate", 0.45f)]
+        public void GroundedArenaLocator_ShouldSnapOutdoorPropToTerrain_SnapsOutdoorYardPropsAtOrBelowThreshold(
+            string prefabName,
+            float localY)
+        {
+            var distantFloors = new List<(float X, float Z)>
+            {
+                (0.0f, 0.0f),
+                (-8.0f, -8.0f)
+            };
+
+            Assert.True(GroundedArenaLocator.ShouldSnapOutdoorPropToTerrain(
+                prefabName, localY, localX: 12.0f, localZ: 12.0f, floorTileXZ: distantFloors));
+            Assert.True(GroundedArenaLocator.ShouldSnapOutdoorPropToTerrain(
+                prefabName, localY, localX: 0.0f, localZ: 0.0f, floorTileXZ: Array.Empty<(float X, float Z)>()));
+            Assert.True(GroundedArenaLocator.ShouldSnapOutdoorPropToTerrain(
+                prefabName, localY, localX: 0.0f, localZ: 0.0f, floorTileXZ: null!));
+        }
+
+        [Theory]
+        [InlineData(0.61f)]
+        [InlineData(1.2f)]
+        [InlineData(3.0f)]
+        [InlineData(float.NaN)]
+        [InlineData(float.PositiveInfinity)]
+        [InlineData(float.NegativeInfinity)]
+        public void GroundedArenaLocator_ShouldSnapOutdoorPropToTerrain_RejectsPropsAboveHeightThresholdOrNonFiniteY(
+            float localY)
+        {
+            Assert.False(GroundedArenaLocator.ShouldSnapOutdoorPropToTerrain(
+                "piece_chest_barrel",
+                localY,
+                localX: 20.0f,
+                localZ: 20.0f,
+                floorTileXZ: Array.Empty<(float X, float Z)>()));
+        }
+
+        [Theory]
+        [InlineData("wood_floor")]
+        [InlineData("woodwall")]
+        [InlineData("wood_roof_45")]
+        [InlineData("wood_beam")]
+        [InlineData("wood_pole2")]
+        [InlineData("wood_stair")]
+        [InlineData("wood_door")]
+        [InlineData("wood_gate")]
+        [InlineData("stone_arch")]
+        [InlineData("stone_pillar")]
+        [InlineData("darkwood_window")]
+        [InlineData("hearth")]
+        [InlineData("stone_chimney")]
+        [InlineData("stone_foundation")]
+        [InlineData("roundlog_fence")]
+        [InlineData("wood_stakewall")]
+        [InlineData("wood_bridge")]
+        [InlineData("dock_plank")]
+        [InlineData("pier_post")]
+        [InlineData("WOOD_FLOOR")]
+        public void GroundedArenaLocator_ShouldSnapOutdoorPropToTerrain_RejectsAllStructuralPieceCategoriesEvenAtGroundLevel(
+            string structuralPrefab)
+        {
+            Assert.False(GroundedArenaLocator.ShouldSnapOutdoorPropToTerrain(
+                structuralPrefab,
+                localY: 0.0f,
+                localX: 50.0f,
+                localZ: 50.0f,
+                floorTileXZ: Array.Empty<(float X, float Z)>()));
+        }
+
+        [Fact]
+        public void GroundedArenaLocator_ShouldSnapOutdoorPropToTerrain_RespectsFloorSnapRadiusAndCustomRadius()
+        {
+            var singleTile = new List<(float X, float Z)> { (0.0f, 0.0f) };
+            var multiTiles = new List<(float X, float Z)> { (10.0f, 10.0f), (0.0f, 0.0f), (-10.0f, -10.0f) };
+
+            // Inside default 2.35f radius: (1.5, 1.5) -> dist ~2.12m <= 2.35m -> indoor, do NOT snap to terrain
+            Assert.False(GroundedArenaLocator.ShouldSnapOutdoorPropToTerrain(
+                "piece_chair", localY: 0.0f, localX: 1.5f, localZ: 1.5f, floorTileXZ: singleTile));
+            Assert.False(GroundedArenaLocator.ShouldSnapOutdoorPropToTerrain(
+                "piece_chair", localY: 0.0f, localX: 1.5f, localZ: 1.5f, floorTileXZ: multiTiles));
+            Assert.False(GroundedArenaLocator.ShouldSnapOutdoorPropToTerrain(
+                "piece_chest_barrel", localY: 0.0f, localX: 0.0f, localZ: 0.0f, floorTileXZ: singleTile));
+            Assert.False(GroundedArenaLocator.ShouldSnapOutdoorPropToTerrain(
+                "piece_chest_barrel", localY: 0.0f, localX: 2.35f, localZ: 0.0f, floorTileXZ: singleTile));
+
+            // Just outside default 2.35f radius: (2.4, 0.0) -> 2.4m > 2.35m -> outdoor, snap to terrain
+            Assert.True(GroundedArenaLocator.ShouldSnapOutdoorPropToTerrain(
+                "piece_chair", localY: 0.0f, localX: 2.4f, localZ: 0.0f, floorTileXZ: singleTile));
+
+            // Custom floorSnapRadius overrides default 2.35f
+            Assert.True(GroundedArenaLocator.ShouldSnapOutdoorPropToTerrain(
+                "wood_stack", localY: 0.0f, localX: 3.0f, localZ: 0.0f, floorTileXZ: singleTile));
+            Assert.False(GroundedArenaLocator.ShouldSnapOutdoorPropToTerrain(
+                "wood_stack", localY: 0.0f, localX: 3.0f, localZ: 0.0f, floorTileXZ: singleTile, floorSnapRadius: 3.5f));
+            Assert.True(GroundedArenaLocator.ShouldSnapOutdoorPropToTerrain(
+                "wood_stack", localY: 0.0f, localX: 1.5f, localZ: 0.0f, floorTileXZ: singleTile, floorSnapRadius: 1.0f));
         }
 
         // ------------------------------------------------------------------

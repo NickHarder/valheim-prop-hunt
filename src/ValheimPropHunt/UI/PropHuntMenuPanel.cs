@@ -106,18 +106,30 @@ namespace ValheimPropHunt.UI
         private static readonly int[] ChargeCountPresets = { 0, 1, 2, 3, 4, 5 };
         private static readonly int[] EchoCooldownPresets = { 0, 15, 20, 25, 30, 45, 60 };
 
-        private static readonly Color HeaderGoldColor = new Color(1.0f, 0.85f, 0.45f, 1f);
-        private static readonly Color SectionGoldColor = new Color(0.98f, 0.82f, 0.42f, 1f);
-        private static readonly Color SubtitleColor = new Color(0.88f, 0.86f, 0.78f, 1f);
-        private static readonly Color FooterColor = new Color(0.76f, 0.74f, 0.68f, 0.92f);
-        private static readonly Color DefaultButtonTextColor = Color.white;
-        private static readonly Color SelectedGoldTextColor = new Color(1.0f, 0.88f, 0.35f, 1f);
-        private static readonly Color DisabledButtonTextColor = new Color(0.58f, 0.58f, 0.58f, 0.78f);
-        private static readonly Color ActiveRuleTextColor = new Color(1.0f, 0.84f, 0.38f, 1f);
-        private static readonly Color EnabledToggleTextColor = new Color(0.62f, 0.95f, 0.56f, 1f);
-        private static readonly Color AdminNoteColor = new Color(0.95f, 0.76f, 0.48f, 0.95f);
-        private static readonly Color StepperBgColor = new Color(0.08f, 0.07f, 0.06f, 0.74f);
-        private static readonly Color ScrollBgColor = new Color(0.04f, 0.04f, 0.06f, 0.34f);
+        private static readonly Color WoodPanelBgColor = new Color(0.129f, 0.086f, 0.055f, 0.96f);
+        private static readonly Color CardDarkOakBgColor = new Color(0.173f, 0.118f, 0.075f, 0.92f);
+        private static readonly Color HammeredGoldColor = new Color(0.784f, 0.608f, 0.235f, 1.0f);
+        private static readonly Color HammeredGoldBorderColor = new Color(0.784f, 0.608f, 0.235f, 0.90f);
+        private static readonly Color HighlightGoldColor = new Color(1.0f, 0.851f, 0.490f, 1.0f);
+        private static readonly Color WarmParchmentColor = new Color(0.949f, 0.894f, 0.776f, 1.0f);
+
+        private static readonly Color ButtonOakNormalColor = new Color(0.173f, 0.118f, 0.075f, 0.94f);
+        private static readonly Color ButtonOakHighlightColor = new Color(0.282f, 0.196f, 0.110f, 0.98f);
+        private static readonly Color ButtonOakPressedColor = new Color(0.360f, 0.255f, 0.125f, 1.0f);
+        private static readonly Color ButtonOakDisabledColor = new Color(0.110f, 0.078f, 0.055f, 0.62f);
+
+        private static readonly Color HeaderGoldColor = HighlightGoldColor;
+        private static readonly Color SectionGoldColor = HammeredGoldColor;
+        private static readonly Color SubtitleColor = WarmParchmentColor;
+        private static readonly Color FooterColor = new Color(0.82f, 0.76f, 0.64f, 0.90f);
+        private static readonly Color DefaultButtonTextColor = WarmParchmentColor;
+        private static readonly Color SelectedGoldTextColor = HighlightGoldColor;
+        private static readonly Color DisabledButtonTextColor = new Color(0.56f, 0.50f, 0.42f, 0.76f);
+        private static readonly Color ActiveRuleTextColor = HighlightGoldColor;
+        private static readonly Color EnabledToggleTextColor = new Color(0.68f, 0.92f, 0.54f, 1f);
+        private static readonly Color AdminNoteColor = new Color(0.95f, 0.75f, 0.42f, 0.95f);
+        private static readonly Color StepperBgColor = CardDarkOakBgColor;
+        private static readonly Color ScrollBgColor = new Color(0.102f, 0.067f, 0.043f, 0.86f);
 
         public static event Action<int> OnLocalMapVoteSelected;
         public static event Action<string> OnLocalHostCommandRequested;
@@ -858,6 +870,16 @@ namespace ValheimPropHunt.UI
                 panelRt.anchoredPosition = Vector2.zero;
             }
 
+            // UI Skin B: Weathered Valheim Dark Oak main panel with Hammered Gold border
+            Image panelBgImg = _panelObj.GetComponent<Image>();
+            if (panelBgImg != null)
+            {
+                panelBgImg.sprite = null;
+                panelBgImg.type = Image.Type.Simple;
+                panelBgImg.color = WoodPanelBgColor;
+                ApplyHammeredGoldOutline(_panelObj, HammeredGoldColor, new Vector2(2f, -2f));
+            }
+
             // Header
             CreateMenuLabel(
                 "HeaderTitle",
@@ -892,6 +914,9 @@ namespace ValheimPropHunt.UI
                 12,
                 SubtitleColor,
                 TextAnchor.MiddleCenter);
+
+            // Hammered-gold decorative divider rule below header subtitle
+            CreateGoldDivider("HeaderDividerRule", _panelObj.transform, new Vector2(0f, 255f), 680f);
 
             // 3-Tab Switcher (always interactive)
             Button tab0Btn = CreateMenuButton(
@@ -1225,6 +1250,7 @@ namespace ValheimPropHunt.UI
             Image readinessImg = readinessBgGo.GetComponent<Image>();
             readinessImg.color = StepperBgColor;
             readinessImg.raycastTarget = false;
+            ApplyHammeredGoldOutline(readinessBgGo, new Color(0.784f, 0.608f, 0.235f, 0.68f), new Vector2(1.1f, -1.1f));
 
             _lobbyVenueReadinessText = CreateMenuLabel(
                 "LobbyLiveVenueReadinessText",
@@ -1397,6 +1423,7 @@ namespace ValheimPropHunt.UI
             Image scrollBg = scrollGo.GetComponent<Image>();
             scrollBg.color = ScrollBgColor;
             scrollBg.raycastTarget = true;
+            ApplyHammeredGoldOutline(scrollGo, new Color(0.784f, 0.608f, 0.235f, 0.72f), new Vector2(1.2f, -1.2f));
 
             ScrollRect scrollRect = scrollGo.GetComponent<ScrollRect>();
             scrollRect.horizontal = false;
@@ -2139,6 +2166,7 @@ namespace ValheimPropHunt.UI
             Image bgImg = bgGo.GetComponent<Image>();
             bgImg.color = StepperBgColor;
             bgImg.raycastTarget = false;
+            ApplyHammeredGoldOutline(bgGo, HammeredGoldBorderColor, new Vector2(1.2f, -1.2f));
 
             LabelRef valueLabel = CreateMenuLabel(
                 namePrefix + "_ValueLabel",
@@ -4496,6 +4524,7 @@ namespace ValheimPropHunt.UI
                 labelRef.UiText.resizeTextMaxSize = fontSize;
                 labelRef.UiText.alignment = TextAnchor.MiddleCenter;
                 labelRef.UiText.supportRichText = false;
+                labelRef.UiText.color = DefaultButtonTextColor;
             }
             else if (labelRef.TmpText != null)
             {
@@ -4505,15 +4534,83 @@ namespace ValheimPropHunt.UI
                 labelRef.TmpText.fontSizeMax = fontSize;
                 labelRef.TmpText.alignment = TextAlignmentOptions.Center;
                 labelRef.TmpText.richText = false;
+                labelRef.TmpText.color = DefaultButtonTextColor;
             }
 
             Button btn = go.GetComponent<Button>();
+            StyleWeatheredOakButton(go, btn);
             if (btn != null && onClick != null)
             {
                 btn.onClick.AddListener(() => onClick());
             }
 
             return btn;
+        }
+
+        private static void StyleWeatheredOakButton(GameObject buttonObj, Button btn)
+        {
+            if (buttonObj == null)
+            {
+                return;
+            }
+
+            Image bgImg = buttonObj.GetComponent<Image>();
+            if (bgImg != null)
+            {
+                bgImg.sprite = null;
+                bgImg.type = Image.Type.Simple;
+                bgImg.color = Color.white;
+            }
+
+            ApplyHammeredGoldOutline(buttonObj, HammeredGoldBorderColor, new Vector2(1.4f, -1.4f));
+
+            if (btn != null)
+            {
+                btn.transition = Selectable.Transition.ColorTint;
+                ColorBlock colors = btn.colors;
+                colors.normalColor = ButtonOakNormalColor;
+                colors.highlightedColor = ButtonOakHighlightColor;
+                colors.pressedColor = ButtonOakPressedColor;
+                colors.selectedColor = ButtonOakHighlightColor;
+                colors.disabledColor = ButtonOakDisabledColor;
+                colors.colorMultiplier = 1f;
+                colors.fadeDuration = 0.08f;
+                btn.colors = colors;
+            }
+        }
+
+        private static Outline ApplyHammeredGoldOutline(GameObject go, Color color, Vector2 distance)
+        {
+            if (go == null)
+            {
+                return null;
+            }
+
+            Outline outline = go.GetComponent<Outline>();
+            if (outline == null)
+            {
+                outline = go.AddComponent<Outline>();
+            }
+
+            outline.effectColor = color;
+            outline.effectDistance = distance;
+            return outline;
+        }
+
+        private static void CreateGoldDivider(string name, Transform parent, Vector2 position, float width)
+        {
+            var go = new GameObject(name, typeof(RectTransform), typeof(Image));
+            go.transform.SetParent(parent, false);
+            RectTransform rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0.5f, 0.5f);
+            rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.anchoredPosition = position;
+            rt.sizeDelta = new Vector2(width, 1.5f);
+
+            Image img = go.GetComponent<Image>();
+            img.color = new Color(0.784f, 0.608f, 0.235f, 0.65f);
+            img.raycastTarget = false;
         }
 
         private static Image AttachLeadingButtonIcon(

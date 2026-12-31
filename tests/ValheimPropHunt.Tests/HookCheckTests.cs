@@ -410,6 +410,42 @@ namespace ValheimPropHunt.Tests
                 string.Join("\n", violations));
         }
 
+        [Fact]
+        public void AllMethods_NeverCallGameObjectCreatePrimitive()
+        {
+            var (modPath, managedDir) = LocateArtifacts();
+            using var resolver = new ValheimAssemblyResolver(BuildResolverSearchDirs(modPath, managedDir));
+            var readerParams = new ReaderParameters { AssemblyResolver = resolver, ReadSymbols = false };
+            using var modAssembly = AssemblyDefinition.ReadAssembly(modPath, readerParams);
+
+            var violations = new List<string>();
+            foreach (TypeDefinition type in CollectAllTypes(modAssembly.MainModule))
+            {
+                foreach (MethodDefinition method in type.Methods)
+                {
+                    if (!method.HasBody)
+                    {
+                        continue;
+                    }
+
+                    foreach (Instruction instr in method.Body.Instructions)
+                    {
+                        if (instr.Operand is MethodReference mr &&
+                            string.Equals(mr.DeclaringType?.FullName, "UnityEngine.GameObject", StringComparison.Ordinal) &&
+                            string.Equals(mr.Name, "CreatePrimitive", StringComparison.Ordinal))
+                        {
+                            violations.Add($"{type.FullName}.{method.Name} IL_{instr.Offset:X4} -> {mr.FullName}");
+                        }
+                    }
+                }
+            }
+
+            Assert.True(
+                violations.Count == 0,
+                "UnityEngine.GameObject.CreatePrimitive must never be called in ValheimPropHunt.dll. Violations:\n" +
+                string.Join("\n", violations));
+        }
+
         private static bool CallsAuthoritativeServerGuard(MethodDefinition method, TypeDefinition stateMachineType, int depth)
         {
             foreach (MethodDefinition bodyMethod in CollectHandlerBodies(method, stateMachineType))

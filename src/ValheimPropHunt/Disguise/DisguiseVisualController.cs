@@ -105,14 +105,24 @@ namespace ValheimPropHunt.Disguise
         private sealed class WispSparkFader : MonoBehaviour
         {
             private float _elapsed;
+            private Light _light;
+            private float _initialIntensity;
+
+            private void Awake()
+            {
+                _light = GetComponent<Light>();
+                _initialIntensity = _light != null ? _light.intensity : 0f;
+            }
 
             private void Update()
             {
                 _elapsed += Time.deltaTime;
-                transform.position += Vector3.up * (0.55f * Time.deltaTime);
-                float t = Mathf.Clamp01(_elapsed / WispSparkLifetimeSeconds);
-                float s = Mathf.Lerp(0.14f, 0.005f, t);
-                transform.localScale = new Vector3(s, s, s);
+                transform.position += Vector3.up * (0.45f * Time.deltaTime);
+                if (_light != null)
+                {
+                    float t = Mathf.Clamp01(_elapsed / WispSparkLifetimeSeconds);
+                    _light.intensity = Mathf.Lerp(_initialIntensity, 0f, t);
+                }
             }
         }
 
@@ -160,6 +170,7 @@ namespace ValheimPropHunt.Disguise
         private static MaterialPropertyBlock _petrifiedPropertyBlock;
         private static Material _sharedWispSparkMaterial;
         private static Material _sharedFootprintMaterial;
+        private static Mesh _sharedFootprintQuadMesh;
         private static readonly PooledFootprintDecal[] FootprintPool = new PooledFootprintDecal[MaxPooledFootprints];
         private static int _nextFootprintPoolIndex;
         private static int _activeFootprintCount;
@@ -1260,35 +1271,53 @@ namespace ValheimPropHunt.Disguise
 
         private static void SpawnWispSprintSpark(Vector3 worldPos)
         {
-            GameObject spark = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            if (spark == null)
-            {
-                return;
-            }
-
-            spark.name = "PH_WispSpark";
-            Collider col = spark.GetComponent<Collider>();
-            if (col != null)
-            {
-                col.enabled = false;
-                UnityEngine.Object.Destroy(col);
-            }
-
+            var spark = new GameObject("PH_WispSpark");
             spark.transform.position = worldPos;
-            spark.transform.localScale = new Vector3(0.14f, 0.14f, 0.14f);
 
-            Renderer r = spark.GetComponent<Renderer>();
-            if (r != null)
+            ParticleSystem ps = spark.AddComponent<ParticleSystem>();
+            ParticleSystem.MainModule main = ps.main;
+            main.duration = WispSparkLifetimeSeconds;
+            main.loop = false;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.28f, WispSparkLifetimeSeconds);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(0.20f, 0.60f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.10f, 0.18f);
+            main.startColor = new ParticleSystem.MinMaxGradient(
+                new Color(0.45f, 0.94f, 1.0f, 0.95f),
+                new Color(0.75f, 0.98f, 1.0f, 0.80f));
+            main.gravityModifier = -0.15f;
+            main.maxParticles = 4;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+
+            ParticleSystem.EmissionModule emission = ps.emission;
+            emission.enabled = true;
+            emission.rateOverTime = 0f;
+            emission.SetBursts(new[] { new ParticleSystem.Burst(0f, new ParticleSystem.MinMaxCurve(1f, 3f)) });
+
+            ParticleSystem.ShapeModule shape = ps.shape;
+            shape.enabled = true;
+            shape.shapeType = ParticleSystemShapeType.Sphere;
+            shape.radius = 0.08f;
+
+            ParticleSystemRenderer psRenderer = spark.GetComponent<ParticleSystemRenderer>();
+            if (psRenderer != null)
             {
-                r.shadowCastingMode = ShadowCastingMode.Off;
-                r.receiveShadows = false;
+                psRenderer.shadowCastingMode = ShadowCastingMode.Off;
+                psRenderer.receiveShadows = false;
                 Material mat = GetOrCreateWispSparkMaterial();
                 if (mat != null)
                 {
-                    r.sharedMaterial = mat;
+                    psRenderer.sharedMaterial = mat;
                 }
             }
 
+            Light pointLight = spark.AddComponent<Light>();
+            pointLight.type = LightType.Point;
+            pointLight.color = new Color(0.45f, 0.94f, 1.0f, 1.0f);
+            pointLight.range = 1.8f;
+            pointLight.intensity = 0.9f;
+            pointLight.shadows = LightShadows.None;
+
+            ps.Play();
             spark.AddComponent<WispSparkFader>();
             UnityEngine.Object.Destroy(spark, 0.5f);
         }
@@ -1300,7 +1329,7 @@ namespace ValheimPropHunt.Disguise
                 return _sharedWispSparkMaterial;
             }
 
-            Shader shader = Shader.Find("Standard") ?? Shader.Find("Sprites/Default");
+            Shader shader = Shader.Find("Sprites/Default") ?? Shader.Find("Standard");
             if (shader == null)
             {
                 return null;
@@ -1624,10 +1653,18 @@ namespace ValheimPropHunt.Disguise
                 }
 
                 decal.Active = false;
-                if (decal.Root != null && decal.Root.activeSelf)
+                if (decal.Root != null)
                 {
-                    decal.Root.SetActive(false);
+                    UnityEngine.Object.Destroy(decal.Root);
                 }
+
+                FootprintPool[i] = null;
+            }
+
+            if (_sharedFootprintQuadMesh != null)
+            {
+                UnityEngine.Object.Destroy(_sharedFootprintQuadMesh);
+                _sharedFootprintQuadMesh = null;
             }
 
             _activeFootprintCount = 0;
@@ -1927,30 +1964,17 @@ namespace ValheimPropHunt.Disguise
             PooledFootprintDecal decal = FootprintPool[slot];
             if (decal == null || decal.Root == null)
             {
-                GameObject quad = GameObject.CreatePrimitive(PrimitiveType.Quad);
-                if (quad == null)
-                {
-                    return;
-                }
+                var quad = new GameObject($"PH_FootprintDecal_{slot}");
+                MeshFilter mf = quad.AddComponent<MeshFilter>();
+                mf.sharedMesh = GetOrCreateFootprintQuadMesh();
 
-                quad.name = $"PH_FootprintDecal_{slot}";
-                Collider col = quad.GetComponent<Collider>();
-                if (col != null)
+                MeshRenderer rend = quad.AddComponent<MeshRenderer>();
+                rend.shadowCastingMode = ShadowCastingMode.Off;
+                rend.receiveShadows = false;
+                Material mat = GetOrCreateFootprintMaterial();
+                if (mat != null)
                 {
-                    col.enabled = false;
-                    UnityEngine.Object.Destroy(col);
-                }
-
-                Renderer rend = quad.GetComponent<Renderer>();
-                if (rend != null)
-                {
-                    rend.shadowCastingMode = ShadowCastingMode.Off;
-                    rend.receiveShadows = false;
-                    Material mat = GetOrCreateFootprintMaterial();
-                    if (mat != null)
-                    {
-                        rend.sharedMaterial = mat;
-                    }
+                    rend.sharedMaterial = mat;
                 }
 
                 decal = new PooledFootprintDecal
@@ -1987,6 +2011,45 @@ namespace ValheimPropHunt.Disguise
                 decal.Active = true;
                 _activeFootprintCount++;
             }
+        }
+
+        private static Mesh GetOrCreateFootprintQuadMesh()
+        {
+            if (_sharedFootprintQuadMesh != null)
+            {
+                return _sharedFootprintQuadMesh;
+            }
+
+            var mesh = new Mesh
+            {
+                name = "PH_FootprintQuadMesh",
+                hideFlags = HideFlags.HideAndDontSave
+            };
+            mesh.vertices = new[]
+            {
+                new Vector3(-0.5f, -0.5f, 0f),
+                new Vector3(0.5f, -0.5f, 0f),
+                new Vector3(-0.5f, 0.5f, 0f),
+                new Vector3(0.5f, 0.5f, 0f)
+            };
+            mesh.normals = new[]
+            {
+                Vector3.back,
+                Vector3.back,
+                Vector3.back,
+                Vector3.back
+            };
+            mesh.uv = new[]
+            {
+                new Vector2(0f, 0f),
+                new Vector2(1f, 0f),
+                new Vector2(0f, 1f),
+                new Vector2(1f, 1f)
+            };
+            mesh.triangles = new[] { 0, 2, 1, 2, 3, 1 };
+            mesh.RecalculateBounds();
+            _sharedFootprintQuadMesh = mesh;
+            return _sharedFootprintQuadMesh;
         }
 
         private static Material GetOrCreateFootprintMaterial()

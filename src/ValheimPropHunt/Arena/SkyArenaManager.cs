@@ -24,8 +24,6 @@ namespace ValheimPropHunt.Arena
         private const float OutOfBoundsDropY = 10f;
         private const int DefaultBuildPiecesPerFrame = 96;
         private const int OdinStormBeaconCount = 16;
-        private const float OdinStormPillarHeight = 14f;
-        private const float OdinStormPillarDiameter = 0.28f;
         private const float OdinStormPulseIntervalSeconds = 2.4f;
         private const string OdinStormPrimaryVfxPrefab = "vfx_odin_despawn";
         private const string OdinStormFallbackVfxPrefab = "fx_Lightning";
@@ -151,7 +149,7 @@ namespace ValheimPropHunt.Arena
 
         private static GameObject _stormRingRoot;
         private static readonly GameObject[] StormRingBeacons = new GameObject[OdinStormBeaconCount];
-        private static Material _stormPillarMaterial;
+        private static readonly Light[] StormRingLights = new Light[OdinStormBeaconCount];
         private static float _nextStormPulseTime;
         private static int _stormPulseIndex;
 
@@ -161,13 +159,13 @@ namespace ValheimPropHunt.Arena
         private static Color _prevFogColor;
         private static float _prevFogDensity;
         private static float _currentWisplightFogDensity = WisplightShroudDensity;
+        private static bool _wisplightEnvSaved;
+        private static string _prevWisplightForceEnv = string.Empty;
         private static GameObject _wisplightOrbsRoot;
-        private static Material _wisplightOrbMaterial;
         private static readonly List<GameObject> WisplightOrbPool = new List<GameObject>();
 
         private static readonly List<GameObject> ActiveRavenVisuals = new List<GameObject>();
-        private static Material _huginFeatherMaterial;
-        private static Material _muninFeatherMaterial;
+        private static Material _glowParticleMaterial;
 
         private static readonly float[] MirageGhostFractions = { 0.25f, 0.55f, 0.85f };
         private static readonly Color[] MirageGhostColors =
@@ -184,9 +182,6 @@ namespace ValheimPropHunt.Arena
 
         private static GameObject _gadgetVisualsRoot;
         private static GameObject _wardBellVisualRoot;
-        private static Material _portalFallbackMaterial;
-        private static Material _fermenterFallbackMaterial;
-        private static Material _wardBellFallbackMaterial;
 
         private const float RunicBoundaryLightRange = 7f;
         private const float RunicBoundaryLightIntensity = 1.4f;
@@ -195,7 +190,6 @@ namespace ValheimPropHunt.Arena
         private static GameObject _runicBoundaryRoot;
         private static readonly GameObject[] RunicBoundaryStones = new GameObject[GroundedArenaLocator.RunicBoundaryStoneCount];
         private static readonly bool[] RunicBoundaryStoneSnapped = new bool[GroundedArenaLocator.RunicBoundaryStoneCount];
-        private static Material _runicBoundaryFallbackMaterial;
         private static Vector3 _runicBoundaryOrigin;
         private static float _runicBoundaryRadius;
         private static bool _runicBoundaryActive;
@@ -553,10 +547,11 @@ namespace ValheimPropHunt.Arena
                 GroundedArenaLocator.HideOverlappingWorldFoliage(origin, footprint, HiddenWorldFoliage);
             }
 
+            List<Vector2> floorTileXZ = builtOnGround ? CollectFloorTileXZ(pieces) : null;
             int spawnedCount = 0;
             for (int i = 0; i < pieces.Count; i++)
             {
-                if (SpawnSingleArenaPiece(pieces[i], origin, _activeArenaInstanceId))
+                if (SpawnSingleArenaPiece(pieces[i], origin, _activeArenaInstanceId, builtOnGround, floorTileXZ))
                 {
                     spawnedCount++;
                 }
@@ -684,6 +679,7 @@ namespace ValheimPropHunt.Arena
                 GroundedArenaLocator.HideOverlappingWorldFoliage(origin, footprint, HiddenWorldFoliage);
             }
 
+            List<Vector2> floorTileXZ = builtOnGround ? CollectFloorTileXZ(pieces) : null;
             int batchSize = Math.Max(1, piecesPerFrame);
             int spawnedCount = 0;
 
@@ -694,7 +690,7 @@ namespace ValheimPropHunt.Arena
                     yield break;
                 }
 
-                if (SpawnSingleArenaPiece(pieces[i], origin, _activeArenaInstanceId))
+                if (SpawnSingleArenaPiece(pieces[i], origin, _activeArenaInstanceId, builtOnGround, floorTileXZ))
                 {
                     spawnedCount++;
                 }
@@ -1106,7 +1102,41 @@ namespace ValheimPropHunt.Arena
             return true;
         }
 
-        private static bool SpawnSingleArenaPiece(BlueprintPiece piece, Vector3 origin, int arenaInstanceId)
+        private static List<Vector2> CollectFloorTileXZ(IReadOnlyList<BlueprintPiece> pieces)
+        {
+            var floorTileXZ = new List<Vector2>();
+            if (pieces == null)
+            {
+                return floorTileXZ;
+            }
+
+            for (int i = 0; i < pieces.Count; i++)
+            {
+                BlueprintPiece p = pieces[i];
+                if (p == null || string.IsNullOrWhiteSpace(p.Prefab))
+                {
+                    continue;
+                }
+
+                if (BlueprintParser.IsFloorLikePrefab(p.Prefab) ||
+                    p.Prefab.IndexOf("floor", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    p.Prefab.IndexOf("foundation", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    p.Prefab.IndexOf("stair", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    p.Prefab.IndexOf("roof", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    floorTileXZ.Add(new Vector2(p.Position.X, p.Position.Z));
+                }
+            }
+
+            return floorTileXZ;
+        }
+
+        private static bool SpawnSingleArenaPiece(
+            BlueprintPiece piece,
+            Vector3 origin,
+            int arenaInstanceId,
+            bool builtOnGround = false,
+            IReadOnlyList<Vector2> floorTileXZ = null)
         {
             GameObject prefab = ZNetScene.instance.GetPrefab(piece.Prefab);
             if (prefab == null)
@@ -1115,8 +1145,23 @@ namespace ValheimPropHunt.Arena
                 return false;
             }
 
+            float worldX = origin.x + piece.Position.X;
+            float worldZ = origin.z + piece.Position.Z;
             float bottomPivotYOffset = GroundedArenaLocator.ComputeBottomPivotWallYOffset(piece.Prefab, piece.Position.Y);
-            Vector3 worldPos = origin + new Vector3(piece.Position.X, piece.Position.Y + bottomPivotYOffset, piece.Position.Z);
+            float worldY = origin.y + piece.Position.Y + bottomPivotYOffset;
+            if (builtOnGround &&
+                GroundedArenaLocator.ShouldSnapOutdoorPropToTerrain(
+                    piece.Prefab,
+                    piece.Position.Y,
+                    piece.Position.X,
+                    piece.Position.Z,
+                    floorTileXZ) &&
+                GroundedArenaLocator.TrySampleGroundHeight(new Vector3(worldX, origin.y, worldZ), out float localGroundY))
+            {
+                worldY = localGroundY + Mathf.Max(0f, piece.Position.Y) + bottomPivotYOffset;
+            }
+
+            Vector3 worldPos = new Vector3(worldX, worldY, worldZ);
             Quaternion worldRot = new Quaternion(piece.Rotation.X, piece.Rotation.Y, piece.Rotation.Z, piece.Rotation.W);
             if (worldRot.x == 0f && worldRot.y == 0f && worldRot.z == 0f && worldRot.w == 0f)
             {
@@ -1526,6 +1571,12 @@ namespace ValheimPropHunt.Arena
             ClearMirageGhostVisuals();
             ClearArenaGadgetVisuals();
             ClearOpenWorldRunicBoundaryVisual();
+            if (_glowParticleMaterial != null)
+            {
+                UnityEngine.Object.Destroy(_glowParticleMaterial);
+                _glowParticleMaterial = null;
+            }
+
             GroundedArenaLocator.RestoreHiddenWorldFoliage(HiddenWorldFoliage);
             _activeGroundedFootprint = default;
             _activeGroundedOrigin = Vector3.zero;
@@ -1556,13 +1607,6 @@ namespace ValheimPropHunt.Arena
 
             float time = Time.time;
             float angleOffset = time * 0.12f;
-            float pulse = 0.85f + 0.15f * Mathf.Sin(time * 3.2f);
-            float baseHalfHeight = OdinStormPillarHeight * 0.5f;
-
-            if (_stormPillarMaterial != null)
-            {
-                _stormPillarMaterial.color = new Color(0.18f, 0.78f, 1.00f, 0.55f + 0.25f * pulse);
-            }
 
             for (int i = 0; i < OdinStormBeaconCount; i++)
             {
@@ -1582,11 +1626,18 @@ namespace ValheimPropHunt.Arena
                     baseY = Mathf.Max(terrainY, GroundedArenaLocator.WaterAvoidanceY);
                 }
 
-                float y = baseY + baseHalfHeight;
+                Vector3 beaconPos = new Vector3(x, baseY, z);
+                beacon.transform.position = beaconPos;
+                beacon.transform.rotation = HorizontalLookRotation(beaconPos, center);
+                beacon.transform.localScale = Vector3.one;
 
-                beacon.transform.position = new Vector3(x, y, z);
-                float width = OdinStormPillarDiameter * (0.90f + 0.20f * Mathf.Sin(time * 4.0f + i * 0.7f));
-                beacon.transform.localScale = new Vector3(width, baseHalfHeight, width);
+                Light beaconLight = StormRingLights[i];
+                if (beaconLight != null)
+                {
+                    float pulse = 0.78f + 0.22f * Mathf.Sin(time * 3.4f + i * 0.65f);
+                    beaconLight.intensity = 1.85f * pulse;
+                }
+
                 if (!beacon.activeSelf)
                 {
                     beacon.SetActive(true);
@@ -1601,7 +1652,7 @@ namespace ValheimPropHunt.Arena
                 GameObject beacon = StormRingBeacons[idx];
                 if (beacon != null)
                 {
-                    Vector3 pulsePos = new Vector3(beacon.transform.position.x, center.y + 0.35f, beacon.transform.position.z);
+                    Vector3 pulsePos = new Vector3(beacon.transform.position.x, beacon.transform.position.y + 0.45f, beacon.transform.position.z);
                     SpawnOdinStormRingVfxPulse(pulsePos);
                 }
             }
@@ -1616,18 +1667,14 @@ namespace ValheimPropHunt.Arena
                     UnityEngine.Object.Destroy(StormRingBeacons[i]);
                     StormRingBeacons[i] = null;
                 }
+
+                StormRingLights[i] = null;
             }
 
             if (_stormRingRoot != null)
             {
                 UnityEngine.Object.Destroy(_stormRingRoot);
                 _stormRingRoot = null;
-            }
-
-            if (_stormPillarMaterial != null)
-            {
-                UnityEngine.Object.Destroy(_stormPillarMaterial);
-                _stormPillarMaterial = null;
             }
 
             _nextStormPulseTime = 0f;
@@ -1639,19 +1686,7 @@ namespace ValheimPropHunt.Arena
             if (_stormRingRoot == null)
             {
                 _stormRingRoot = new GameObject("PH_OdinStormRing");
-            }
-
-            if (_stormPillarMaterial == null)
-            {
-                Shader shader = Shader.Find("Sprites/Default")
-                                ?? Shader.Find("Unlit/Color")
-                                ?? Shader.Find("Standard")
-                                ?? Shader.Find("Hidden/Internal-Colored");
-                _stormPillarMaterial = shader != null ? new Material(shader) : null;
-                if (_stormPillarMaterial != null)
-                {
-                    _stormPillarMaterial.color = new Color(0.20f, 0.78f, 1.00f, 0.72f);
-                }
+                _stormRingRoot.hideFlags = HideFlags.HideAndDontSave;
             }
 
             for (int i = 0; i < OdinStormBeaconCount; i++)
@@ -1661,29 +1696,74 @@ namespace ValheimPropHunt.Arena
                     continue;
                 }
 
-                GameObject pillar = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-                pillar.name = $"PH_OdinStormBeacon_{i}";
-                pillar.transform.SetParent(_stormRingRoot.transform, false);
+                var beacon = new GameObject($"PH_OdinStormBeacon_{i}");
+                beacon.hideFlags = HideFlags.HideAndDontSave;
+                beacon.SetActive(false);
+                beacon.transform.SetParent(_stormRingRoot.transform, false);
 
-                Collider col = pillar.GetComponent<Collider>();
-                if (col != null)
+                bool hasGuardStone = TryAttachZeroZdoVisualPrefab(beacon.transform, "guard_stone");
+                bool hasBlueTorch = false;
+                if (ZNetScene.instance != null)
                 {
-                    UnityEngine.Object.Destroy(col);
-                }
-
-                Renderer rend = pillar.GetComponent<Renderer>();
-                if (rend != null)
-                {
-                    if (_stormPillarMaterial != null)
+                    GameObject torchPrefab = ZNetScene.instance.GetPrefab("piece_groundtorch_blue");
+                    if (torchPrefab != null && TryAttachZeroZdoVisualPrefab(beacon.transform, torchPrefab, out GameObject torchHolder))
                     {
-                        rend.sharedMaterial = _stormPillarMaterial;
-                    }
+                        if (hasGuardStone && torchHolder != null)
+                        {
+                            torchHolder.transform.localPosition = new Vector3(0.42f, 0f, 0f);
+                        }
 
-                    rend.shadowCastingMode = ShadowCastingMode.Off;
-                    rend.receiveShadows = false;
+                        hasBlueTorch = true;
+                    }
                 }
 
-                StormRingBeacons[i] = pillar;
+                if (!hasGuardStone && !hasBlueTorch)
+                {
+                    AttachGlowParticles(
+                        beacon.transform,
+                        "OdinStormWispParticles",
+                        new Color(0.24f, 0.84f, 1.00f, 0.85f),
+                        0.28f,
+                        14f,
+                        0.32f);
+                    AttachRuneBeamLine(
+                        beacon.transform,
+                        "OdinStormRuneBeam",
+                        4.5f,
+                        0.14f,
+                        new Color(0.20f, 0.82f, 1.00f, 0.82f),
+                        new Color(0.20f, 0.82f, 1.00f, 0.0f));
+                }
+                else
+                {
+                    ParticleSystem wispCrown = AttachGlowParticles(
+                        beacon.transform,
+                        "OdinStormWispCrown",
+                        new Color(0.26f, 0.84f, 1.00f, 0.78f),
+                        0.20f,
+                        8f,
+                        0.24f);
+                    if (wispCrown != null)
+                    {
+                        wispCrown.transform.localPosition = new Vector3(0f, 1.75f, 0f);
+                    }
+                }
+
+                var lightObj = new GameObject("OdinStormBeaconLight");
+                lightObj.hideFlags = HideFlags.HideAndDontSave;
+                lightObj.transform.SetParent(beacon.transform, false);
+                lightObj.transform.localPosition = new Vector3(0f, 1.65f, 0f);
+
+                Light light = lightObj.AddComponent<Light>();
+                light.type = LightType.Point;
+                light.color = new Color(0.22f, 0.82f, 1.00f, 1f);
+                light.range = 7.5f;
+                light.intensity = 1.85f;
+                light.shadows = LightShadows.None;
+
+                beacon.SetActive(true);
+                StormRingBeacons[i] = beacon;
+                StormRingLights[i] = light;
             }
         }
 
@@ -1778,6 +1858,25 @@ namespace ValheimPropHunt.Arena
             RenderSettings.fogColor = new Color(0.16f, 0.24f, 0.38f, 1f);
             RenderSettings.fogDensity = _currentWisplightFogDensity;
 
+            // Twilight Lantern Hunt Atmosphere: gently engage Valheim's native Misty environment
+            // on grounded/open-world matches without fighting the sky daylight override.
+            bool skyDaylightInCharge = _savedEnvState ||
+                                       (ArenaOrigin.y >= PropHuntState.SkyArenaMinAltitudeY &&
+                                        (_forceDaylightOverride || localPos.y >= PropHuntState.SkyArenaMinAltitudeY));
+            if (!skyDaylightInCharge && EnvMan.instance != null)
+            {
+                if (!_wisplightEnvSaved)
+                {
+                    _prevWisplightForceEnv = EnvMan.instance.m_forceEnv ?? string.Empty;
+                    _wisplightEnvSaved = true;
+                }
+
+                if (!string.Equals(EnvMan.instance.m_forceEnv, "Misty", StringComparison.OrdinalIgnoreCase))
+                {
+                    EnvMan.instance.SetForceEnvironment("Misty");
+                }
+            }
+
             int desiredCount = seekerPositions != null ? seekerPositions.Count : 0;
             if (desiredCount > 0)
             {
@@ -1846,6 +1945,17 @@ namespace ValheimPropHunt.Arena
                 _wisplightFogSaved = false;
             }
 
+            if (_wisplightEnvSaved)
+            {
+                if (EnvMan.instance != null)
+                {
+                    EnvMan.instance.SetForceEnvironment(_prevWisplightForceEnv ?? string.Empty);
+                }
+
+                _prevWisplightForceEnv = string.Empty;
+                _wisplightEnvSaved = false;
+            }
+
             _currentWisplightFogDensity = WisplightShroudDensity;
 
             for (int i = 0; i < WisplightOrbPool.Count; i++)
@@ -1863,12 +1973,6 @@ namespace ValheimPropHunt.Arena
                 UnityEngine.Object.Destroy(_wisplightOrbsRoot);
                 _wisplightOrbsRoot = null;
             }
-
-            if (_wisplightOrbMaterial != null)
-            {
-                UnityEngine.Object.Destroy(_wisplightOrbMaterial);
-                _wisplightOrbMaterial = null;
-            }
         }
 
         private static void EnsureWisplightOrbResources()
@@ -1876,65 +1980,81 @@ namespace ValheimPropHunt.Arena
             if (_wisplightOrbsRoot == null)
             {
                 _wisplightOrbsRoot = new GameObject("PH_WisplightOrbs");
+                _wisplightOrbsRoot.hideFlags = HideFlags.HideAndDontSave;
             }
+        }
 
-            if (_wisplightOrbMaterial == null)
+        private static GameObject ResolveWisplightBallPrefab()
+        {
+            if (ObjectDB.instance != null && ObjectDB.instance.m_StatusEffects != null)
             {
-                Shader shader = Shader.Find("Standard")
-                                ?? Shader.Find("Sprites/Default")
-                                ?? Shader.Find("Unlit/Color")
-                                ?? Shader.Find("Hidden/Internal-Colored");
-                if (shader != null)
+                List<StatusEffect> effects = ObjectDB.instance.m_StatusEffects;
+                for (int i = 0; i < effects.Count; i++)
                 {
-                    _wisplightOrbMaterial = new Material(shader);
-                    _wisplightOrbMaterial.color = new Color(0.32f, 0.92f, 1.00f, 1.00f);
-                    if (_wisplightOrbMaterial.HasProperty("_EmissionColor"))
+                    if (effects[i] is SE_Demister demister && demister.m_ballPrefab != null)
                     {
-                        _wisplightOrbMaterial.EnableKeyword("_EMISSION");
-                        _wisplightOrbMaterial.SetColor("_EmissionColor", new Color(0.35f, 0.95f, 1.00f, 1.00f) * 2.2f);
+                        return demister.m_ballPrefab;
                     }
                 }
             }
+
+            if (ZNetScene.instance != null)
+            {
+                return ZNetScene.instance.GetPrefab("LuredWisp")
+                       ?? ZNetScene.instance.GetPrefab("demister_ball")
+                       ?? ZNetScene.instance.GetPrefab("SurtlingCore");
+            }
+
+            return null;
         }
 
         private static GameObject CreateWisplightOrb(int index)
         {
             EnsureWisplightOrbResources();
 
-            GameObject orb = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            orb.name = $"PH_WisplightOrb_{index}";
+            var orb = new GameObject($"PH_WisplightOrb_{index}");
+            orb.hideFlags = HideFlags.HideAndDontSave;
+            orb.SetActive(false);
             if (_wisplightOrbsRoot != null)
             {
                 orb.transform.SetParent(_wisplightOrbsRoot.transform, false);
             }
 
-            orb.transform.localScale = Vector3.one * 0.24f;
-
-            Collider col = orb.GetComponent<Collider>();
-            if (col != null)
+            GameObject wispPrefab = ResolveWisplightBallPrefab();
+            if (wispPrefab != null)
             {
-                UnityEngine.Object.Destroy(col);
+                TryAttachZeroZdoVisualPrefab(orb.transform, wispPrefab, out _);
             }
 
-            Renderer rend = orb.GetComponent<Renderer>();
-            if (rend != null)
-            {
-                if (_wisplightOrbMaterial != null)
-                {
-                    rend.sharedMaterial = _wisplightOrbMaterial;
-                }
+            AttachGlowParticles(
+                orb.transform,
+                "WisplightOrbitAura",
+                new Color(0.56f, 0.90f, 1.00f, 0.85f),
+                0.18f,
+                14f,
+                0.22f);
 
-                rend.shadowCastingMode = ShadowCastingMode.Off;
-                rend.receiveShadows = false;
-            }
+            // Warm Dvergr lantern point light (primary illumination for Twilight Lantern Hunt)
+            Light lanternLight = orb.AddComponent<Light>();
+            lanternLight.type = LightType.Point;
+            lanternLight.color = new Color(1.00f, 0.78f, 0.42f, 1.0f);
+            lanternLight.range = WisplightLightRange;
+            lanternLight.intensity = WisplightLightIntensity;
+            lanternLight.shadows = LightShadows.None;
 
-            Light light = orb.AddComponent<Light>();
-            light.type = LightType.Point;
-            light.color = new Color(0.40f, 0.92f, 1.00f, 1.00f);
-            light.range = WisplightLightRange;
-            light.intensity = WisplightLightIntensity;
-            light.shadows = LightShadows.None;
+            // Secondary soft cyan wisp accent light blended with the Dvergr lantern glow
+            var wispLightObj = new GameObject("WisplightCyanAccent");
+            wispLightObj.hideFlags = HideFlags.HideAndDontSave;
+            wispLightObj.transform.SetParent(orb.transform, false);
+            wispLightObj.transform.localPosition = new Vector3(0f, 0.16f, 0f);
+            Light wispLight = wispLightObj.AddComponent<Light>();
+            wispLight.type = LightType.Point;
+            wispLight.color = new Color(0.40f, 0.92f, 1.00f, 1.0f);
+            wispLight.range = 4.5f;
+            wispLight.intensity = 0.75f;
+            wispLight.shadows = LightShadows.None;
 
+            orb.SetActive(true);
             return orb;
         }
 
@@ -1956,43 +2076,18 @@ namespace ValheimPropHunt.Arena
 
             Vector3 circleCenter = targetPos + Vector3.up * OdinRavenHeightOffset;
             var root = new GameObject(isHugin ? "PH_OdinRaven_Hugin" : "PH_OdinRaven_Munin");
+            root.hideFlags = HideFlags.HideAndDontSave;
             root.transform.position = circleCenter + new Vector3(OdinRavenCircleRadius, 0f, 0f);
 
-            Transform leftWing = null;
-            Transform rightWing = null;
-
-            GameObject ravenPrefab = ZNetScene.instance != null
-                ? ZNetScene.instance.GetPrefab(isHugin ? "Hugin" : "Munin")
-                : null;
-
-            bool spawnedPrefabClone = false;
-            if (ravenPrefab != null)
-            {
-                var holder = new GameObject("RavenPrefabVisual");
-                holder.SetActive(false);
-                holder.transform.SetParent(root.transform, false);
-                holder.transform.localPosition = Vector3.zero;
-                holder.transform.localRotation = Quaternion.identity;
-
-                GameObject clone = SpawnZeroZdoVisualClone(ravenPrefab, holder.transform);
-                if (clone != null)
-                {
-                    clone.transform.localPosition = Vector3.zero;
-                    clone.transform.localRotation = Quaternion.identity;
-                    StripVisualCloneComponents(clone);
-                    EnableVisualRenderers(clone);
-                    holder.SetActive(true);
-                    spawnedPrefabClone = true;
-                }
-                else
-                {
-                    UnityEngine.Object.Destroy(holder);
-                }
-            }
+            bool spawnedPrefabClone = TryAttachZeroZdoVisualPrefab(
+                root.transform,
+                isHugin ? "Hugin" : "Munin",
+                "Seagal",
+                "Crow");
 
             if (!spawnedPrefabClone)
             {
-                BuildFallbackFlappingRaven(root.transform, isHugin, out leftWing, out rightWing);
+                BuildFallbackFlappingRaven(root.transform, isHugin);
             }
 
             Light accentLight = root.AddComponent<Light>();
@@ -2009,8 +2104,6 @@ namespace ValheimPropHunt.Arena
             driver.Radius = OdinRavenCircleRadius;
             driver.Duration = duration;
             driver.OrbitSpeed = isHugin ? 2.35f : -2.35f;
-            driver.LeftWing = leftWing;
-            driver.RightWing = rightWing;
 
             ActiveRavenVisuals.Add(root);
 
@@ -2030,18 +2123,6 @@ namespace ValheimPropHunt.Arena
             }
 
             ActiveRavenVisuals.Clear();
-
-            if (_huginFeatherMaterial != null)
-            {
-                UnityEngine.Object.Destroy(_huginFeatherMaterial);
-                _huginFeatherMaterial = null;
-            }
-
-            if (_muninFeatherMaterial != null)
-            {
-                UnityEngine.Object.Destroy(_muninFeatherMaterial);
-                _muninFeatherMaterial = null;
-            }
         }
 
         private static void PruneDestroyedRavenVisuals()
@@ -2055,88 +2136,22 @@ namespace ValheimPropHunt.Arena
             }
         }
 
-        private static Material GetOrCreateRavenFeatherMaterial(bool isHugin)
+        private static void BuildFallbackFlappingRaven(Transform parent, bool isHugin)
         {
-            Material mat = isHugin ? _huginFeatherMaterial : _muninFeatherMaterial;
-            if (mat != null)
-            {
-                return mat;
-            }
+            Color wispColor = isHugin
+                ? new Color(0.35f, 0.85f, 1.00f, 0.90f)
+                : new Color(0.85f, 0.55f, 1.00f, 0.90f);
+            AttachGlowParticles(parent, "RavenWispTrail", wispColor, 0.24f, 18f, 0.28f);
 
-            Shader shader = Shader.Find("Standard")
-                            ?? Shader.Find("Sprites/Default")
-                            ?? Shader.Find("Unlit/Color")
-                            ?? Shader.Find("Hidden/Internal-Colored");
-            if (shader == null)
-            {
-                return null;
-            }
-
-            mat = new Material(shader);
-            mat.color = isHugin
-                ? new Color(0.08f, 0.11f, 0.17f, 1f)
-                : new Color(0.14f, 0.09f, 0.16f, 1f);
-            if (mat.HasProperty("_EmissionColor"))
-            {
-                mat.EnableKeyword("_EMISSION");
-                mat.SetColor(
-                    "_EmissionColor",
-                    isHugin
-                        ? new Color(0.05f, 0.16f, 0.24f, 1f)
-                        : new Color(0.18f, 0.07f, 0.22f, 1f));
-            }
-
-            if (isHugin)
-            {
-                _huginFeatherMaterial = mat;
-            }
-            else
-            {
-                _muninFeatherMaterial = mat;
-            }
-
-            return mat;
-        }
-
-        private static void BuildFallbackFlappingRaven(
-            Transform parent,
-            bool isHugin,
-            out Transform leftWingPivot,
-            out Transform rightWingPivot)
-        {
-            Material featherMat = GetOrCreateRavenFeatherMaterial(isHugin);
-
-            GameObject body = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-            body.name = "RavenBody";
-            body.transform.SetParent(parent, false);
-            body.transform.localPosition = Vector3.zero;
-            body.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
-            body.transform.localScale = new Vector3(0.24f, 0.34f, 0.22f);
-            PrepareFallbackPrimitive(body, featherMat);
-
-            var leftPivotGo = new GameObject("LeftWingPivot");
-            leftPivotGo.transform.SetParent(parent, false);
-            leftPivotGo.transform.localPosition = new Vector3(-0.10f, 0.04f, 0f);
-            leftWingPivot = leftPivotGo.transform;
-
-            GameObject leftWing = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            leftWing.name = "LeftWing";
-            leftWing.transform.SetParent(leftWingPivot, false);
-            leftWing.transform.localPosition = new Vector3(-0.30f, 0f, 0f);
-            leftWing.transform.localScale = new Vector3(0.60f, 0.04f, 0.26f);
-            PrepareFallbackPrimitive(leftWing, featherMat);
-
-            var rightPivotGo = new GameObject("RightWingPivot");
-            rightPivotGo.transform.SetParent(parent, false);
-            rightPivotGo.transform.localPosition = new Vector3(0.10f, 0.04f, 0f);
-            rightWingPivot = rightPivotGo.transform;
-
-            GameObject rightWing = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            rightWing.name = "RightWing";
-            rightWing.transform.SetParent(rightWingPivot, false);
-            rightWing.transform.localPosition = new Vector3(0.30f, 0f, 0f);
-            rightWing.transform.localScale = new Vector3(0.60f, 0.04f, 0.26f);
-            PrepareFallbackPrimitive(rightWing, featherMat);
+            var coreLightObj = new GameObject("RavenFallbackLight");
+            coreLightObj.hideFlags = HideFlags.HideAndDontSave;
+            coreLightObj.transform.SetParent(parent, false);
+            Light coreLight = coreLightObj.AddComponent<Light>();
+            coreLight.type = LightType.Point;
+            coreLight.color = wispColor;
+            coreLight.range = 3.2f;
+            coreLight.intensity = 1.4f;
+            coreLight.shadows = LightShadows.None;
         }
 
         private sealed class OdinRavenCircleVisual : MonoBehaviour
@@ -2145,8 +2160,6 @@ namespace ValheimPropHunt.Arena
             public float Radius = OdinRavenCircleRadius;
             public float Duration = OdinRavenDefaultDuration;
             public float OrbitSpeed = 2.35f;
-            public Transform LeftWing;
-            public Transform RightWing;
 
             private float _elapsed;
             private float _angle;
@@ -2171,17 +2184,6 @@ namespace ValheimPropHunt.Arena
                 if (tangent.sqrMagnitude > 0.0001f)
                 {
                     transform.rotation = Quaternion.LookRotation(tangent.normalized, Vector3.up);
-                }
-
-                float flap = Mathf.Sin(_elapsed * 14f) * 32f;
-                if (LeftWing != null)
-                {
-                    LeftWing.localRotation = Quaternion.Euler(0f, 0f, flap);
-                }
-
-                if (RightWing != null)
-                {
-                    RightWing.localRotation = Quaternion.Euler(0f, 0f, -flap);
                 }
             }
 
@@ -2358,28 +2360,18 @@ namespace ValheimPropHunt.Arena
             bellPos = SnapWardBellToFloor(bellPos);
 
             var root = new GameObject("PH_DvergrWardBell");
+            root.hideFlags = HideFlags.HideAndDontSave;
             root.SetActive(false);
             root.transform.position = bellPos;
             root.transform.rotation = Quaternion.identity;
 
-            bool spawnedClone = false;
-            if (ZNetScene.instance != null)
-            {
-                GameObject prefab = ZNetScene.instance.GetPrefab("piece_dvergr_lantern")
-                                    ?? ZNetScene.instance.GetPrefab("piece_brazierfloor01");
-                if (prefab != null)
-                {
-                    GameObject clone = SpawnZeroZdoVisualClone(prefab, root.transform);
-                    if (clone != null)
-                    {
-                        clone.transform.localPosition = Vector3.zero;
-                        clone.transform.localRotation = Quaternion.identity;
-                        StripVisualCloneComponents(clone);
-                        EnableVisualRenderers(clone);
-                        spawnedClone = true;
-                    }
-                }
-            }
+            bool spawnedClone = TryAttachZeroZdoVisualPrefab(
+                root.transform,
+                "piece_dvergr_lantern",
+                "piece_brazierfloor01",
+                "guard_stone",
+                "piece_brazier_ceiling01",
+                "DragonEgg");
 
             if (!spawnedClone)
             {
@@ -2387,6 +2379,7 @@ namespace ValheimPropHunt.Arena
             }
 
             var lightObj = new GameObject("WardBellGlowLight");
+            lightObj.hideFlags = HideFlags.HideAndDontSave;
             lightObj.transform.SetParent(root.transform, false);
             lightObj.transform.localPosition = new Vector3(0f, 1.15f, 0f);
             Light glow = lightObj.AddComponent<Light>();
@@ -2414,12 +2407,6 @@ namespace ValheimPropHunt.Arena
                 UnityEngine.Object.Destroy(_wardBellVisualRoot);
                 _wardBellVisualRoot = null;
             }
-
-            if (_wardBellFallbackMaterial != null)
-            {
-                UnityEngine.Object.Destroy(_wardBellFallbackMaterial);
-                _wardBellFallbackMaterial = null;
-            }
         }
 
         private static Vector3 SnapWardBellToFloor(Vector3 pos)
@@ -2438,37 +2425,28 @@ namespace ValheimPropHunt.Arena
 
         private static void BuildFallbackWardBellVisual(Transform parent)
         {
-            if (_wardBellFallbackMaterial == null)
+            ParticleSystem aura = AttachGlowParticles(
+                parent,
+                "WardBellAuraParticles",
+                new Color(1.00f, 0.84f, 0.28f, 0.90f),
+                0.26f,
+                18f,
+                0.34f);
+            if (aura != null)
             {
-                Shader shader = Shader.Find("Standard")
-                                ?? Shader.Find("Sprites/Default")
-                                ?? Shader.Find("Unlit/Color")
-                                ?? Shader.Find("Hidden/Internal-Colored");
-                if (shader != null)
-                {
-                    _wardBellFallbackMaterial = new Material(shader);
-                    _wardBellFallbackMaterial.color = new Color(0.92f, 0.74f, 0.22f, 1f);
-                    if (_wardBellFallbackMaterial.HasProperty("_EmissionColor"))
-                    {
-                        _wardBellFallbackMaterial.EnableKeyword("_EMISSION");
-                        _wardBellFallbackMaterial.SetColor("_EmissionColor", new Color(0.75f, 0.54f, 0.14f, 1f));
-                    }
-                }
+                aura.transform.localPosition = new Vector3(0f, 0.90f, 0f);
             }
 
-            GameObject pedestal = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            pedestal.name = "WardBellPedestal";
-            pedestal.transform.SetParent(parent, false);
-            pedestal.transform.localPosition = new Vector3(0f, 0.45f, 0f);
-            pedestal.transform.localScale = new Vector3(0.42f, 0.45f, 0.42f);
-            PrepareFallbackPrimitive(pedestal, _wardBellFallbackMaterial);
-
-            GameObject bell = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            bell.name = "WardBellDome";
-            bell.transform.SetParent(parent, false);
-            bell.transform.localPosition = new Vector3(0f, 1.05f, 0f);
-            bell.transform.localScale = new Vector3(0.55f, 0.48f, 0.55f);
-            PrepareFallbackPrimitive(bell, _wardBellFallbackMaterial);
+            var beaconLightObj = new GameObject("WardBellFallbackLight");
+            beaconLightObj.hideFlags = HideFlags.HideAndDontSave;
+            beaconLightObj.transform.SetParent(parent, false);
+            beaconLightObj.transform.localPosition = new Vector3(0f, 0.85f, 0f);
+            Light goldenLight = beaconLightObj.AddComponent<Light>();
+            goldenLight.type = LightType.Point;
+            goldenLight.color = new Color(1.00f, 0.82f, 0.28f, 1.0f);
+            goldenLight.range = 4.5f;
+            goldenLight.intensity = 1.6f;
+            goldenLight.shadows = LightShadows.None;
         }
 
         public static void PlayWardBellGongEffect(Vector3 pos)
@@ -2781,21 +2759,45 @@ namespace ValheimPropHunt.Arena
 
         private static void BuildFallbackMirageGhostSilhouette(Transform parent, Material ghostMaterial)
         {
-            GameObject wispBody = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-            wispBody.name = "MirageGhostWisp";
-            wispBody.hideFlags = HideFlags.HideAndDontSave;
-            wispBody.transform.SetParent(parent, false);
-            wispBody.transform.localPosition = new Vector3(0f, 0.58f, 0f);
-            wispBody.transform.localScale = new Vector3(0.46f, 0.56f, 0.58f);
-            PrepareFallbackPrimitive(wispBody, ghostMaterial);
+            GameObject fallbackPrefab = ResolveWisplightBallPrefab();
+            if (fallbackPrefab != null)
+            {
+                var holder = new GameObject("MirageGhostFallbackHolder");
+                holder.hideFlags = HideFlags.HideAndDontSave;
+                holder.SetActive(false);
+                holder.transform.SetParent(parent, false);
+                holder.transform.localPosition = new Vector3(0f, 0.65f, 0f);
+                holder.transform.localRotation = Quaternion.identity;
 
-            GameObject wispCore = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            wispCore.name = "MirageGhostCore";
-            wispCore.hideFlags = HideFlags.HideAndDontSave;
-            wispCore.transform.SetParent(parent, false);
-            wispCore.transform.localPosition = new Vector3(0f, 0.85f, 0f);
-            wispCore.transform.localScale = new Vector3(0.32f, 0.42f, 0.36f);
-            PrepareFallbackPrimitive(wispCore, ghostMaterial);
+                GameObject clone = SpawnZeroZdoVisualClone(fallbackPrefab, holder.transform);
+                if (clone != null)
+                {
+                    clone.hideFlags = HideFlags.HideAndDontSave;
+                    clone.transform.localPosition = Vector3.zero;
+                    clone.transform.localRotation = Quaternion.identity;
+                    StripVisualCloneComponents(clone);
+                    DisableClonedAnimators(clone);
+                    if (ApplyMirageGhostMaterial(clone, ghostMaterial))
+                    {
+                        holder.SetActive(true);
+                        return;
+                    }
+                }
+
+                UnityEngine.Object.Destroy(holder);
+            }
+
+            ParticleSystem wispPs = AttachGlowParticles(
+                parent,
+                "MirageGhostWispParticles",
+                new Color(0.36f, 0.86f, 1.00f, 0.88f),
+                0.28f,
+                22f,
+                0.35f);
+            if (wispPs != null)
+            {
+                wispPs.transform.localPosition = new Vector3(0f, 0.65f, 0f);
+            }
         }
 
         private sealed class MirageGhostEchoVisual : MonoBehaviour
@@ -2899,18 +2901,6 @@ namespace ValheimPropHunt.Arena
                 _gadgetVisualsRoot = null;
             }
 
-            if (_portalFallbackMaterial != null)
-            {
-                UnityEngine.Object.Destroy(_portalFallbackMaterial);
-                _portalFallbackMaterial = null;
-            }
-
-            if (_fermenterFallbackMaterial != null)
-            {
-                UnityEngine.Object.Destroy(_fermenterFallbackMaterial);
-                _fermenterFallbackMaterial = null;
-            }
-
             ClearWardBellVisualOnly();
             ClearOpenWorldRunicBoundaryVisual();
         }
@@ -2962,7 +2952,9 @@ namespace ValheimPropHunt.Arena
             root.SetActive(false);
 
             GameObject stonePrefab = ZNetScene.instance != null
-                ? (ZNetScene.instance.GetPrefab("guard_stone") ?? ZNetScene.instance.GetPrefab("stone_pillar"))
+                ? (ZNetScene.instance.GetPrefab("guard_stone")
+                   ?? ZNetScene.instance.GetPrefab("stone_pillar")
+                   ?? ZNetScene.instance.GetPrefab("piece_groundtorch_blue"))
                 : null;
 
             for (int i = 0; i < placements.Count && i < RunicBoundaryStones.Length; i++)
@@ -2990,7 +2982,21 @@ namespace ValheimPropHunt.Arena
                     }
                 }
 
-                if (!spawnedClone)
+                if (spawnedClone)
+                {
+                    ParticleSystem crown = AttachGlowParticles(
+                        holder.transform,
+                        "RunicWispCrown",
+                        RunicBoundaryGlowColor,
+                        0.18f,
+                        8f,
+                        0.20f);
+                    if (crown != null)
+                    {
+                        crown.transform.localPosition = new Vector3(0f, 1.45f, 0f);
+                    }
+                }
+                else
                 {
                     BuildFallbackRunicBoundaryCairn(holder.transform);
                 }
@@ -3038,12 +3044,6 @@ namespace ValheimPropHunt.Arena
             {
                 UnityEngine.Object.Destroy(_runicBoundaryRoot);
                 _runicBoundaryRoot = null;
-            }
-
-            if (_runicBoundaryFallbackMaterial != null)
-            {
-                UnityEngine.Object.Destroy(_runicBoundaryFallbackMaterial);
-                _runicBoundaryFallbackMaterial = null;
             }
 
             _runicBoundaryActive = false;
@@ -3101,48 +3101,25 @@ namespace ValheimPropHunt.Arena
 
         private static void BuildFallbackRunicBoundaryCairn(Transform parent)
         {
-            if (_runicBoundaryFallbackMaterial == null)
+            ParticleSystem wispPs = AttachGlowParticles(
+                parent,
+                "RunicCairnWispParticles",
+                RunicBoundaryGlowColor,
+                0.24f,
+                14f,
+                0.28f);
+            if (wispPs != null)
             {
-                Shader shader = Shader.Find("Standard")
-                                ?? Shader.Find("Sprites/Default")
-                                ?? Shader.Find("Unlit/Color")
-                                ?? Shader.Find("Hidden/Internal-Colored");
-                if (shader != null)
-                {
-                    _runicBoundaryFallbackMaterial = new Material(shader);
-                    _runicBoundaryFallbackMaterial.hideFlags = HideFlags.HideAndDontSave;
-                    _runicBoundaryFallbackMaterial.color = new Color(0.46f, 0.50f, 0.52f, 1f);
-                    if (_runicBoundaryFallbackMaterial.HasProperty("_EmissionColor"))
-                    {
-                        _runicBoundaryFallbackMaterial.EnableKeyword("_EMISSION");
-                        _runicBoundaryFallbackMaterial.SetColor("_EmissionColor", RunicBoundaryGlowColor * 0.65f);
-                    }
-                }
+                wispPs.transform.localPosition = new Vector3(0f, 0.90f, 0f);
             }
 
-            GameObject baseRock = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            baseRock.name = "RunicCairnBase";
-            baseRock.hideFlags = HideFlags.HideAndDontSave;
-            baseRock.transform.SetParent(parent, false);
-            baseRock.transform.localPosition = new Vector3(0f, 0.30f, 0f);
-            baseRock.transform.localScale = new Vector3(0.68f, 0.30f, 0.68f);
-            PrepareFallbackPrimitive(baseRock, _runicBoundaryFallbackMaterial);
-
-            GameObject monolith = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            monolith.name = "RunicCairnStele";
-            monolith.hideFlags = HideFlags.HideAndDontSave;
-            monolith.transform.SetParent(parent, false);
-            monolith.transform.localPosition = new Vector3(0f, 0.92f, 0f);
-            monolith.transform.localScale = new Vector3(0.36f, 0.96f, 0.28f);
-            PrepareFallbackPrimitive(monolith, _runicBoundaryFallbackMaterial);
-
-            GameObject wispCrown = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            wispCrown.name = "RunicCairnWispCrown";
-            wispCrown.hideFlags = HideFlags.HideAndDontSave;
-            wispCrown.transform.SetParent(parent, false);
-            wispCrown.transform.localPosition = new Vector3(0f, 1.52f, 0f);
-            wispCrown.transform.localScale = new Vector3(0.24f, 0.24f, 0.24f);
-            PrepareFallbackPrimitive(wispCrown, _runicBoundaryFallbackMaterial);
+            AttachRuneBeamLine(
+                parent,
+                "RunicCairnShimmerBeam",
+                2.4f,
+                0.12f,
+                new Color(RunicBoundaryGlowColor.r, RunicBoundaryGlowColor.g, RunicBoundaryGlowColor.b, 0.80f),
+                new Color(RunicBoundaryGlowColor.r, RunicBoundaryGlowColor.g, RunicBoundaryGlowColor.b, 0.0f));
         }
 
         public static void PlayPortalWarpEffect(Vector3 pos)
@@ -3169,6 +3146,7 @@ namespace ValheimPropHunt.Arena
             }
 
             var holder = new GameObject(name);
+            holder.hideFlags = HideFlags.HideAndDontSave;
             holder.SetActive(false);
             holder.transform.SetParent(_gadgetVisualsRoot.transform, false);
             holder.transform.position = worldPos;
@@ -3177,14 +3155,42 @@ namespace ValheimPropHunt.Arena
             bool spawnedClone = false;
             if (prefab != null)
             {
-                GameObject clone = SpawnZeroZdoVisualClone(prefab, holder.transform);
-                if (clone != null)
+                spawnedClone = TryAttachZeroZdoVisualPrefab(holder.transform, prefab, out _);
+            }
+
+            if (!spawnedClone)
+            {
+                spawnedClone = isPortal
+                    ? TryAttachZeroZdoVisualPrefab(holder.transform, "portal_wood", "SurtlingCore")
+                    : TryAttachZeroZdoVisualPrefab(holder.transform, "fermenter", "piece_chest_barrel");
+            }
+
+            if (isPortal)
+            {
+                ParticleSystem swirl = AttachGlowParticles(
+                    holder.transform,
+                    "PortalSwirlParticles",
+                    new Color(0.24f, 0.88f, 1.00f, 0.88f),
+                    0.24f,
+                    18f,
+                    0.65f);
+                if (swirl != null)
                 {
-                    clone.transform.localPosition = Vector3.zero;
-                    clone.transform.localRotation = Quaternion.identity;
-                    StripVisualCloneComponents(clone);
-                    EnableVisualRenderers(clone);
-                    spawnedClone = true;
+                    swirl.transform.localPosition = new Vector3(0f, 1.35f, 0f);
+                }
+            }
+            else
+            {
+                ParticleSystem bubbles = AttachGlowParticles(
+                    holder.transform,
+                    "FermenterBubbleParticles",
+                    new Color(1.00f, 0.80f, 0.24f, 0.86f),
+                    0.16f,
+                    12f,
+                    0.42f);
+                if (bubbles != null)
+                {
+                    bubbles.transform.localPosition = new Vector3(0f, 1.10f, 0f);
                 }
             }
 
@@ -3194,6 +3200,7 @@ namespace ValheimPropHunt.Arena
             }
 
             var lightObj = new GameObject(isPortal ? "PortalGlowLight" : "FermenterGlowLight");
+            lightObj.hideFlags = HideFlags.HideAndDontSave;
             lightObj.transform.SetParent(holder.transform, false);
             lightObj.transform.localPosition = new Vector3(0f, isPortal ? 1.45f : 1.25f, 0f);
 
@@ -3211,109 +3218,225 @@ namespace ValheimPropHunt.Arena
 
         private static void BuildFallbackGadgetVisual(Transform parent, bool isPortal)
         {
-            Material mat = GetOrCreateGadgetFallbackMaterial(isPortal);
-
             if (isPortal)
             {
-                GameObject core = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-                core.name = "FallbackPortalCore";
-                core.transform.SetParent(parent, false);
-                core.transform.localPosition = new Vector3(0f, 1.35f, 0f);
-                core.transform.localScale = new Vector3(1.1f, 1.35f, 0.16f);
-                PrepareFallbackPrimitive(core, mat);
-
-                GameObject leftPillar = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                leftPillar.name = "FallbackPortalLeftPillar";
-                leftPillar.transform.SetParent(parent, false);
-                leftPillar.transform.localPosition = new Vector3(-0.72f, 1.35f, 0f);
-                leftPillar.transform.localScale = new Vector3(0.24f, 2.7f, 0.28f);
-                PrepareFallbackPrimitive(leftPillar, mat);
-
-                GameObject rightPillar = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                rightPillar.name = "FallbackPortalRightPillar";
-                rightPillar.transform.SetParent(parent, false);
-                rightPillar.transform.localPosition = new Vector3(0.72f, 1.35f, 0f);
-                rightPillar.transform.localScale = new Vector3(0.24f, 2.7f, 0.28f);
-                PrepareFallbackPrimitive(rightPillar, mat);
+                AttachRuneBeamLine(
+                    parent,
+                    "FallbackPortalBeam",
+                    2.6f,
+                    0.22f,
+                    new Color(0.22f, 0.86f, 1.00f, 0.88f),
+                    new Color(0.22f, 0.86f, 1.00f, 0.0f));
             }
             else
             {
-                GameObject barrel = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-                barrel.name = "FallbackFermenterBarrel";
-                barrel.transform.SetParent(parent, false);
-                barrel.transform.localPosition = new Vector3(0f, 0.72f, 0f);
-                barrel.transform.localScale = new Vector3(0.85f, 0.72f, 0.85f);
-                PrepareFallbackPrimitive(barrel, mat);
+                ParticleSystem mist = AttachGlowParticles(
+                    parent,
+                    "FallbackFermenterMist",
+                    new Color(1.00f, 0.76f, 0.20f, 0.90f),
+                    0.26f,
+                    16f,
+                    0.38f);
+                if (mist != null)
+                {
+                    mist.transform.localPosition = new Vector3(0f, 0.75f, 0f);
+                }
             }
         }
 
-        private static Material GetOrCreateGadgetFallbackMaterial(bool isPortal)
+        private static bool TryAttachZeroZdoVisualPrefab(Transform parent, params string[] prefabNames)
         {
-            Material mat = isPortal ? _portalFallbackMaterial : _fermenterFallbackMaterial;
-            if (mat != null)
+            if (parent == null || prefabNames == null || ZNetScene.instance == null)
             {
-                return mat;
+                return false;
             }
 
-            Shader shader = Shader.Find("Standard")
-                            ?? Shader.Find("Sprites/Default")
-                            ?? Shader.Find("Unlit/Color")
-                            ?? Shader.Find("Hidden/Internal-Colored");
+            for (int i = 0; i < prefabNames.Length; i++)
+            {
+                string name = prefabNames[i];
+                if (string.IsNullOrWhiteSpace(name))
+                {
+                    continue;
+                }
+
+                GameObject prefab = ZNetScene.instance.GetPrefab(name);
+                if (prefab != null && TryAttachZeroZdoVisualPrefab(parent, prefab, out _))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool TryAttachZeroZdoVisualPrefab(Transform parent, GameObject prefab, out GameObject visualHolder)
+        {
+            visualHolder = null;
+            if (parent == null || prefab == null)
+            {
+                return false;
+            }
+
+            var holder = new GameObject($"PH_Visual_{prefab.name}");
+            holder.hideFlags = HideFlags.HideAndDontSave;
+            holder.SetActive(false);
+            holder.transform.SetParent(parent, false);
+            holder.transform.localPosition = Vector3.zero;
+            holder.transform.localRotation = Quaternion.identity;
+
+            GameObject clone = SpawnZeroZdoVisualClone(prefab, holder.transform);
+            if (clone == null)
+            {
+                UnityEngine.Object.Destroy(holder);
+                return false;
+            }
+
+            clone.hideFlags = HideFlags.HideAndDontSave;
+            clone.transform.localPosition = Vector3.zero;
+            clone.transform.localRotation = Quaternion.identity;
+            StripVisualCloneComponents(clone);
+            EnableVisualRenderers(clone);
+            holder.SetActive(true);
+            visualHolder = holder;
+            return true;
+        }
+
+        private static Material GetOrCreateGlowParticleMaterial()
+        {
+            if (_glowParticleMaterial != null)
+            {
+                return _glowParticleMaterial;
+            }
+
+            Shader shader = Shader.Find("Sprites/Default")
+                            ?? Shader.Find("Legacy Shaders/Particles/Additive")
+                            ?? Shader.Find("Standard");
             if (shader == null)
             {
                 return null;
             }
 
-            mat = new Material(shader);
-            mat.color = isPortal
-                ? new Color(0.20f, 0.82f, 1.00f, 0.85f)
-                : new Color(0.92f, 0.68f, 0.20f, 1.00f);
-            if (mat.HasProperty("_EmissionColor"))
-            {
-                mat.EnableKeyword("_EMISSION");
-                mat.SetColor(
-                    "_EmissionColor",
-                    isPortal
-                        ? new Color(0.18f, 0.75f, 1.00f, 1f) * 1.6f
-                        : new Color(0.85f, 0.56f, 0.14f, 1f) * 1.2f);
-            }
-
-            if (isPortal)
-            {
-                _portalFallbackMaterial = mat;
-            }
-            else
-            {
-                _fermenterFallbackMaterial = mat;
-            }
-
-            return mat;
+            _glowParticleMaterial = new Material(shader);
+            _glowParticleMaterial.hideFlags = HideFlags.HideAndDontSave;
+            _glowParticleMaterial.color = Color.white;
+            return _glowParticleMaterial;
         }
 
-        private static void PrepareFallbackPrimitive(GameObject primitive, Material material)
+        private static ParticleSystem AttachGlowParticles(
+            Transform parent,
+            string name,
+            Color startColor,
+            float startSize,
+            float emissionRate,
+            float radius)
         {
-            if (primitive == null)
+            if (parent == null)
             {
-                return;
+                return null;
             }
 
-            Collider col = primitive.GetComponent<Collider>();
-            if (col != null)
-            {
-                UnityEngine.Object.DestroyImmediate(col, false);
-            }
+            var psObj = new GameObject(string.IsNullOrWhiteSpace(name) ? "PH_GlowParticles" : name);
+            psObj.hideFlags = HideFlags.HideAndDontSave;
+            psObj.transform.SetParent(parent, false);
+            psObj.transform.localPosition = Vector3.zero;
+            psObj.transform.localRotation = Quaternion.identity;
 
-            Renderer rend = primitive.GetComponent<Renderer>();
-            if (rend != null)
-            {
-                if (material != null)
+            ParticleSystem ps = psObj.AddComponent<ParticleSystem>();
+            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+
+            ParticleSystem.MainModule main = ps.main;
+            main.loop = true;
+            main.playOnAwake = true;
+            main.duration = 2.0f;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(1.0f, 1.8f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(0.12f, 0.42f);
+            main.startSize = new ParticleSystem.MinMaxCurve(Mathf.Max(0.04f, startSize * 0.65f), Mathf.Max(0.06f, startSize));
+            main.startColor = startColor;
+            main.simulationSpace = ParticleSystemSimulationSpace.Local;
+            main.maxParticles = 48;
+
+            ParticleSystem.EmissionModule emission = ps.emission;
+            emission.enabled = true;
+            emission.rateOverTime = Mathf.Max(1f, emissionRate);
+
+            ParticleSystem.ShapeModule shape = ps.shape;
+            shape.enabled = true;
+            shape.shapeType = ParticleSystemShapeType.Sphere;
+            shape.radius = Mathf.Max(0.05f, radius);
+
+            ParticleSystem.ColorOverLifetimeModule col = ps.colorOverLifetime;
+            col.enabled = true;
+            var grad = new Gradient();
+            grad.SetKeys(
+                new[]
                 {
-                    rend.sharedMaterial = material;
+                    new GradientColorKey(Color.white, 0.0f),
+                    new GradientColorKey(Color.white, 1.0f)
+                },
+                new[]
+                {
+                    new GradientAlphaKey(0.0f, 0.0f),
+                    new GradientAlphaKey(1.0f, 0.25f),
+                    new GradientAlphaKey(0.85f, 0.70f),
+                    new GradientAlphaKey(0.0f, 1.0f)
+                });
+            col.color = new ParticleSystem.MinMaxGradient(grad);
+
+            ParticleSystemRenderer psr = psObj.GetComponent<ParticleSystemRenderer>();
+            if (psr != null)
+            {
+                Material mat = GetOrCreateGlowParticleMaterial();
+                if (mat != null)
+                {
+                    psr.sharedMaterial = mat;
                 }
 
-                rend.shadowCastingMode = ShadowCastingMode.Off;
-                rend.receiveShadows = false;
+                psr.renderMode = ParticleSystemRenderMode.Billboard;
+                psr.shadowCastingMode = ShadowCastingMode.Off;
+                psr.receiveShadows = false;
             }
+
+            ps.Play();
+            return ps;
+        }
+
+        private static LineRenderer AttachRuneBeamLine(
+            Transform parent,
+            string name,
+            float height,
+            float width,
+            Color bottomColor,
+            Color topColor)
+        {
+            if (parent == null)
+            {
+                return null;
+            }
+
+            var beamObj = new GameObject(string.IsNullOrWhiteSpace(name) ? "PH_RuneBeam" : name);
+            beamObj.hideFlags = HideFlags.HideAndDontSave;
+            beamObj.transform.SetParent(parent, false);
+            beamObj.transform.localPosition = Vector3.zero;
+            beamObj.transform.localRotation = Quaternion.identity;
+
+            LineRenderer lr = beamObj.AddComponent<LineRenderer>();
+            lr.useWorldSpace = false;
+            lr.positionCount = 2;
+            lr.SetPosition(0, Vector3.zero);
+            lr.SetPosition(1, new Vector3(0f, Mathf.Max(0.5f, height), 0f));
+            lr.startWidth = Mathf.Max(0.04f, width);
+            lr.endWidth = Mathf.Max(0.02f, width * 0.35f);
+            lr.startColor = bottomColor;
+            lr.endColor = topColor;
+            lr.shadowCastingMode = ShadowCastingMode.Off;
+            lr.receiveShadows = false;
+            Material mat = GetOrCreateGlowParticleMaterial();
+            if (mat != null)
+            {
+                lr.sharedMaterial = mat;
+            }
+
+            return lr;
         }
 
         private static GameObject SpawnZeroZdoVisualClone(GameObject prefab, Transform parent)
@@ -3420,6 +3543,7 @@ namespace ValheimPropHunt.Arena
                         comp is PrivateArea ||
                         comp is Piece ||
                         comp is WearNTear ||
+                        comp is Fireplace ||
                         comp is Destructible ||
                         comp is ZSyncTransform ||
                         comp is ZSyncAnimation ||
@@ -4598,7 +4722,7 @@ namespace ValheimPropHunt.Arena
                         ClearOdinStormRingVisual();
                     }
 
-                    if (_wisplightFogSaved || WisplightOrbPool.Count > 0 || _wisplightOrbsRoot != null)
+                    if (_wisplightFogSaved || _wisplightEnvSaved || WisplightOrbPool.Count > 0 || _wisplightOrbsRoot != null)
                     {
                         ClearWisplightShroudVisual();
                     }
@@ -4660,6 +4784,13 @@ namespace ValheimPropHunt.Arena
 
                 if (inSkyMatch)
                 {
+                    if (_wisplightEnvSaved)
+                    {
+                        __instance.SetForceEnvironment(_prevWisplightForceEnv ?? string.Empty);
+                        _prevWisplightForceEnv = string.Empty;
+                        _wisplightEnvSaved = false;
+                    }
+
                     if (!_savedEnvState)
                     {
                         _prevDebugEnv = __instance.m_debugEnv;

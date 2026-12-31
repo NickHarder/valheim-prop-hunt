@@ -2127,6 +2127,104 @@ namespace ValheimPropHunt.Arena
             return zdoArenaTag != 0 || zdoDecoyTag != 0;
         }
 
+        private static readonly string[] StructuralArenaPieceTokens =
+        {
+            "floor",
+            "wall",
+            "roof",
+            "beam",
+            "pole",
+            "stair",
+            "door",
+            "gate",
+            "arch",
+            "pillar",
+            "window",
+            "hearth",
+            "chimney",
+            "foundation",
+            "fence",
+            "stakewall",
+            "bridge",
+            "dock",
+            "pier"
+        };
+
+        public static bool IsStructuralArenaPiecePrefab(string prefabName)
+        {
+            if (string.IsNullOrWhiteSpace(prefabName))
+            {
+                return true;
+            }
+
+            for (int i = 0; i < StructuralArenaPieceTokens.Length; i++)
+            {
+                if (prefabName.IndexOf(StructuralArenaPieceTokens[i], StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        public static bool ShouldSnapOutdoorPropToTerrain(
+            string prefabName,
+            float localY,
+            float localX,
+            float localZ,
+            int floorTileCount,
+            Func<int, float> getFloorX,
+            Func<int, float> getFloorZ,
+            float floorSnapRadius = 2.35f)
+        {
+            if (float.IsNaN(localY) || float.IsInfinity(localY) || localY > 0.60f ||
+                float.IsNaN(localX) || float.IsInfinity(localX) ||
+                float.IsNaN(localZ) || float.IsInfinity(localZ) ||
+                IsStructuralArenaPiecePrefab(prefabName))
+            {
+                return false;
+            }
+
+            if (floorTileCount > 0 && getFloorX != null && getFloorZ != null)
+            {
+                float clampedRadius = Math.Max(0f, floorSnapRadius);
+                float radiusSq = clampedRadius * clampedRadius;
+                for (int i = 0; i < floorTileCount; i++)
+                {
+                    float dx = localX - getFloorX(i);
+                    float dz = localZ - getFloorZ(i);
+                    if ((dx * dx + dz * dz) <= radiusSq)
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            return true;
+        }
+
+#if UNIT_TESTS
+        public static bool ShouldSnapOutdoorPropToTerrain(
+            string prefabName,
+            float localY,
+            float localX,
+            float localZ,
+            IReadOnlyList<(float X, float Z)> floorTileXZ,
+            float floorSnapRadius = 2.35f)
+        {
+            return ShouldSnapOutdoorPropToTerrain(
+                prefabName,
+                localY,
+                localX,
+                localZ,
+                floorTileXZ != null ? floorTileXZ.Count : 0,
+                floorTileXZ != null ? (Func<int, float>)(i => floorTileXZ[i].X) : null,
+                floorTileXZ != null ? (Func<int, float>)(i => floorTileXZ[i].Z) : null,
+                floorSnapRadius);
+        }
+#endif
+
         public static bool IsShrubOrBushDestructibleName(string rawName)
         {
             if (string.IsNullOrWhiteSpace(rawName))
@@ -2147,6 +2245,13 @@ namespace ValheimPropHunt.Arena
                    lower.Contains("shrub") ||
                    lower.Contains("stub") ||
                    lower.Contains("sapling") ||
+                   lower.Contains("small") ||
+                   lower.Contains("birch") ||
+                   lower.Contains("beech") ||
+                   lower.Contains("firtree") ||
+                   lower.Contains("pinetree") ||
+                   lower.Contains("oak") ||
+                   lower.Contains("pickable") ||
                    lower.Contains("fern") ||
                    lower.Contains("briar") ||
                    lower.Contains("vine") ||

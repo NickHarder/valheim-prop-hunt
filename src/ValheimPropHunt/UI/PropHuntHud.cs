@@ -17,43 +17,56 @@ namespace ValheimPropHunt.UI
 {
     public static class PropHuntHud
     {
-        private static readonly Color DefaultTopBarColor = new Color(0.98f, 0.86f, 0.56f, 1f);
+        private static readonly Color DefaultTopBarColor = new Color(1.0f, 0.886f, 0.580f, 1.0f);
+        private static readonly Color WarmParchmentColor = new Color(0.949f, 0.894f, 0.776f, 1.0f);
+        private static readonly Color WeatheredDarkOakBgColor = new Color(0.133f, 0.090f, 0.059f, 0.88f);
+        private static readonly Color HammeredGoldBorderColor = new Color(0.784f, 0.608f, 0.235f, 0.90f);
+        private static readonly Color HammeredGoldActiveBorderColor = new Color(1.0f, 0.851f, 0.490f, 0.98f);
+        private static readonly Color HammeredGoldCooldownBorderColor = new Color(0.50f, 0.39f, 0.16f, 0.55f);
+        private static readonly Color TopBarOutlineColor = new Color(0.06f, 0.04f, 0.02f, 0.92f);
+        private static readonly Color TopBarShadowColor = new Color(0f, 0f, 0f, 0.85f);
         private static readonly Color PreHideCountdownColor = new Color(1.0f, 0.72f, 0.25f, 1f);
         private static readonly Color ActiveHuntCountdownColor = new Color(1.0f, 0.42f, 0.28f, 1f);
         private static readonly Color DefaultBlindfoldColor = Color.white;
         private static readonly Color PetrifiedHintColor = new Color(0.45f, 0.92f, 1.0f, 1f);
         private static readonly Color RescueHintColor = new Color(0.48f, 1.0f, 0.58f, 1f);
         private static readonly Color LateJoinBannerColor = new Color(0.96f, 0.88f, 0.66f, 0.96f);
-        private static readonly Color StatusPillGoldColor = new Color(1.0f, 0.88f, 0.36f, 1f);
+        private static readonly Color StatusPillGoldColor = new Color(1.0f, 0.886f, 0.580f, 1f);
         private static readonly Color StatusPillCyanColor = new Color(0.55f, 0.94f, 1.0f, 1f);
         private static readonly Color StatusPillAmberColor = new Color(1.0f, 0.74f, 0.28f, 1f);
         private static readonly Color BeehiveVignetteBaseColor = new Color(0.98f, 0.68f, 0.14f, 0.30f);
         private static readonly Color BeehiveBannerColor = new Color(1.0f, 0.82f, 0.26f, 0.96f);
         private static readonly Color AbilityReadyIconColor = Color.white;
-        private static readonly Color AbilityCooldownIconColor = new Color(0.55f, 0.58f, 0.64f, 0.44f);
-        private static readonly Color AbilityActiveIconColor = new Color(1.0f, 0.92f, 0.46f, 1f);
-        private static readonly Color AbilityPillBgNormal = new Color(0.06f, 0.07f, 0.11f, 0.82f);
-        private static readonly Color AbilityPillBgActive = new Color(0.20f, 0.16f, 0.06f, 0.90f);
-        private static readonly Color AbilityPillBgCooldown = new Color(0.05f, 0.05f, 0.08f, 0.64f);
-        private static readonly Color AbilityCooldownTextColor = new Color(0.76f, 0.78f, 0.82f, 0.85f);
-        private static readonly Color RadarLegendTextColor = new Color(0.90f, 0.90f, 0.86f, 0.94f);
+        private static readonly Color AbilityCooldownIconColor = new Color(0.62f, 0.56f, 0.48f, 0.46f);
+        private static readonly Color AbilityActiveIconColor = new Color(1.0f, 0.886f, 0.580f, 1f);
+        private static readonly Color AbilityPillBgNormal = new Color(0.133f, 0.090f, 0.059f, 0.88f);
+        private static readonly Color AbilityPillBgActive = new Color(0.24f, 0.17f, 0.08f, 0.94f);
+        private static readonly Color AbilityPillBgCooldown = new Color(0.09f, 0.06f, 0.04f, 0.72f);
+        private static readonly Color AbilityCooldownTextColor = new Color(0.72f, 0.66f, 0.56f, 0.82f);
+        private static readonly Color AbilityCooldownKeyColor = new Color(0.78f, 0.70f, 0.52f, 0.78f);
+        private static readonly Color RadarLegendTextColor = new Color(0.949f, 0.894f, 0.776f, 0.94f);
         private static readonly Color RoleCueHiderColor = new Color(0.62f, 0.96f, 0.72f, 1f);
         private static readonly Color RoleCueSeekerColor = new Color(1.0f, 0.76f, 0.42f, 1f);
 
         private const int MaxAbilityPillSlots = 8;
         private const int RadarLegendCount = 7;
         private const float RoleCueDisplayDurationSec = 9.0f;
+        private const float AbilityPillWidth = 112f;
+        private const float AbilityPillHeight = 46f;
+        private const float AbilityPillSpacing = 8f;
 
         private struct AbilityPillSlot
         {
             public GameObject Root;
             public Image Background;
+            public Outline BorderOutline;
             public Image Icon;
             public Text KeyText;
             public Text StatusText;
             public string LastIconKey;
             public int LastStateCode; // 0=normal, 1=cooldown, 2=active
             public string LastKeyLabel;
+            public string LastActionLabel;
             public string LastStatusLabel;
         }
 
@@ -73,6 +86,8 @@ namespace ValheimPropHunt.UI
         private static GameObject _roleCueBannerObj;
         private static Text _roleCueBannerText;
         private static GameObject _abilityStripObj;
+        private static RectTransform _abilityStripRect;
+        private static int _lastAbilityStripSlotCount = -1;
         private static readonly AbilityPillSlot[] AbilityPills = new AbilityPillSlot[MaxAbilityPillSlots];
         private static GameObject _radarLegendObj;
         private static readonly Image[] RadarLegendIcons = new Image[RadarLegendCount];
@@ -588,71 +603,81 @@ namespace ValheimPropHunt.UI
                     _lastTopBarStormDps = stormDps;
 
                     TopBarSb.Clear();
-                    if (stormActive)
-                    {
-                        if (stormOutside)
-                        {
-                            TopBarSb.Append("OUTSIDE STORM RING (-");
-                            TopBarSb.Append(stormDps);
-                            TopBarSb.Append(" HP/s) — MOVE TO CENTER!   |   ");
-                        }
-                        else
-                        {
-                            TopBarSb.Append("ODIN STORM: SAFE (");
-                            TopBarSb.Append(stormRadiusMeters);
-                            TopBarSb.Append("m)   |   ");
-                        }
-                    }
-
                     if (isOverdrive)
                     {
-                        TopBarSb.Append("OVERDRIVE!   |   ");
+                        TopBarSb.Append("OVERDRIVE  ·  ");
                     }
 
                     if (rouletteWarnSec > 0)
                     {
                         TopBarSb.Append("MORPH IN ");
                         TopBarSb.Append(rouletteWarnSec);
-                        TopBarSb.Append("s!  |  ");
-                    }
-
-                    if (mode != MatchMode.Standard)
-                    {
-                        TopBarSb.Append('[');
-                        TopBarSb.Append(mode.ToDisplayName());
-                        TopBarSb.Append("]   |   ");
+                        TopBarSb.Append("s  ·  ");
                     }
 
                     if (arenaName.Length > 0)
                     {
-                        TopBarSb.Append(arenaName);
-                        TopBarSb.Append("   |   ");
+                        if (mode != MatchMode.Standard)
+                        {
+                            TopBarSb.Append(mode.ToDisplayName().ToUpperInvariant());
+                            TopBarSb.Append("  ·  ");
+                        }
+
+                        TopBarSb.Append(arenaName.ToUpperInvariant());
+                    }
+                    else if (mode != MatchMode.Standard)
+                    {
+                        TopBarSb.Append(mode.ToDisplayName().ToUpperInvariant());
+                        TopBarSb.Append(" PROP HUNT");
+                    }
+                    else
+                    {
+                        TopBarSb.Append("OPEN-WORLD PROP HUNT");
+                    }
+
+                    TopBarSb.Append(" — ");
+                    AppendFormattedTime(TopBarSb, wholeSec);
+
+                    TopBarSb.Append("\n<size=14><color=#EFE2C4>");
+                    if (stormActive)
+                    {
+                        if (stormOutside)
+                        {
+                            TopBarSb.Append("OUTSIDE STORM (-");
+                            TopBarSb.Append(stormDps);
+                            TopBarSb.Append(" HP/s) — MOVE TO CENTER   ·   ");
+                        }
+                        else
+                        {
+                            TopBarSb.Append("Odin Storm Safe (");
+                            TopBarSb.Append(stormRadiusMeters);
+                            TopBarSb.Append("m)   ·   ");
+                        }
                     }
 
                     TopBarSb.Append(GetPhaseLabel(phase));
-                    TopBarSb.Append("   |   ");
-                    AppendFormattedTime(TopBarSb, wholeSec);
-                    TopBarSb.Append("   |   ");
+                    TopBarSb.Append("   ·   ");
 
                     if (mode == MatchMode.PracticeSeeker)
                     {
-                        TopBarSb.Append("Decoys: ");
+                        TopBarSb.Append("Decoys ");
                         TopBarSb.Append(countA);
                         TopBarSb.Append('/');
                         TopBarSb.Append(countB);
-                        TopBarSb.Append("   Seekers: ");
+                        TopBarSb.Append("   ·   Seekers ");
                         TopBarSb.Append(countC);
                     }
                     else
                     {
-                        TopBarSb.Append("Hiders: ");
+                        TopBarSb.Append("Hiders ");
                         TopBarSb.Append(countA);
-                        TopBarSb.Append("   Seekers: ");
+                        TopBarSb.Append("   ·   Seekers ");
                         TopBarSb.Append(countB);
                     }
 
-                    TopBarSb.Append("   |   You: ");
+                    TopBarSb.Append("   ·   You: ");
                     TopBarSb.Append(localRole == PlayerRole.None ? "Observer" : PropHuntState.RoleToString(localRole));
+                    TopBarSb.Append("</color></size>");
                     _topBarText.text = TopBarSb.ToString();
                 }
             }
@@ -663,7 +688,7 @@ namespace ValheimPropHunt.UI
             // 2c. Concise 1-Line Newcomer Role & Objective Cue Banner on round start / role swap
             UpdateRoleObjectiveCueBanner(phase, mode, local, localRole, showBlindfold);
 
-            // 3. Bottom-Left Hider / Seeker / Spectator Controls Hint
+            // 3. Bottom Controls Hint (hidden during active gameplay for Hider/Seeker; only shown for Spectator)
             KeyCode scoreboardKey = PropHuntConfig.ScoreboardKey != null ? PropHuntConfig.ScoreboardKey.Value : KeyCode.F3;
             KeyCode menuKey = PropHuntConfig.MenuKey != null ? PropHuntConfig.MenuKey.Value : KeyCode.F4;
             int hintKind = 0;
@@ -680,7 +705,8 @@ namespace ValheimPropHunt.UI
                 hintKind = 3;
             }
 
-            bool showControlsHint = hintKind != 0;
+            bool isActiveGameplay = phase == PropHuntPhase.PreHide || phase == PropHuntPhase.ActiveHunt;
+            bool showControlsHint = hintKind == 3 || (hintKind != 0 && !isActiveGameplay);
             SetActiveSafe(_controlsHintObj, showControlsHint);
             if (showControlsHint && _controlsHintText != null)
             {
@@ -1019,9 +1045,9 @@ namespace ValheimPropHunt.UI
                 }
                 else
                 {
-                    if (_controlsHintText.color != Color.white)
+                    if (_controlsHintText.color != WarmParchmentColor)
                     {
-                        _controlsHintText.color = Color.white;
+                        _controlsHintText.color = WarmParchmentColor;
                     }
 
                     string spectateLabel = PropOrbitCameraPatches.CurrentSpectateTargetLabel ?? "Free-Fly";
@@ -1747,8 +1773,10 @@ namespace ValheimPropHunt.UI
                 AbilityPills[i].LastIconKey = null;
                 AbilityPills[i].LastStateCode = -1;
                 AbilityPills[i].LastKeyLabel = null;
+                AbilityPills[i].LastActionLabel = null;
                 AbilityPills[i].LastStatusLabel = null;
             }
+            _lastAbilityStripSlotCount = -1;
             _lastTopBarCountA = -1;
             _lastTopBarCountB = -1;
             _lastTopBarCountC = -1;
@@ -1879,15 +1907,15 @@ namespace ValheimPropHunt.UI
             _blindfoldText.resizeTextMinSize = 18;
             _blindfoldText.resizeTextMaxSize = 32;
 
-            // Top-center match bar
+            // Top-center match bar (UI Skin B: fully transparent diegetic header with crisp gold outlined typography)
             _topBarObj = CreatePanel(
                 "PropHuntTopBar",
                 _rootObj.transform,
                 new Vector2(0.5f, 1f),
                 new Vector2(0.5f, 1f),
-                new Vector2(-580f, -52f),
-                new Vector2(580f, -12f),
-                new Color(0.05f, 0.05f, 0.08f, 0.78f));
+                new Vector2(-420f, -66f),
+                new Vector2(420f, -10f),
+                new Color(0f, 0f, 0f, 0f));
 
             var modeBadgeGo = new GameObject("TopBarModeBadgeIcon", typeof(RectTransform), typeof(Image));
             modeBadgeGo.transform.SetParent(_topBarObj.transform, false);
@@ -1895,8 +1923,8 @@ namespace ValheimPropHunt.UI
             badgeRt.anchorMin = new Vector2(0f, 0.5f);
             badgeRt.anchorMax = new Vector2(0f, 0.5f);
             badgeRt.pivot = new Vector2(0f, 0.5f);
-            badgeRt.anchoredPosition = new Vector2(8f, 0f);
-            badgeRt.sizeDelta = new Vector2(30f, 30f);
+            badgeRt.anchoredPosition = new Vector2(8f, 8f);
+            badgeRt.sizeDelta = new Vector2(28f, 28f);
             _topBarModeBadgeImage = modeBadgeGo.GetComponent<Image>();
             _topBarModeBadgeImage.preserveAspect = true;
             _topBarModeBadgeImage.raycastTarget = false;
@@ -1907,16 +1935,28 @@ namespace ValheimPropHunt.UI
                 "TopBarText",
                 _topBarObj.transform,
                 font,
-                20,
+                22,
                 DefaultTopBarColor,
                 TextAnchor.MiddleCenter,
                 Vector2.zero,
                 Vector2.one,
-                new Vector2(44f, 2f),
-                new Vector2(-10f, -2f));
-            _topBarText.resizeTextForBestFit = true;
-            _topBarText.resizeTextMinSize = 13;
-            _topBarText.resizeTextMaxSize = 20;
+                new Vector2(42f, 0f),
+                new Vector2(-42f, 0f));
+            _topBarText.supportRichText = true;
+            _topBarText.resizeTextForBestFit = false;
+            _topBarText.horizontalOverflow = HorizontalWrapMode.Overflow;
+            _topBarText.verticalOverflow = VerticalWrapMode.Overflow;
+
+            Outline topBarOutline = _topBarText.GetComponent<Outline>();
+            if (topBarOutline != null)
+            {
+                topBarOutline.effectColor = TopBarOutlineColor;
+                topBarOutline.effectDistance = new Vector2(1.2f, -1.2f);
+            }
+
+            Shadow topBarShadow = _topBarText.gameObject.AddComponent<Shadow>();
+            topBarShadow.effectColor = TopBarShadowColor;
+            topBarShadow.effectDistance = new Vector2(2f, -2f);
 
             // Compact top-center twist status pill (Forsaken Surge / Mead Buff / Wisplight Shroud)
             _statusPillObj = CreatePanel(
@@ -1924,9 +1964,10 @@ namespace ValheimPropHunt.UI
                 _rootObj.transform,
                 new Vector2(0.5f, 1f),
                 new Vector2(0.5f, 1f),
-                new Vector2(-460f, -84f),
-                new Vector2(460f, -56f),
-                new Color(0.05f, 0.06f, 0.10f, 0.72f));
+                new Vector2(-440f, -98f),
+                new Vector2(440f, -70f),
+                WeatheredDarkOakBgColor);
+            AddHammeredGoldOutline(_statusPillObj, new Color(0.784f, 0.608f, 0.235f, 0.72f), new Vector2(1.2f, -1.2f));
             _statusPillText = CreateTextElement(
                 "StatusPillText",
                 _statusPillObj.transform,
@@ -1948,9 +1989,10 @@ namespace ValheimPropHunt.UI
                 _rootObj.transform,
                 new Vector2(0.5f, 1f),
                 new Vector2(0.5f, 1f),
-                new Vector2(-480f, -118f),
-                new Vector2(480f, -88f),
-                new Color(0.05f, 0.06f, 0.10f, 0.80f));
+                new Vector2(-460f, -132f),
+                new Vector2(460f, -102f),
+                WeatheredDarkOakBgColor);
+            AddHammeredGoldOutline(_roleCueBannerObj, new Color(0.784f, 0.608f, 0.235f, 0.76f), new Vector2(1.2f, -1.2f));
             _roleCueBannerText = CreateTextElement(
                 "RoleObjectiveCueText",
                 _roleCueBannerObj.transform,
@@ -2018,8 +2060,8 @@ namespace ValheimPropHunt.UI
                 TextAnchor.MiddleCenter,
                 new Vector2(0.5f, 1f),
                 new Vector2(0.5f, 1f),
-                new Vector2(-280f, -124f),
-                new Vector2(280f, -92f));
+                new Vector2(-280f, -138f),
+                new Vector2(280f, -106f));
             _beehiveBannerText.text = "THE BEES ARE NOT HAPPY!";
 
             // Subtle top-center pill for non-participating players when a match is in progress
@@ -2030,7 +2072,8 @@ namespace ValheimPropHunt.UI
                 new Vector2(0.5f, 1f),
                 new Vector2(-270f, -44f),
                 new Vector2(270f, -14f),
-                new Color(0.05f, 0.05f, 0.08f, 0.68f));
+                WeatheredDarkOakBgColor);
+            AddHammeredGoldOutline(_lateJoinBannerObj, HammeredGoldBorderColor, new Vector2(1.2f, -1.2f));
             _lateJoinBannerText = CreateTextElement(
                 "LateJoinBannerText",
                 _lateJoinBannerObj.transform,
@@ -2046,31 +2089,32 @@ namespace ValheimPropHunt.UI
             _lateJoinBannerText.resizeTextMinSize = 11;
             _lateJoinBannerText.resizeTextMaxSize = 14;
 
-            // Bottom-left Hider / Seeker / Spectator controls hint
+            // Compact bottom-center Spectator controls hint (hidden during active Hider/Seeker gameplay)
             _controlsHintObj = CreatePanel(
                 "PropHuntControlsHint",
                 _rootObj.transform,
-                new Vector2(0f, 0f),
-                new Vector2(0f, 0f),
-                new Vector2(20f, 20f),
-                new Vector2(1220f, 70f),
-                new Color(0.05f, 0.05f, 0.08f, 0.72f));
+                new Vector2(0.5f, 0f),
+                new Vector2(0.5f, 0f),
+                new Vector2(-420f, 18f),
+                new Vector2(420f, 52f),
+                WeatheredDarkOakBgColor);
+            AddHammeredGoldOutline(_controlsHintObj, HammeredGoldBorderColor, new Vector2(1.2f, -1.2f));
             _controlsHintText = CreateTextElement(
                 "ControlsHintText",
                 _controlsHintObj.transform,
                 font,
-                15,
-                Color.white,
-                TextAnchor.MiddleLeft,
+                14,
+                WarmParchmentColor,
+                TextAnchor.MiddleCenter,
                 Vector2.zero,
                 Vector2.one,
                 new Vector2(12f, 3f),
                 new Vector2(-12f, -3f));
             _controlsHintText.resizeTextForBestFit = true;
             _controlsHintText.resizeTextMinSize = 10;
-            _controlsHintText.resizeTextMaxSize = 15;
+            _controlsHintText.resizeTextMaxSize = 14;
 
-            // Visual uGUI Ability Pill Strip above bottom-left controls hint
+            // Visual uGUI Ability Pill Strip anchored cleanly at bottom-center
             BuildAbilityPillStrip(font);
 
             // Compact Radar Legend Strip anchored directly under the top-right tactical minimap
@@ -2084,13 +2128,14 @@ namespace ValheimPropHunt.UI
                 new Vector2(0.5f, 0.5f),
                 new Vector2(-480f, -90f),
                 new Vector2(480f, 270f),
-                new Color(0.06f, 0.05f, 0.09f, 0.88f));
+                new Color(0.129f, 0.086f, 0.055f, 0.94f));
+            AddHammeredGoldOutline(_roundBannerObj, HammeredGoldBorderColor, new Vector2(1.8f, -1.8f));
             _roundBannerText = CreateTextElement(
                 "RoundBannerText",
                 _roundBannerObj.transform,
                 font,
                 22,
-                new Color(1f, 0.85f, 0.45f, 1f),
+                DefaultTopBarColor,
                 TextAnchor.MiddleCenter,
                 Vector2.zero,
                 Vector2.one,
@@ -2109,13 +2154,14 @@ namespace ValheimPropHunt.UI
                 new Vector2(0.5f, 0.5f),
                 new Vector2(-370f, -235f),
                 new Vector2(370f, 215f),
-                new Color(0.04f, 0.04f, 0.07f, 0.90f));
+                new Color(0.129f, 0.086f, 0.055f, 0.94f));
+            AddHammeredGoldOutline(_scoreboardObj, HammeredGoldBorderColor, new Vector2(1.8f, -1.8f));
             _scoreboardText = CreateTextElement(
                 "ScoreboardText",
                 _scoreboardObj.transform,
                 font,
                 18,
-                Color.white,
+                WarmParchmentColor,
                 TextAnchor.UpperLeft,
                 Vector2.zero,
                 Vector2.one,
@@ -2151,6 +2197,8 @@ namespace ValheimPropHunt.UI
             _roleCueBannerObj = null;
             _roleCueBannerText = null;
             _abilityStripObj = null;
+            _abilityStripRect = null;
+            _lastAbilityStripSlotCount = -1;
             for (int i = 0; i < MaxAbilityPillSlots; i++)
             {
                 AbilityPills[i] = default;
@@ -2181,26 +2229,30 @@ namespace ValheimPropHunt.UI
         {
             _abilityStripObj = new GameObject("PropHuntAbilityPillStrip", typeof(RectTransform));
             _abilityStripObj.transform.SetParent(_rootObj.transform, false);
-            RectTransform stripRt = _abilityStripObj.GetComponent<RectTransform>();
-            stripRt.anchorMin = new Vector2(0f, 0f);
-            stripRt.anchorMax = new Vector2(0f, 0f);
-            stripRt.pivot = new Vector2(0f, 0f);
-            stripRt.anchoredPosition = new Vector2(20f, 76f);
-            stripRt.sizeDelta = new Vector2(MaxAbilityPillSlots * 102f, 44f);
+            _abilityStripRect = _abilityStripObj.GetComponent<RectTransform>();
+            _abilityStripRect.anchorMin = new Vector2(0.5f, 0f);
+            _abilityStripRect.anchorMax = new Vector2(0.5f, 0f);
+            _abilityStripRect.pivot = new Vector2(0.5f, 0f);
+            _abilityStripRect.anchoredPosition = new Vector2(0f, 22f);
+            float maxWidth = MaxAbilityPillSlots * AbilityPillWidth + (MaxAbilityPillSlots - 1) * AbilityPillSpacing;
+            _abilityStripRect.sizeDelta = new Vector2(maxWidth, AbilityPillHeight);
 
-            const float pillWidth = 96f;
-            const float pillSpacing = 6f;
             for (int i = 0; i < MaxAbilityPillSlots; i++)
             {
-                float x = i * (pillWidth + pillSpacing);
+                float x = i * (AbilityPillWidth + AbilityPillSpacing);
                 GameObject pillGo = CreatePanel(
                     $"AbilityPill_{i}",
                     _abilityStripObj.transform,
                     new Vector2(0f, 0f),
                     new Vector2(0f, 0f),
                     new Vector2(x, 0f),
-                    new Vector2(x + pillWidth, 44f),
+                    new Vector2(x + AbilityPillWidth, AbilityPillHeight),
                     AbilityPillBgNormal);
+
+                Image pillBg = pillGo.GetComponent<Image>();
+                Outline pillOutline = pillBg.gameObject.AddComponent<Outline>();
+                pillOutline.effectColor = HammeredGoldBorderColor;
+                pillOutline.effectDistance = new Vector2(1.5f, -1.5f);
 
                 var iconGo = new GameObject("Icon", typeof(RectTransform), typeof(Image));
                 iconGo.transform.SetParent(pillGo.transform, false);
@@ -2209,7 +2261,7 @@ namespace ValheimPropHunt.UI
                 iconRt.anchorMax = new Vector2(0f, 0.5f);
                 iconRt.pivot = new Vector2(0f, 0.5f);
                 iconRt.anchoredPosition = new Vector2(6f, 0f);
-                iconRt.sizeDelta = new Vector2(30f, 30f);
+                iconRt.sizeDelta = new Vector2(26f, 26f);
                 Image iconImg = iconGo.GetComponent<Image>();
                 iconImg.preserveAspect = true;
                 iconImg.raycastTarget = false;
@@ -2218,28 +2270,28 @@ namespace ValheimPropHunt.UI
                     "KeyLabel",
                     pillGo.transform,
                     font,
-                    11,
+                    12,
                     DefaultTopBarColor,
                     TextAnchor.UpperLeft,
                     Vector2.zero,
                     Vector2.one,
-                    new Vector2(40f, 20f),
+                    new Vector2(36f, 21f),
                     new Vector2(-4f, -3f));
                 keyText.resizeTextForBestFit = true;
                 keyText.resizeTextMinSize = 8;
-                keyText.resizeTextMaxSize = 11;
+                keyText.resizeTextMaxSize = 12;
 
                 Text statusText = CreateTextElement(
                     "StatusLabel",
                     pillGo.transform,
                     font,
                     11,
-                    Color.white,
+                    WarmParchmentColor,
                     TextAnchor.LowerLeft,
                     Vector2.zero,
                     Vector2.one,
-                    new Vector2(40f, 3f),
-                    new Vector2(-4f, -20f));
+                    new Vector2(36f, 3f),
+                    new Vector2(-4f, -21f));
                 statusText.resizeTextForBestFit = true;
                 statusText.resizeTextMinSize = 8;
                 statusText.resizeTextMaxSize = 11;
@@ -2247,13 +2299,15 @@ namespace ValheimPropHunt.UI
                 AbilityPills[i] = new AbilityPillSlot
                 {
                     Root = pillGo,
-                    Background = pillGo.GetComponent<Image>(),
+                    Background = pillBg,
+                    BorderOutline = pillOutline,
                     Icon = iconImg,
                     KeyText = keyText,
                     StatusText = statusText,
                     LastIconKey = null,
                     LastStateCode = -1,
                     LastKeyLabel = null,
+                    LastActionLabel = null,
                     LastStatusLabel = null
                 };
                 pillGo.SetActive(false);
@@ -2269,7 +2323,8 @@ namespace ValheimPropHunt.UI
                 new Vector2(1f, 1f),
                 new Vector2(-248f, -264f),
                 new Vector2(-12f, -218f),
-                new Color(0.05f, 0.06f, 0.09f, 0.76f));
+                WeatheredDarkOakBgColor);
+            AddHammeredGoldOutline(_radarLegendObj, new Color(0.784f, 0.608f, 0.235f, 0.72f), new Vector2(1.2f, -1.2f));
 
             PropHuntRadarLegendIcon[] legendIcons =
             {
@@ -2358,7 +2413,7 @@ namespace ValheimPropHunt.UI
                     return;
                 }
 
-                // [G] Disguise / Copy (or Body-Swap in GuessWho)
+                // [G] Morph (or Body-Swap in GuessWho / Auto Morph in PropRoulette)
                 KeyCode disguiseKey = PropHuntConfig.DisguiseKey != null ? PropHuntConfig.DisguiseKey.Value : KeyCode.G;
                 string disguiseKeyStr = GetCachedKeyLabel(ref _cachedDisguiseKey, ref _cachedDisguiseKeyLabel, disguiseKey);
                 if (mode == MatchMode.GuessWho)
@@ -2370,7 +2425,8 @@ namespace ValheimPropHunt.UI
                         slot++,
                         PropHuntIconAtlas.KeyAbilityDisguise,
                         disguiseKeyStr,
-                        gwCdSec > 0 ? FormatSecondsShort(gwCdSec) : "Swap",
+                        "Swap",
+                        gwCdSec > 0 ? FormatSecondsShort(gwCdSec) : "Ready",
                         gwCdSec > 0 ? 1 : 0);
                 }
                 else if (mode == MatchMode.PropRoulette && phase == PropHuntPhase.ActiveHunt)
@@ -2380,6 +2436,7 @@ namespace ValheimPropHunt.UI
                         slot++,
                         PropHuntIconAtlas.KeyAbilityDisguise,
                         "Auto",
+                        "Morph",
                         FormatSecondsShort(morphSec),
                         1);
                 }
@@ -2393,11 +2450,12 @@ namespace ValheimPropHunt.UI
                         slot++,
                         PropHuntIconAtlas.KeyAbilityDisguise,
                         disguiseKeyStr,
-                        hasLimit ? FormatChargesShort(rem) : "Copy",
+                        "Morph",
+                        hasLimit ? FormatChargesShort(rem) : "Ready",
                         exhausted ? 1 : 0);
                 }
 
-                // [F] Freeze Lock
+                // [F] Lock
                 KeyCode lockKey = PropHuntConfig.LockPositionKey != null ? PropHuntConfig.LockPositionKey.Value : KeyCode.F;
                 string lockKeyStr = GetCachedKeyLabel(ref _cachedLockKey, ref _cachedLockKeyLabel, lockKey);
                 bool isLocked = PropHuntState.IsPositionLocked(local);
@@ -2405,7 +2463,8 @@ namespace ValheimPropHunt.UI
                     slot++,
                     PropHuntIconAtlas.KeyAbilityFreezeLock,
                     lockKeyStr,
-                    isLocked ? "LOCK" : "Free",
+                    "Lock",
+                    isLocked ? "LOCKED" : "Free",
                     isLocked ? 2 : 0);
 
                 // [T] Taunt
@@ -2417,10 +2476,11 @@ namespace ValheimPropHunt.UI
                     slot++,
                     PropHuntIconAtlas.KeyAbilityTaunt,
                     tauntKeyStr,
+                    "Taunt",
                     tauntSec > 0 ? FormatSecondsShort(tauntSec) : "Ready",
                     tauntSec > 0 ? 1 : 0);
 
-                // [X] Decoy Clone
+                // [X] Decoy
                 KeyCode decoyKey = PropHuntConfig.DecoyDropKey != null ? PropHuntConfig.DecoyDropKey.Value : KeyCode.X;
                 string decoyKeyStr = GetCachedKeyLabel(ref _cachedDecoyKey, ref _cachedDecoyKeyLabel, decoyKey);
                 int decoyCharges = Math.Max(0, PropHuntState.LocalDecoyCharges);
@@ -2429,6 +2489,7 @@ namespace ValheimPropHunt.UI
                     slot++,
                     PropHuntIconAtlas.KeyAbilityDecoyClone,
                     decoyKeyStr,
+                    "Decoy",
                     FormatChargesShort(decoyCharges),
                     decoyReady ? 0 : 1);
 
@@ -2445,11 +2506,12 @@ namespace ValheimPropHunt.UI
                         slot++,
                         PropHuntIconAtlas.KeyAbilityMirageSwap,
                         "Alt+" + decoyKeyStr,
-                        mirageSec > 0 ? FormatSecondsShort(mirageSec) : "Swap",
+                        "Mirage",
+                        mirageSec > 0 ? FormatSecondsShort(mirageSec) : "Ready",
                         mirageSec > 0 ? 1 : 2);
                 }
 
-                // [C] Smoke Puff
+                // [C] Smoke
                 KeyCode smokeKey = PropHuntConfig.SmokePuffKey != null ? PropHuntConfig.SmokePuffKey.Value : KeyCode.C;
                 string smokeKeyStr = GetCachedKeyLabel(ref _cachedSmokeKey, ref _cachedSmokeKeyLabel, smokeKey);
                 int smokeCharges = Math.Max(0, PropHuntState.LocalSmokeCharges);
@@ -2460,6 +2522,7 @@ namespace ValheimPropHunt.UI
                         slot++,
                         PropHuntIconAtlas.KeyAbilitySmokePuff,
                         smokeKeyStr,
+                        "Smoke",
                         FormatChargesShort(smokeCharges),
                         smokeReady ? 0 : 1);
                 }
@@ -2482,6 +2545,7 @@ namespace ValheimPropHunt.UI
                         slot++,
                         PropHuntIconAtlas.KeyAbilityAnkleBiter,
                         tackleKeyStr,
+                        "Tackle",
                         ankleSec > 0 ? FormatSecondsShort(ankleSec) : "Ready",
                         ankleSec > 0 ? 1 : 0);
                 }
@@ -2503,6 +2567,7 @@ namespace ValheimPropHunt.UI
                     PropHuntIconAtlas.GetKitKey(loadout),
                     "1",
                     "Melee",
+                    "Ready",
                     0);
 
                 // Seeker tactical utility
@@ -2513,6 +2578,7 @@ namespace ValheimPropHunt.UI
                     slot++,
                     PropHuntIconAtlas.GetUtilityKey(utility),
                     "2",
+                    "Utility",
                     utilSec > 0 ? FormatSecondsShort(utilSec) : "Ready",
                     utilSec > 0 ? 1 : 0);
 
@@ -2527,6 +2593,7 @@ namespace ValheimPropHunt.UI
                         slot++,
                         PropHuntIconAtlas.KeyAbilityEchoRecon,
                         reconKeyStr,
+                        "Echo",
                         echoSec > 0 ? FormatSecondsShort(echoSec) : "Ready",
                         echoSec > 0 ? 1 : 0);
                 }
@@ -2536,6 +2603,13 @@ namespace ValheimPropHunt.UI
                 {
                     AppendForsakenAbilityPill(ref slot);
                 }
+            }
+
+            if (slot > 0 && _abilityStripRect != null && _lastAbilityStripSlotCount != slot)
+            {
+                _lastAbilityStripSlotCount = slot;
+                float totalWidth = slot * AbilityPillWidth + Math.Max(0, slot - 1) * AbilityPillSpacing;
+                _abilityStripRect.sizeDelta = new Vector2(totalWidth, AbilityPillHeight);
             }
 
             SetActiveSafe(_abilityStripObj, slot > 0);
@@ -2552,20 +2626,20 @@ namespace ValheimPropHunt.UI
             if (PropHuntState.LocalForsakenActiveRemaining > 0.05f)
             {
                 int sec = Mathf.CeilToInt(PropHuntState.LocalForsakenActiveRemaining);
-                SetAbilityPill(slot++, PropHuntIconAtlas.KeyAbilityForsakenSurge, keyStr, FormatSecondsShort(sec), 2);
+                SetAbilityPill(slot++, PropHuntIconAtlas.KeyAbilityForsakenSurge, keyStr, "Surge", FormatSecondsShort(sec), 2);
             }
             else if (PropHuntState.LocalForsakenCharge >= PropHuntState.ForsakenReadyThreshold)
             {
-                SetAbilityPill(slot++, PropHuntIconAtlas.KeyAbilityForsakenSurge, keyStr, "READY", 2);
+                SetAbilityPill(slot++, PropHuntIconAtlas.KeyAbilityForsakenSurge, keyStr, "Surge", "READY", 2);
             }
             else
             {
                 int pct = Mathf.Clamp(Mathf.RoundToInt(PropHuntState.LocalForsakenCharge), 0, 99);
-                SetAbilityPill(slot++, PropHuntIconAtlas.KeyAbilityForsakenSurge, keyStr, FormatPercentShort(pct), 1);
+                SetAbilityPill(slot++, PropHuntIconAtlas.KeyAbilityForsakenSurge, keyStr, "Surge", FormatPercentShort(pct), 1);
             }
         }
 
-        private static void SetAbilityPill(int index, string iconKey, string keyLabel, string statusLabel, int stateCode)
+        private static void SetAbilityPill(int index, string iconKey, string keyLabel, string actionLabel, string statusLabel, int stateCode)
         {
             if (index < 0 || index >= MaxAbilityPillSlots)
             {
@@ -2608,23 +2682,43 @@ namespace ValheimPropHunt.UI
                         : (stateCode == 1 ? AbilityPillBgCooldown : AbilityPillBgNormal);
                 }
 
+                if (pill.BorderOutline != null)
+                {
+                    pill.BorderOutline.effectColor = stateCode == 2
+                        ? HammeredGoldActiveBorderColor
+                        : (stateCode == 1 ? HammeredGoldCooldownBorderColor : HammeredGoldBorderColor);
+                }
+
+                if (pill.KeyText != null)
+                {
+                    pill.KeyText.color = stateCode == 1 ? AbilityCooldownKeyColor : DefaultTopBarColor;
+                }
+
                 if (pill.StatusText != null)
                 {
                     pill.StatusText.color = stateCode == 2
-                        ? StatusPillGoldColor
-                        : (stateCode == 1 ? AbilityCooldownTextColor : Color.white);
+                        ? DefaultTopBarColor
+                        : (stateCode == 1 ? AbilityCooldownTextColor : WarmParchmentColor);
                 }
             }
 
-            if (!string.Equals(pill.LastKeyLabel, keyLabel, StringComparison.Ordinal))
+            if (!string.Equals(pill.LastKeyLabel, keyLabel, StringComparison.Ordinal) ||
+                !string.Equals(pill.LastActionLabel, actionLabel, StringComparison.Ordinal))
             {
                 pill.LastKeyLabel = keyLabel;
+                pill.LastActionLabel = actionLabel;
                 if (pill.KeyText != null)
                 {
                     AbilityPillSb.Clear();
                     AbilityPillSb.Append('[');
                     AbilityPillSb.Append(keyLabel ?? string.Empty);
                     AbilityPillSb.Append(']');
+                    if (!string.IsNullOrEmpty(actionLabel))
+                    {
+                        AbilityPillSb.Append(' ');
+                        AbilityPillSb.Append(actionLabel);
+                    }
+
                     pill.KeyText.text = AbilityPillSb.ToString();
                 }
             }
@@ -2685,6 +2779,24 @@ namespace ValheimPropHunt.UI
             img.color = backgroundColor;
             img.raycastTarget = false;
             return go;
+        }
+
+        private static Outline AddHammeredGoldOutline(GameObject go, Color color, Vector2 distance)
+        {
+            if (go == null)
+            {
+                return null;
+            }
+
+            Outline outline = go.GetComponent<Outline>();
+            if (outline == null)
+            {
+                outline = go.AddComponent<Outline>();
+            }
+
+            outline.effectColor = color;
+            outline.effectDistance = distance;
+            return outline;
         }
 
         private static Text CreateTextElement(

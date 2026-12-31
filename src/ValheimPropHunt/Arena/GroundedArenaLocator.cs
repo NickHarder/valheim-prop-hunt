@@ -596,6 +596,40 @@ namespace ValheimPropHunt.Arena
             return false;
         }
 
+        public static bool ShouldSnapOutdoorPropToTerrain(
+            string prefabName,
+            float localY,
+            float localX,
+            float localZ,
+            IReadOnlyList<Vector2> floorTileXZ,
+            float floorSnapRadius = 2.35f)
+        {
+            if (float.IsNaN(localY) || float.IsInfinity(localY) || localY > 0.60f ||
+                float.IsNaN(localX) || float.IsInfinity(localX) ||
+                float.IsNaN(localZ) || float.IsInfinity(localZ) ||
+                IsStructuralArenaPiecePrefab(prefabName))
+            {
+                return false;
+            }
+
+            if (floorTileXZ != null && floorTileXZ.Count > 0)
+            {
+                float clampedRadius = Math.Max(0f, floorSnapRadius);
+                float radiusSq = clampedRadius * clampedRadius;
+                for (int i = 0; i < floorTileXZ.Count; i++)
+                {
+                    float dx = localX - floorTileXZ[i].x;
+                    float dz = localZ - floorTileXZ[i].y;
+                    if ((dx * dx + dz * dz) <= radiusSq)
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            return true;
+        }
+
         public static int HideOverlappingWorldFoliage(
             Vector3 origin,
             FootprintBounds footprint,
@@ -786,6 +820,7 @@ namespace ValheimPropHunt.Arena
 
                 bool isFoliage =
                     dest.m_destructibleType == DestructibleType.Tree ||
+                    go.GetComponentInParent<Pickable>() != null ||
                     IsShrubOrBushDestructibleName(go.name);
 
                 if (!isFoliage)

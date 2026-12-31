@@ -82,6 +82,10 @@ namespace ValheimPropHunt.Match
         private const int NpcObstacleWhiskerMask = (1 << 0) | (1 << 10) | (1 << 15);
         private static readonly int ShaderPropEmissionColor = Shader.PropertyToID("_EmissionColor");
         private static readonly int HashVfxSawDust = "vfx_SawDust".GetStableHashCode();
+        private static readonly int HashPrefabArmorStand = "armor_stand".GetStableHashCode();
+        private static readonly int HashPrefabGuardStone = "guard_stone".GetStableHashCode();
+        private static readonly int HashPrefabSurtlingCore = "SurtlingCore".GetStableHashCode();
+        private static readonly int HashPrefabDragonEgg = "DragonEgg".GetStableHashCode();
 
         private static readonly Color[] VariantCloakColors =
         {
@@ -152,10 +156,6 @@ namespace ValheimPropHunt.Match
 
         private static Material[] _variantCloakMaterials;
         private static Material[] _variantTunicMaterials;
-        private static Material _matSkin;
-        private static Material _matBeard;
-        private static Material _matLeather;
-        private static Material _matBoots;
         private static Material _matBeaconCore;
         private static Material _matBeaconRing;
 
@@ -1016,9 +1016,9 @@ namespace ValheimPropHunt.Match
                         float phase = _beaconAnimPhase + i * 1.4f;
                         float bobY = 1.18f + Mathf.Sin(phase) * 0.16f;
                         beacon.CrystalTransform.localPosition = new Vector3(0f, bobY, 0f);
-                        beacon.CrystalTransform.localRotation = Quaternion.Euler(45f, phase * 42f, 45f);
+                        beacon.CrystalTransform.localRotation = Quaternion.Euler(0f, phase * 42f, 0f);
                         float pulse = 1f + Mathf.Sin(phase * 1.8f) * 0.10f;
-                        beacon.CrystalTransform.localScale = new Vector3(0.32f * pulse, 0.46f * pulse, 0.32f * pulse);
+                        beacon.CrystalTransform.localScale = new Vector3(0.75f * pulse, 0.75f * pulse, 0.75f * pulse);
                     }
                 }
             }
@@ -1218,10 +1218,6 @@ namespace ValheimPropHunt.Match
                 _variantTunicMaterials = null;
             }
 
-            DestroyMaterial(ref _matSkin);
-            DestroyMaterial(ref _matBeard);
-            DestroyMaterial(ref _matLeather);
-            DestroyMaterial(ref _matBoots);
             DestroyMaterial(ref _matBeaconCore);
             DestroyMaterial(ref _matBeaconRing);
         }
@@ -1234,9 +1230,6 @@ namespace ValheimPropHunt.Match
         internal static VillagerVisualRig CreateVillagerVisualRig(string name, byte variantId, Transform parent)
         {
             EnsureMaterials();
-            int idx = variantId % GuessWhoSimulation.VariantCount;
-            Material cloakMat = _variantCloakMaterials[idx];
-            Material tunicMat = _variantTunicMaterials[idx];
 
             var root = new GameObject(name);
             if (parent != null)
@@ -1252,40 +1245,40 @@ namespace ValheimPropHunt.Match
             bodyPivot.transform.localPosition = Vector3.zero;
             bodyPivot.transform.localRotation = Quaternion.identity;
 
-            // Tunic torso + belt + variant cloak
-            GameObject tunic = CreateVisualPart(PrimitiveType.Cube, "Tunic", bodyPivot.transform, new Vector3(0f, 1.00f, 0f), new Vector3(0.50f, 0.68f, 0.30f), tunicMat);
-            CreateVisualPart(PrimitiveType.Cube, "Belt", bodyPivot.transform, new Vector3(0f, 0.72f, 0f), new Vector3(0.53f, 0.10f, 0.33f), _matLeather);
-            GameObject cloak = CreateVisualPart(PrimitiveType.Cube, "Cloak", bodyPivot.transform, new Vector3(0f, 0.96f, -0.18f), new Vector3(0.58f, 0.88f, 0.08f), cloakMat);
-
-            // Head pivot + head + hood/cap + Nordic beard
             var headPivot = new GameObject("HeadPivot");
             headPivot.transform.SetParent(bodyPivot.transform, false);
             headPivot.transform.localPosition = new Vector3(0f, 1.48f, 0f);
-            CreateVisualPart(PrimitiveType.Sphere, "Head", headPivot.transform, Vector3.zero, new Vector3(0.34f, 0.34f, 0.34f), _matSkin);
-            GameObject hood = CreateVisualPart(PrimitiveType.Sphere, "Hood", headPivot.transform, new Vector3(0f, 0.08f, -0.02f), new Vector3(0.39f, 0.28f, 0.39f), cloakMat);
-            CreateVisualPart(PrimitiveType.Cube, "Beard", headPivot.transform, new Vector3(0f, -0.11f, 0.12f), new Vector3(0.22f, 0.18f, 0.10f), _matBeard);
 
-            // Articulated Legs
             var leftLegPivot = new GameObject("LeftLegPivot");
             leftLegPivot.transform.SetParent(bodyPivot.transform, false);
             leftLegPivot.transform.localPosition = new Vector3(-0.13f, 0.66f, 0f);
-            CreateVisualPart(PrimitiveType.Capsule, "LeftLeg", leftLegPivot.transform, new Vector3(0f, -0.33f, 0f), new Vector3(0.16f, 0.33f, 0.16f), _matBoots);
 
             var rightLegPivot = new GameObject("RightLegPivot");
             rightLegPivot.transform.SetParent(bodyPivot.transform, false);
             rightLegPivot.transform.localPosition = new Vector3(0.13f, 0.66f, 0f);
-            CreateVisualPart(PrimitiveType.Capsule, "RightLeg", rightLegPivot.transform, new Vector3(0f, -0.33f, 0f), new Vector3(0.16f, 0.33f, 0.16f), _matBoots);
 
-            // Articulated Arms
             var leftArmPivot = new GameObject("LeftArmPivot");
             leftArmPivot.transform.SetParent(bodyPivot.transform, false);
             leftArmPivot.transform.localPosition = new Vector3(-0.33f, 1.26f, 0f);
-            CreateVisualPart(PrimitiveType.Capsule, "LeftArm", leftArmPivot.transform, new Vector3(0f, -0.25f, 0f), new Vector3(0.14f, 0.28f, 0.14f), tunicMat);
 
             var rightArmPivot = new GameObject("RightArmPivot");
             rightArmPivot.transform.SetParent(bodyPivot.transform, false);
             rightArmPivot.transform.localPosition = new Vector3(0.33f, 1.26f, 0f);
-            CreateVisualPart(PrimitiveType.Capsule, "RightArm", rightArmPivot.transform, new Vector3(0f, -0.25f, 0f), new Vector3(0.14f, 0.28f, 0.14f), tunicMat);
+
+            GameObject visualClone =
+                PropCloneFactory.CreateVisualPropClone(HashPrefabArmorStand, bodyPivot.transform) ??
+                PropCloneFactory.CreateVisualPropClone(HashPrefabGuardStone, bodyPivot.transform);
+            if (visualClone != null)
+            {
+                visualClone.name = "FallbackVillagerVisual";
+                visualClone.transform.localPosition = Vector3.zero;
+                visualClone.transform.localRotation = Quaternion.identity;
+            }
+            else
+            {
+                Color warmColor = Color.Lerp(GetVariantCloakColor(variantId), new Color(1.0f, 0.78f, 0.42f, 1f), 0.55f);
+                CreateGlowParticleMarker("FallbackVillagerGlow", bodyPivot.transform, new Vector3(0f, 1.15f, 0f), warmColor, 2.2f, 1.0f, _matBeaconCore);
+            }
 
             return new VillagerVisualRig
             {
@@ -1296,9 +1289,9 @@ namespace ValheimPropHunt.Match
                 RightArmPivot = rightArmPivot.transform,
                 LeftLegPivot = leftLegPivot.transform,
                 RightLegPivot = rightLegPivot.transform,
-                CloakRenderer = cloak.GetComponent<Renderer>(),
-                TunicRenderer = tunic.GetComponent<Renderer>(),
-                HoodRenderer = hood.GetComponent<Renderer>()
+                CloakRenderer = null,
+                TunicRenderer = null,
+                HoodRenderer = null
             };
         }
 
@@ -1673,41 +1666,133 @@ namespace ValheimPropHunt.Match
             var root = new GameObject($"PH_GuessWhoTaskBeacon_{taskIndex}");
             root.transform.position = worldPos;
 
-            GameObject ring = CreateVisualPart(
-                PrimitiveType.Cylinder,
-                "RuneRing",
-                root.transform,
-                new Vector3(0f, 0.05f, 0f),
-                new Vector3(1.10f, 0.025f, 1.10f),
-                _matBeaconRing);
-            DisableShadows(ring);
+            var ringObj = new GameObject("RuneRing");
+            ringObj.transform.SetParent(root.transform, false);
+            ringObj.transform.localPosition = new Vector3(0f, 0.08f, 0f);
+            ringObj.transform.localRotation = Quaternion.identity;
 
-            GameObject crystal = CreateVisualPart(
-                PrimitiveType.Cube,
-                "RuneCrystal",
-                root.transform,
-                new Vector3(0f, 1.18f, 0f),
-                new Vector3(0.32f, 0.46f, 0.32f),
+            LineRenderer lr = ringObj.AddComponent<LineRenderer>();
+            lr.useWorldSpace = false;
+            lr.loop = true;
+            const int ringSegments = 24;
+            lr.positionCount = ringSegments;
+            lr.startWidth = 0.08f;
+            lr.endWidth = 0.08f;
+            lr.numCapVertices = 2;
+            lr.shadowCastingMode = ShadowCastingMode.Off;
+            lr.receiveShadows = false;
+            if (_matBeaconRing != null)
+            {
+                lr.sharedMaterial = _matBeaconRing;
+            }
+
+            const float ringRadius = 0.58f;
+            for (int i = 0; i < ringSegments; i++)
+            {
+                float angle = (i / (float)ringSegments) * Mathf.PI * 2f;
+                lr.SetPosition(i, new Vector3(Mathf.Cos(angle) * ringRadius, 0f, Mathf.Sin(angle) * ringRadius));
+            }
+
+            var crystal = new GameObject("RuneCrystal");
+            crystal.transform.SetParent(root.transform, false);
+            crystal.transform.localPosition = new Vector3(0f, 1.18f, 0f);
+            crystal.transform.localRotation = Quaternion.identity;
+
+            GameObject crystalVisual =
+                PropCloneFactory.CreateVisualPropClone(HashPrefabSurtlingCore, crystal.transform) ??
+                PropCloneFactory.CreateVisualPropClone(HashPrefabDragonEgg, crystal.transform) ??
+                PropCloneFactory.CreateVisualPropClone(HashPrefabGuardStone, crystal.transform);
+            if (crystalVisual != null)
+            {
+                crystalVisual.name = "RuneCrystalPrefab";
+                crystalVisual.transform.localPosition = Vector3.zero;
+                crystalVisual.transform.localRotation = Quaternion.identity;
+                DisableShadowsRecursive(crystalVisual);
+            }
+
+            CreateGlowParticleMarker(
+                "RuneCrystalAura",
+                crystal.transform,
+                Vector3.zero,
+                new Color(0.24f, 0.94f, 1.0f, 1f),
+                3.2f,
+                1.4f,
                 _matBeaconCore);
-            crystal.transform.localRotation = Quaternion.Euler(45f, 0f, 45f);
-            DisableShadows(crystal);
 
             crystalTransform = crystal.transform;
             return root;
         }
 
-        private static void DisableShadows(GameObject go)
+        private static void CreateGlowParticleMarker(
+            string name,
+            Transform parent,
+            Vector3 localPos,
+            Color color,
+            float lightRange,
+            float lightIntensity,
+            Material particleMaterial)
+        {
+            var marker = new GameObject(name);
+            marker.transform.SetParent(parent, false);
+            marker.transform.localPosition = localPos;
+            marker.transform.localRotation = Quaternion.identity;
+
+            Light pointLight = marker.AddComponent<Light>();
+            pointLight.type = LightType.Point;
+            pointLight.color = color;
+            pointLight.range = lightRange;
+            pointLight.intensity = lightIntensity;
+            pointLight.shadows = LightShadows.None;
+
+            ParticleSystem ps = marker.AddComponent<ParticleSystem>();
+            ParticleSystem.MainModule main = ps.main;
+            main.loop = true;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.65f, 1.10f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(0.12f, 0.32f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.10f, 0.18f);
+            main.startColor = color;
+            main.gravityModifier = -0.10f;
+            main.maxParticles = 12;
+            main.simulationSpace = ParticleSystemSimulationSpace.Local;
+
+            ParticleSystem.EmissionModule emission = ps.emission;
+            emission.enabled = true;
+            emission.rateOverTime = 8f;
+
+            ParticleSystem.ShapeModule shape = ps.shape;
+            shape.enabled = true;
+            shape.shapeType = ParticleSystemShapeType.Sphere;
+            shape.radius = 0.24f;
+
+            ParticleSystemRenderer psRenderer = marker.GetComponent<ParticleSystemRenderer>();
+            if (psRenderer != null)
+            {
+                psRenderer.shadowCastingMode = ShadowCastingMode.Off;
+                psRenderer.receiveShadows = false;
+                if (particleMaterial != null)
+                {
+                    psRenderer.sharedMaterial = particleMaterial;
+                }
+            }
+
+            ps.Play();
+        }
+
+        private static void DisableShadowsRecursive(GameObject go)
         {
             if (go == null)
             {
                 return;
             }
 
-            Renderer r = go.GetComponent<Renderer>();
-            if (r != null)
+            Renderer[] renderers = go.GetComponentsInChildren<Renderer>(true);
+            for (int i = 0; i < renderers.Length; i++)
             {
-                r.shadowCastingMode = ShadowCastingMode.Off;
-                r.receiveShadows = false;
+                if (renderers[i] != null)
+                {
+                    renderers[i].shadowCastingMode = ShadowCastingMode.Off;
+                    renderers[i].receiveShadows = false;
+                }
             }
         }
 
@@ -1745,6 +1830,7 @@ namespace ValheimPropHunt.Match
             }
 
             Shader shader = Shader.Find("Standard") ?? Shader.Find("Sprites/Default");
+            Shader fxShader = Shader.Find("Sprites/Default") ?? shader;
             _variantCloakMaterials = new Material[GuessWhoSimulation.VariantCount];
             _variantTunicMaterials = new Material[GuessWhoSimulation.VariantCount];
 
@@ -1754,17 +1840,12 @@ namespace ValheimPropHunt.Match
                 _variantTunicMaterials[i] = CreateMaterial(shader, VariantTunicColors[i]);
             }
 
-            _matSkin = CreateMaterial(shader, new Color(0.84f, 0.68f, 0.54f, 1f));
-            _matBeard = CreateMaterial(shader, new Color(0.42f, 0.28f, 0.16f, 1f));
-            _matLeather = CreateMaterial(shader, new Color(0.32f, 0.20f, 0.12f, 1f));
-            _matBoots = CreateMaterial(shader, new Color(0.22f, 0.18f, 0.16f, 1f));
-
             _matBeaconCore = CreateEmissiveMaterial(
-                shader,
+                fxShader,
                 new Color(0.24f, 0.94f, 1.0f, 0.95f),
                 new Color(0.18f, 0.85f, 1.0f, 1.0f));
             _matBeaconRing = CreateEmissiveMaterial(
-                shader,
+                fxShader,
                 new Color(0.12f, 0.72f, 0.92f, 0.85f),
                 new Color(0.08f, 0.55f, 0.80f, 1.0f));
         }
@@ -1795,35 +1876,6 @@ namespace ValheimPropHunt.Match
                 UnityEngine.Object.Destroy(mat);
                 mat = null;
             }
-        }
-
-        private static GameObject CreateVisualPart(
-            PrimitiveType primitive,
-            string name,
-            Transform parent,
-            Vector3 localPos,
-            Vector3 localScale,
-            Material material)
-        {
-            GameObject go = GameObject.CreatePrimitive(primitive);
-            go.name = name;
-            go.transform.SetParent(parent, false);
-            go.transform.localPosition = localPos;
-            go.transform.localScale = localScale;
-
-            Collider col = go.GetComponent<Collider>();
-            if (col != null)
-            {
-                UnityEngine.Object.Destroy(col);
-            }
-
-            Renderer rend = go.GetComponent<Renderer>();
-            if (rend != null && material != null)
-            {
-                rend.sharedMaterial = material;
-            }
-
-            return go;
         }
 
         private static void CollectServerAmbientPois(Vector3 arenaCenter, float arenaRadius)

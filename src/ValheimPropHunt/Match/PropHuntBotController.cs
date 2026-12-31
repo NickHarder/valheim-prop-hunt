@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Jotunn.Managers;
 using UnityEngine;
+using UnityEngine.Rendering;
 using ValheimPropHunt.Arena;
 using ValheimPropHunt.Config;
 using ValheimPropHunt.Core;
@@ -202,13 +203,14 @@ namespace ValheimPropHunt.Match
         private static Vector3 _lastHiderArenaCenter;
         private static float _lastHiderArenaRadius = 24f;
 
+        private static readonly int HashPrefabArmorStand = "armor_stand".GetStableHashCode();
+        private static readonly int HashPrefabGuardStone = "guard_stone".GetStableHashCode();
+        private static readonly int HashPrefabWoodChest = "piece_chest_wood".GetStableHashCode();
+        private static readonly int HashPrefabBarrelChest = "piece_chest_barrel".GetStableHashCode();
+
         private static Material _matCloakNormal;
         private static Material _matCloakSlowed;
-        private static Material _matArmor;
-        private static Material _matSkin;
-        private static Material _matBlade;
-        private static Material _matHorn;
-        private static Material _matVisor;
+        private static Material _matAuraParticle;
 
         private static float _practiceFleeTimer;
         private static float _practiceProximityCooldown;
@@ -2645,24 +2647,17 @@ namespace ValheimPropHunt.Match
             }
 
             Shader shader = Shader.Find("Standard") ?? Shader.Find("Sprites/Default");
+            Shader fxShader = Shader.Find("Sprites/Default") ?? shader;
             _matCloakNormal = CreateMaterial(shader, new Color(0.76f, 0.14f, 0.14f, 1f));
             _matCloakSlowed = CreateMaterial(shader, new Color(0.28f, 0.62f, 0.88f, 1f));
-            _matArmor = CreateMaterial(shader, new Color(0.32f, 0.34f, 0.38f, 1f));
-            _matSkin = CreateMaterial(shader, new Color(0.84f, 0.68f, 0.54f, 1f));
-            _matBlade = CreateMaterial(shader, new Color(0.82f, 0.86f, 0.90f, 1f));
-            _matHorn = CreateMaterial(shader, new Color(0.92f, 0.88f, 0.76f, 1f));
-            _matVisor = CreateMaterial(shader, new Color(1.0f, 0.82f, 0.25f, 1f));
+            _matAuraParticle = CreateMaterial(fxShader, Color.white);
         }
 
         public static void DestroyMaterials()
         {
             DestroyMaterial(ref _matCloakNormal);
             DestroyMaterial(ref _matCloakSlowed);
-            DestroyMaterial(ref _matArmor);
-            DestroyMaterial(ref _matSkin);
-            DestroyMaterial(ref _matBlade);
-            DestroyMaterial(ref _matHorn);
-            DestroyMaterial(ref _matVisor);
+            DestroyMaterial(ref _matAuraParticle);
         }
 
         private static void DestroyMaterial(ref Material mat)
@@ -2720,46 +2715,40 @@ namespace ValheimPropHunt.Match
             bodyPivot.transform.localPosition = Vector3.zero;
             bodyPivot.transform.localRotation = Quaternion.identity;
 
-            // Torso & red seeker cloak
-            GameObject torso = CreateVisualPart(PrimitiveType.Cube, "Torso", bodyPivot.transform, new Vector3(0f, 1.05f, 0f), new Vector3(0.56f, 0.72f, 0.34f), _matArmor);
-            _ = torso;
-            GameObject cloak = CreateVisualPart(PrimitiveType.Cube, "SeekerCloak", bodyPivot.transform, new Vector3(0f, 0.98f, -0.20f), new Vector3(0.62f, 0.95f, 0.08f), _matCloakNormal);
-            Renderer cloakRenderer = cloak.GetComponent<Renderer>();
-
-            // Head, Viking helmet, visor & horns
-            CreateVisualPart(PrimitiveType.Sphere, "Head", bodyPivot.transform, new Vector3(0f, 1.60f, 0f), new Vector3(0.36f, 0.36f, 0.36f), _matSkin);
-            CreateVisualPart(PrimitiveType.Sphere, "Helmet", bodyPivot.transform, new Vector3(0f, 1.68f, 0f), new Vector3(0.42f, 0.28f, 0.42f), _matArmor);
-            CreateVisualPart(PrimitiveType.Cube, "Visor", bodyPivot.transform, new Vector3(0f, 1.60f, 0.16f), new Vector3(0.24f, 0.07f, 0.06f), _matVisor);
-
-            GameObject leftHorn = CreateVisualPart(PrimitiveType.Cylinder, "LeftHorn", bodyPivot.transform, new Vector3(-0.24f, 1.78f, 0f), new Vector3(0.06f, 0.16f, 0.06f), _matHorn);
-            leftHorn.transform.localRotation = Quaternion.Euler(0f, 0f, 38f);
-            GameObject rightHorn = CreateVisualPart(PrimitiveType.Cylinder, "RightHorn", bodyPivot.transform, new Vector3(0.24f, 1.78f, 0f), new Vector3(0.06f, 0.16f, 0.06f), _matHorn);
-            rightHorn.transform.localRotation = Quaternion.Euler(0f, 0f, -38f);
-
-            // Animated Legs
+            // Keep articulated pivot hierarchy intact for fallback locomotion/swing animation.
             var leftLegPivot = new GameObject("LeftLegPivot");
             leftLegPivot.transform.SetParent(bodyPivot.transform, false);
             leftLegPivot.transform.localPosition = new Vector3(-0.15f, 0.68f, 0f);
-            CreateVisualPart(PrimitiveType.Capsule, "LeftLeg", leftLegPivot.transform, new Vector3(0f, -0.34f, 0f), new Vector3(0.18f, 0.34f, 0.18f), _matArmor);
 
             var rightLegPivot = new GameObject("RightLegPivot");
             rightLegPivot.transform.SetParent(bodyPivot.transform, false);
             rightLegPivot.transform.localPosition = new Vector3(0.15f, 0.68f, 0f);
-            CreateVisualPart(PrimitiveType.Capsule, "RightLeg", rightLegPivot.transform, new Vector3(0f, -0.34f, 0f), new Vector3(0.18f, 0.34f, 0.18f), _matArmor);
 
-            // Animated Left Arm (counter-swing pivot)
             var leftArmPivot = new GameObject("LeftArmPivot");
             leftArmPivot.transform.SetParent(bodyPivot.transform, false);
             leftArmPivot.transform.localPosition = new Vector3(-0.36f, 1.32f, 0f);
-            CreateVisualPart(PrimitiveType.Capsule, "LeftArm", leftArmPivot.transform, new Vector3(0f, -0.27f, 0f), new Vector3(0.15f, 0.32f, 0.15f), _matArmor);
 
-            // Swinging Right Sword Arm
             var swordArmPivot = new GameObject("SwordArmPivot");
             swordArmPivot.transform.SetParent(bodyPivot.transform, false);
             swordArmPivot.transform.localPosition = new Vector3(0.36f, 1.32f, 0f);
-            CreateVisualPart(PrimitiveType.Capsule, "RightArm", swordArmPivot.transform, new Vector3(0f, -0.26f, 0.06f), new Vector3(0.15f, 0.28f, 0.15f), _matArmor);
-            CreateVisualPart(PrimitiveType.Cube, "SwordHilt", swordArmPivot.transform, new Vector3(0f, -0.46f, 0.22f), new Vector3(0.22f, 0.06f, 0.06f), _matArmor);
-            CreateVisualPart(PrimitiveType.Cube, "SwordBlade", swordArmPivot.transform, new Vector3(0f, -0.46f, 0.72f), new Vector3(0.06f, 0.10f, 0.92f), _matBlade);
+
+            GameObject visualClone =
+                PropCloneFactory.CreateVisualPropClone(HashPrefabArmorStand, bodyPivot.transform) ??
+                PropCloneFactory.CreateVisualPropClone(HashPrefabGuardStone, bodyPivot.transform);
+            if (visualClone != null)
+            {
+                visualClone.name = "FallbackSeekerVisual";
+                visualClone.transform.localPosition = Vector3.zero;
+                visualClone.transform.localRotation = Quaternion.identity;
+            }
+
+            CreateFallbackMarkerAura(
+                "FallbackSeekerAura",
+                bodyPivot.transform,
+                new Vector3(0f, 1.25f, 0f),
+                new Color(0.90f, 0.16f, 0.16f, 1f),
+                2.8f,
+                1.2f);
 
             return new ClientBotVisual
             {
@@ -2770,7 +2759,7 @@ namespace ValheimPropHunt.Match
                 SwordArmPivot = swordArmPivot.transform,
                 LeftLegPivot = leftLegPivot.transform,
                 RightLegPivot = rightLegPivot.transform,
-                CloakRenderer = cloakRenderer,
+                CloakRenderer = null,
                 TargetPos = pos,
                 TargetYaw = yaw,
                 SwingTimer = 0f,
@@ -2781,33 +2770,58 @@ namespace ValheimPropHunt.Match
             };
         }
 
-        private static GameObject CreateVisualPart(
-            PrimitiveType primitive,
+        private static void CreateFallbackMarkerAura(
             string name,
             Transform parent,
             Vector3 localPos,
-            Vector3 localScale,
-            Material material)
+            Color color,
+            float lightRange,
+            float lightIntensity)
         {
-            GameObject go = GameObject.CreatePrimitive(primitive);
-            go.name = name;
-            go.transform.SetParent(parent, false);
-            go.transform.localPosition = localPos;
-            go.transform.localScale = localScale;
+            var marker = new GameObject(name);
+            marker.transform.SetParent(parent, false);
+            marker.transform.localPosition = localPos;
+            marker.transform.localRotation = Quaternion.identity;
 
-            Collider col = go.GetComponent<Collider>();
-            if (col != null)
+            Light pointLight = marker.AddComponent<Light>();
+            pointLight.type = LightType.Point;
+            pointLight.color = color;
+            pointLight.range = lightRange;
+            pointLight.intensity = lightIntensity;
+            pointLight.shadows = LightShadows.None;
+
+            ParticleSystem ps = marker.AddComponent<ParticleSystem>();
+            ParticleSystem.MainModule main = ps.main;
+            main.loop = true;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.6f, 0.95f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(0.15f, 0.38f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.10f, 0.16f);
+            main.startColor = color;
+            main.gravityModifier = -0.10f;
+            main.maxParticles = 12;
+            main.simulationSpace = ParticleSystemSimulationSpace.Local;
+
+            ParticleSystem.EmissionModule emission = ps.emission;
+            emission.enabled = true;
+            emission.rateOverTime = 8f;
+
+            ParticleSystem.ShapeModule shape = ps.shape;
+            shape.enabled = true;
+            shape.shapeType = ParticleSystemShapeType.Sphere;
+            shape.radius = 0.25f;
+
+            ParticleSystemRenderer psRenderer = marker.GetComponent<ParticleSystemRenderer>();
+            if (psRenderer != null)
             {
-                UnityEngine.Object.Destroy(col);
+                psRenderer.shadowCastingMode = ShadowCastingMode.Off;
+                psRenderer.receiveShadows = false;
+                if (_matAuraParticle != null)
+                {
+                    psRenderer.sharedMaterial = _matAuraParticle;
+                }
             }
 
-            Renderer rend = go.GetComponent<Renderer>();
-            if (rend != null && material != null)
-            {
-                rend.sharedMaterial = material;
-            }
-
-            return go;
+            ps.Play();
         }
 
         private static ClientHiderBotVisual CreateClientHiderBotVisual(
@@ -2866,8 +2880,26 @@ namespace ValheimPropHunt.Match
             }
             else
             {
-                EnsureMaterials();
-                CreateVisualPart(PrimitiveType.Cube, "FallbackPropCrate", holder.transform, new Vector3(0f, 0.45f, 0f), new Vector3(0.8f, 0.9f, 0.8f), _matArmor);
+                GameObject fallbackClone =
+                    PropCloneFactory.CreateVisualPropClone(HashPrefabWoodChest, holder.transform) ??
+                    PropCloneFactory.CreateVisualPropClone(HashPrefabBarrelChest, holder.transform);
+                if (fallbackClone != null)
+                {
+                    fallbackClone.name = "FallbackPropVisual";
+                    fallbackClone.transform.localPosition = Vector3.zero;
+                    fallbackClone.transform.localRotation = Quaternion.identity;
+                }
+                else
+                {
+                    EnsureMaterials();
+                    CreateFallbackMarkerAura(
+                        "FallbackPropMarker",
+                        holder.transform,
+                        new Vector3(0f, 0.65f, 0f),
+                        new Color(0.92f, 0.72f, 0.28f, 1f),
+                        2.0f,
+                        0.9f);
+                }
             }
 
             holder.SetActive(true);
