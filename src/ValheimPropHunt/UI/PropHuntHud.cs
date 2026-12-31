@@ -2249,7 +2249,7 @@ namespace ValheimPropHunt.UI
             _abilityStripRect.anchorMin = new Vector2(0.5f, 0f);
             _abilityStripRect.anchorMax = new Vector2(0.5f, 0f);
             _abilityStripRect.pivot = new Vector2(0.5f, 0f);
-            _abilityStripRect.anchoredPosition = new Vector2(0f, 58f);
+            _abilityStripRect.anchoredPosition = new Vector2(0f, 76f);
             float maxWidth = MaxAbilityPillSlots * AbilityPillWidth + (MaxAbilityPillSlots - 1) * AbilityPillSpacing;
             _abilityStripRect.sizeDelta = new Vector2(maxWidth, AbilityPillHeight);
 
