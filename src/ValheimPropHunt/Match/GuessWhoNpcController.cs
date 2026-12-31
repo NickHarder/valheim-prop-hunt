@@ -78,6 +78,8 @@ namespace ValheimPropHunt.Match
         private const float HammerSwingIntervalSec = 1.1f;
         private const float SawDustVfxLifetimeSec = 1.4f;
         private const float ClientPoiCacheRefreshSec = 1.5f;
+        private const float MaxGuessWhoParticleStartSize = 0.14f;
+        private const float IndoorHallRayCeilingOffsetY = 2.6f;
         private const int FloorRayMask = ~((1 << 9) | (1 << 26));
         private const int NpcObstacleWhiskerMask = (1 << 0) | (1 << 10) | (1 << 15);
         private static readonly int ShaderPropEmissionColor = Shader.PropertyToID("_EmissionColor");
@@ -327,6 +329,10 @@ namespace ValheimPropHunt.Match
             if (isGrounded)
             {
                 ApplyGroundedNpcNavigation(dt, nowTime);
+            }
+            else
+            {
+                SnapSkyHallNpcsToFloor();
             }
 
             _serverSyncAccum += dt;
@@ -626,7 +632,7 @@ namespace ValheimPropHunt.Match
                 byte variantId = (byte)((packedVariantState & 0x0F) % GuessWhoSimulation.VariantCount);
                 GuessWhoNpcAnimState animState = (GuessWhoNpcAnimState)((packedVariantState >> 4) & 0x0F);
                 float yawDeg = quantizedYaw * (360f / 255f);
-                Vector3 pos = new Vector3(x, y, z);
+                Vector3 pos = SnapClientNpcPositionToFloor(new Vector3(x, y, z));
 
                 ScratchSeenNpcIds.Add(id);
 
@@ -868,6 +874,7 @@ namespace ValheimPropHunt.Match
                     float prevYaw = rootTf.eulerAngles.y;
 
                     Vector3 nextPos = Vector3.Lerp(prevPos, vis.TargetPos, posLerp);
+                    nextPos = SnapClientNpcPositionToFloor(nextPos);
                     rootTf.position = nextPos;
 
                     float nextYaw = Mathf.LerpAngle(prevYaw, vis.TargetYaw, yawLerp);
@@ -1193,6 +1200,7 @@ namespace ValheimPropHunt.Match
             }
 
             instance.hideFlags = HideFlags.HideAndDontSave;
+            ClampParticleSystemsStartSize(instance, MaxGuessWhoParticleStartSize);
             UnityEngine.Object.Destroy(instance, SawDustVfxLifetimeSec);
         }
 
@@ -1719,8 +1727,54 @@ namespace ValheimPropHunt.Match
                 1.4f,
                 _matBeaconCore);
 
+            ClampParticleSystemsStartSize(root, MaxGuessWhoParticleStartSize);
             crystalTransform = crystal.transform;
             return root;
+        }
+
+        private static void ClampParticleSystemsStartSize(GameObject root, float maxSize)
+        {
+            if (root == null || maxSize <= 0f)
+            {
+                return;
+            }
+
+            ParticleSystem[] systems = root.GetComponentsInChildren<ParticleSystem>(true);
+            for (int i = 0; i < systems.Length; i++)
+            {
+                ParticleSystem ps = systems[i];
+                if (ps == null)
+                {
+                    continue;
+                }
+
+                ParticleSystem.MainModule main = ps.main;
+                ParticleSystem.MinMaxCurve sizeCurve = main.startSize;
+                switch (sizeCurve.mode)
+                {
+                    case ParticleSystemCurveMode.Constant:
+                        if (sizeCurve.constant > maxSize)
+                        {
+                            sizeCurve.constant = maxSize;
+                            main.startSize = sizeCurve;
+                        }
+                        break;
+
+                    case ParticleSystemCurveMode.TwoConstants:
+                        float cMin = Mathf.Min(sizeCurve.constantMin, maxSize);
+                        float cMax = Mathf.Min(sizeCurve.constantMax, maxSize);
+                        main.startSize = new ParticleSystem.MinMaxCurve(cMin, cMax);
+                        break;
+
+                    default:
+                        if (sizeCurve.curveMultiplier > maxSize)
+                        {
+                            sizeCurve.curveMultiplier = maxSize;
+                            main.startSize = sizeCurve;
+                        }
+                        break;
+                }
+            }
         }
 
         private static void CreateGlowParticleMarker(
@@ -1749,7 +1803,7 @@ namespace ValheimPropHunt.Match
             main.loop = true;
             main.startLifetime = new ParticleSystem.MinMaxCurve(0.65f, 1.10f);
             main.startSpeed = new ParticleSystem.MinMaxCurve(0.12f, 0.32f);
-            main.startSize = new ParticleSystem.MinMaxCurve(0.10f, 0.18f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.06f, 0.12f);
             main.startColor = color;
             main.gravityModifier = -0.10f;
             main.maxParticles = 12;
@@ -2256,14 +2310,15 @@ namespace ValheimPropHunt.Match
                     }
                 }
 
-                // 4. Dual-layer ground & stair snapping (structure floorboards/porch steps <= 1.4m + terrain)
+                // 4. Dual-layer ground & stair snapping (rayStartY capped below hall roof height so villagers
+                // never float in mid-air or snap onto an 8m roof!)
                 bool hasGround = GroundedArenaLocator.TrySampleGroundHeight(nextPos, out float groundY);
-                float rayStartY = prevPos.y + GroundedBotNavMath.MaxStepUpMeters + 0.15f;
+                float rayStartY = ComputeRoofSafeRayStartY(prevPos.y, arenaOrigin.y);
                 bool hasStructureHit = Physics.Raycast(
                     new Vector3(nextPos.x, rayStartY, nextPos.z),
                     Vector3.down,
                     out RaycastHit floorHit,
-                    6.0f,
+                    8.0f,
                     FloorRayMask,
                     QueryTriggerInteraction.Ignore);
                 float structureY = hasStructureHit ? floorHit.point.y : 0f;
@@ -2276,6 +2331,11 @@ namespace ValheimPropHunt.Match
                     structureY,
                     arenaOrigin.y,
                     dt);
+                if (hasStructureHit && !PropHuntState.IsOpenWorldMatch && structureY <= arenaOrigin.y + IndoorHallRayCeilingOffsetY)
+                {
+                    snappedY = structureY;
+                }
+
                 if (snappedY < GroundedBotNavMath.WaterSubmergeThresholdY)
                 {
                     snappedY = GroundedBotNavMath.SwimSurfaceClampY;
@@ -2284,6 +2344,75 @@ namespace ValheimPropHunt.Match
                 npc.Position = new GuessWhoVec3(nextPos.x, snappedY, nextPos.z);
                 nav.PrevPosition = new Vector3(nextPos.x, snappedY, nextPos.z);
             }
+        }
+
+        private static float ComputeRoofSafeRayStartY(float currentY, float arenaOriginY)
+        {
+            if (!PropHuntState.IsOpenWorldMatch && arenaOriginY > -500f)
+            {
+                return Mathf.Min(currentY + 1.2f, arenaOriginY + IndoorHallRayCeilingOffsetY);
+            }
+
+            return currentY + 1.2f;
+        }
+
+        private static void SnapSkyHallNpcsToFloor()
+        {
+            Vector3 arenaOrigin = PropHuntState.ArenaOrigin;
+            IReadOnlyList<GuessWhoNpcState> npcs = ServerSim.Npcs;
+            for (int i = 0; i < npcs.Count; i++)
+            {
+                GuessWhoNpcState npc = npcs[i];
+                Vector3 pos = ToUnityVec(npc.Position);
+                float rayStartY = ComputeRoofSafeRayStartY(pos.y, arenaOrigin.y);
+                if (Physics.Raycast(
+                        new Vector3(pos.x, rayStartY, pos.z),
+                        Vector3.down,
+                        out RaycastHit hit,
+                        8.0f,
+                        FloorRayMask,
+                        QueryTriggerInteraction.Ignore) &&
+                    hit.point.y >= arenaOrigin.y - 2.5f)
+                {
+                    npc.Position = new GuessWhoVec3(pos.x, hit.point.y, pos.z);
+                }
+            }
+        }
+
+        private static Vector3 SnapClientNpcPositionToFloor(Vector3 pos)
+        {
+            Vector3 arenaOrigin = PropHuntState.ArenaOrigin;
+            bool hasOrigin = arenaOrigin.sqrMagnitude > 1f;
+            float rayStartY = hasOrigin
+                ? ComputeRoofSafeRayStartY(pos.y, arenaOrigin.y)
+                : (pos.y + 1.2f);
+
+            if (Physics.Raycast(
+                    new Vector3(pos.x, rayStartY, pos.z),
+                    Vector3.down,
+                    out RaycastHit hit,
+                    8.0f,
+                    FloorRayMask,
+                    QueryTriggerInteraction.Ignore))
+            {
+                if (!hasOrigin ||
+                    arenaOrigin.y < PropHuntState.SkyArenaMinAltitudeY ||
+                    hit.point.y >= arenaOrigin.y - 2.5f)
+                {
+                    pos.y = hit.point.y;
+                }
+
+                return pos;
+            }
+
+            if (hasOrigin &&
+                arenaOrigin.y < PropHuntState.SkyArenaMinAltitudeY &&
+                GroundedArenaLocator.TrySampleGroundHeight(pos, out float groundY))
+            {
+                pos.y = Mathf.Max(groundY, GroundedBotNavMath.SwimSurfaceClampY);
+            }
+
+            return pos;
         }
 
         private static void EvaluateNpcHorizontalWhiskers(
@@ -2350,12 +2479,12 @@ namespace ValheimPropHunt.Match
                 bool hasGround = GroundedArenaLocator.TrySampleGroundHeight(pos, out float groundY);
                 float refY = hasGround ? groundY : fallbackY;
                 float currentRefY = pos.y > -500f && Mathf.Abs(pos.y - refY) <= 4.0f ? pos.y : refY;
-                float rayStartY = currentRefY + GroundedBotNavMath.MaxStepUpMeters + 0.15f;
+                float rayStartY = ComputeRoofSafeRayStartY(currentRefY, fallbackY);
                 bool hasStructureHit = Physics.Raycast(
                     new Vector3(pos.x, rayStartY, pos.z),
                     Vector3.down,
                     out RaycastHit groundHit,
-                    6.0f,
+                    8.0f,
                     FloorRayMask,
                     QueryTriggerInteraction.Ignore);
                 float structureY = hasStructureHit ? groundHit.point.y : 0f;
@@ -2369,12 +2498,17 @@ namespace ValheimPropHunt.Match
                     fallbackY,
                     dt: 1.0f,
                     maxStepRate: 0f);
+                if (hasStructureHit && !PropHuntState.IsOpenWorldMatch && structureY <= fallbackY + IndoorHallRayCeilingOffsetY)
+                {
+                    snappedY = structureY;
+                }
 
                 float clampedY = Mathf.Max(snappedY, GroundedBotNavMath.SwimSurfaceClampY);
                 return new Vector3(pos.x, clampedY, pos.z);
             }
 
-            if (Physics.Raycast(pos + Vector3.up * 2.5f, Vector3.down, out RaycastHit hit, 6.0f, FloorRayMask))
+            float skyRayStartY = ComputeRoofSafeRayStartY(pos.y, fallbackY);
+            if (Physics.Raycast(new Vector3(pos.x, skyRayStartY, pos.z), Vector3.down, out RaycastHit hit, 8.0f, FloorRayMask))
             {
                 if (hit.point.y >= fallbackY - 2.5f)
                 {

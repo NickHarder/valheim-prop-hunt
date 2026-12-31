@@ -1386,6 +1386,51 @@ namespace ValheimPropHunt.Arena
             "piece_bench01"
         };
 
+        /// <summary>
+        /// Natural outdoor Valheim objects for non-village wilderness Open-World arenas
+        /// (OpenWorldMeadows, OpenWorldBlackForest, OpenWorldPlains, OpenWorldHere) —
+        /// strictly excludes indoor tavern barrels/furniture.
+        /// </summary>
+        public static readonly string[] WildernessOpenWorldPropPrefabs =
+        {
+            "Rock_4",
+            "Rock_3",
+            "stubbe",
+            "shrub_2",
+            "Beech_small1",
+            "wood_stack",
+            "fire_pit",
+            "piece_beehive"
+        };
+
+        private static readonly HashSet<string> WildernessAllowedPropNameSet =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "Rock_4",
+                "Rock_3",
+                "stubbe",
+                "shrub_2",
+                "Beech_small1",
+                "wood_stack",
+                "fire_pit",
+                "piece_beehive",
+                "stone_pile",
+                "bonfire",
+                "RaspberryBush",
+                "Beech_Sapling",
+                "BlueberryBush",
+                "CloudberryBush",
+                "FirTree_small",
+                "FirTree_oldLog",
+                "PineTree_log",
+                "Pickable_Branch",
+                "Pickable_Stone",
+                "Pickable_Mushroom",
+                "Pickable_Mushroom_yellow",
+                "Pickable_Dandelion",
+                "Pickable_Thistle"
+            };
+
         public const float NeScanMinCoord = 1500f;
         public const float NeScanMaxCoord = 6200f;
         public const float SiteSlopeSampleHalfSpan = 18f;
@@ -1412,6 +1457,36 @@ namespace ValheimPropHunt.Arena
                    normalized == "openworldmeadows" ||
                    normalized == "openworldblackforest" ||
                    normalized == "openworldplains";
+        }
+
+        public static bool IsWildernessOpenWorldArenaName(string arenaName)
+        {
+            if (string.IsNullOrWhiteSpace(arenaName))
+            {
+                return false;
+            }
+
+            string normalized = NormalizeArenaToken(arenaName);
+            return normalized == "openworldhere" ||
+                   normalized == "openworldmeadows" ||
+                   normalized == "openworldblackforest" ||
+                   normalized == "openworldplains";
+        }
+
+        public static bool IsWildernessNaturalPropName(string prefabName)
+        {
+            if (string.IsNullOrWhiteSpace(prefabName))
+            {
+                return false;
+            }
+
+            string trimmed = prefabName.Trim();
+            if (trimmed.EndsWith("(Clone)", StringComparison.OrdinalIgnoreCase))
+            {
+                trimmed = trimmed.Substring(0, trimmed.Length - "(Clone)".Length).Trim();
+            }
+
+            return WildernessAllowedPropNameSet.Contains(trimmed);
         }
 
         public static bool IsRealValheimVillageLocationName(string locationName)
@@ -1586,6 +1661,7 @@ namespace ValheimPropHunt.Arena
             {
                 case "taverncourtyard":
                 case "vikingmeadhall":
+                case "vikinggreathall":
                 case "openworldmeadows":
                 case "openworldhere":
                 case "openworldrealvillage":

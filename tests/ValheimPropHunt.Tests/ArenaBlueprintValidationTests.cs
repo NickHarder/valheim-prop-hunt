@@ -18,6 +18,7 @@ namespace ValheimPropHunt.Tests
             "TavernCourtyard.blueprint",
             "BlackForestOutpost.blueprint",
             "VikingMeadhall.blueprint",
+            "VikingGreatHall.blueprint",
             "MountainKeep.blueprint",
             "DvergrDockyard.blueprint",
             "AshlandsCitadel.blueprint",
@@ -177,6 +178,10 @@ namespace ValheimPropHunt.Tests
             "woodiron_beam_45",
             "piece_icecube",
             "piece_groundtorch_blue",
+            "piece_brazierceiling01",
+            "piece_banner01",
+            "piece_banner02",
+            "piece_banner04",
 
             // Verified Valheim 1.0 Spatial Taunt SFX Prefabs
             "sfx_greydwarf_idle",
@@ -614,6 +619,7 @@ namespace ValheimPropHunt.Tests
         [InlineData("TavernCourtyard.blueprint")]
         [InlineData("BlackForestOutpost.blueprint")]
         [InlineData("VikingMeadhall.blueprint")]
+        [InlineData("VikingGreatHall.blueprint")]
         [InlineData("MountainKeep.blueprint")]
         [InlineData("DvergrDockyard.blueprint")]
         [InlineData("AshlandsCitadel.blueprint")]
@@ -878,7 +884,7 @@ namespace ValheimPropHunt.Tests
         [Fact]
         public void CompiledModAssembly_EmbedsAllNineDefaultArenaBlueprints()
         {
-            Assert.Equal(9, BuiltInArenaFiles.Length);
+            Assert.Equal(10, BuiltInArenaFiles.Length);
 
             string modPath = LocateCompiledModAssembly();
             using var modAssembly = AssemblyDefinition.ReadAssembly(modPath, new ReaderParameters { ReadSymbols = false });

@@ -2060,6 +2060,11 @@ namespace ValheimPropHunt.Match
 
         private static void TickClientVisualsAndTwists(float dt)
         {
+            if (PropHuntState.IsInMatch && Player.m_localPlayer != null)
+            {
+                ArenaDamagePatches.ClearFreezeAndColdQuietly(Player.m_localPlayer);
+            }
+
             PropHuntBotController.TickClientVisuals(dt);
             if (PropHuntState.CurrentMode == MatchMode.GuessWho && PropHuntState.IsRoundActive)
             {
@@ -4603,6 +4608,11 @@ namespace ValheimPropHunt.Match
                 Vector3 seekerSpawn = buildResult.SeekerSpawn;
                 BlueprintDefinition builtDef = buildResult.Definition;
                 bool isOpenWorldArena = PropHuntState.IsOpenWorldMatch || SkyArenaManager.IsOpenWorldArenaName(selectedArena);
+                if (!isOpenWorldArena)
+                {
+                    hiderSpawn.y = Mathf.Max(hiderSpawn.y, builtOrigin.y + 0.35f);
+                    seekerSpawn.y = Mathf.Max(seekerSpawn.y, builtOrigin.y + 0.35f);
+                }
 
                 if (coopSeekerVsBotHiders)
                 {

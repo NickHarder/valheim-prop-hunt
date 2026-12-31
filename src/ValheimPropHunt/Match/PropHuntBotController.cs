@@ -3064,12 +3064,20 @@ namespace ValheimPropHunt.Match
             var preferred = new List<(int hash, string name, PropSizeTier tier)>(32);
             var fallback = new List<(int hash, string name, PropSizeTier tier)>(32);
 
+            bool wildernessOnly = PropHuntState.IsInMatch &&
+                                  GroundedArenaLocator.IsWildernessOpenWorldArenaName(PropHuntState.ActiveArenaName);
+
             IReadOnlyCollection<PropWhitelistEntry> whitelistEntries = PropWhitelist.Entries;
             if (whitelistEntries != null && whitelistEntries.Count > 0)
             {
                 foreach (PropWhitelistEntry entry in whitelistEntries)
                 {
                     if (entry == null || string.IsNullOrEmpty(entry.PrefabName))
+                    {
+                        continue;
+                    }
+
+                    if (wildernessOnly && !GroundedArenaLocator.IsWildernessNaturalPropName(entry.PrefabName))
                     {
                         continue;
                     }
@@ -3098,6 +3106,11 @@ namespace ValheimPropHunt.Match
                         continue;
                     }
 
+                    if (wildernessOnly && !GroundedArenaLocator.IsWildernessNaturalPropName(spec.PrefabName))
+                    {
+                        continue;
+                    }
+
                     int hash = spec.PrefabName.GetStableHashCode();
                     bool tierOk = MatchesTierFilter(spec.Tier, tierFilter);
                     bool prefabLoaded = ZNetScene.instance == null || ZNetScene.instance.GetPrefab(hash) != null;
@@ -3117,6 +3130,14 @@ namespace ValheimPropHunt.Match
             List<(int hash, string name, PropSizeTier tier)> pool = preferred.Count > 0 ? preferred : fallback;
             if (pool.Count == 0)
             {
+                if (wildernessOnly)
+                {
+                    prefabHash = "Rock_3".GetStableHashCode();
+                    displayName = "Rock_3";
+                    tier = PropSizeTier.Small;
+                    return;
+                }
+
                 prefabHash = "piece_chest_wood".GetStableHashCode();
                 displayName = "Wood Chest";
                 tier = PropSizeTier.Medium;

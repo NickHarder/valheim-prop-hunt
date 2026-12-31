@@ -51,7 +51,7 @@ namespace ValheimPropHunt.UI
         private const int MaxAbilityPillSlots = 8;
         private const int RadarLegendCount = 7;
         private const float RoleCueDisplayDurationSec = 9.0f;
-        private const float AbilityPillWidth = 112f;
+        private const float AbilityPillWidth = 104f;
         private const float AbilityPillHeight = 46f;
         private const float AbilityPillSpacing = 8f;
 
@@ -344,6 +344,11 @@ namespace ValheimPropHunt.UI
 
         public static void ShowCenterNotification(string message)
         {
+            if (Menu.IsVisible())
+            {
+                return;
+            }
+
             Player local = Player.m_localPlayer;
             if (local != null && !string.IsNullOrEmpty(message))
             {
@@ -382,12 +387,23 @@ namespace ValheimPropHunt.UI
                 return;
             }
 
-            _isHudHidden = false;
-
             if ((ZNet.instance == null || !ZNet.instance.IsServer()) && PropHuntState.PhaseRemainingSec > 0f)
             {
                 PropHuntState.PhaseRemainingSec = Mathf.Max(0f, PropHuntState.PhaseRemainingSec - Time.deltaTime);
             }
+
+            // Suppress transient HUD banners/overlays whenever Valheim's Escape pause menu is visible.
+            if (Menu.IsVisible())
+            {
+                if (!_isHudHidden)
+                {
+                    HideAllPanels();
+                    _isHudHidden = true;
+                }
+                return;
+            }
+
+            _isHudHidden = false;
 
             bool isLocalParticipantOrSpectating =
                 PropHuntState.IsLocalParticipant || PropHuntState.IsLocalSpectatingLateJoin;
@@ -2233,7 +2249,7 @@ namespace ValheimPropHunt.UI
             _abilityStripRect.anchorMin = new Vector2(0.5f, 0f);
             _abilityStripRect.anchorMax = new Vector2(0.5f, 0f);
             _abilityStripRect.pivot = new Vector2(0.5f, 0f);
-            _abilityStripRect.anchoredPosition = new Vector2(0f, 22f);
+            _abilityStripRect.anchoredPosition = new Vector2(0f, 58f);
             float maxWidth = MaxAbilityPillSlots * AbilityPillWidth + (MaxAbilityPillSlots - 1) * AbilityPillSpacing;
             _abilityStripRect.sizeDelta = new Vector2(maxWidth, AbilityPillHeight);
 

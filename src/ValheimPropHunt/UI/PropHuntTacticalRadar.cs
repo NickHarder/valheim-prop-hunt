@@ -29,8 +29,8 @@ namespace ValheimPropHunt.UI
         private const int MaxFermenters = 8;
         private const int MaxPings = 16;
 
-        private static readonly Color32 TransparentColor = new Color32(0, 0, 0, 0);
-        private static readonly Color32 BezelColor = new Color32(138, 112, 58, 240);
+        private static readonly Color32 OuterCornerObsidianOakColor = new Color32(14, 10, 7, 252);
+        private static readonly Color32 BezelColor = new Color32(166, 124, 55, 250);
         private static readonly Color32 BackgroundColor = new Color32(14, 20, 28, 228);
         private static readonly Color32 RangeRingColor = new Color32(30, 44, 58, 228);
         private static readonly Color32 CrosshairColor = new Color32(24, 34, 46, 228);
@@ -78,6 +78,8 @@ namespace ValheimPropHunt.UI
         private static Texture _originalSmallMapTex;
         private static Material _originalSmallMapMat;
         private static Rect _originalSmallMapUvRect = new Rect(0f, 0f, 1f, 1f);
+        private static bool _originalBiomeNameSmallActive = true;
+        private static bool _biomeNameSmallHidden;
         private static bool _isSwapped;
         private static bool _echoEventHooked;
         private static float _accumSec;
@@ -278,6 +280,16 @@ namespace ValheimPropHunt.UI
                 Minimap.instance.m_mapImageSmall.uvRect = _originalSmallMapUvRect;
             }
 
+            if (!GUIManager.IsHeadless() &&
+                _biomeNameSmallHidden &&
+                Minimap.instance != null &&
+                Minimap.instance.m_biomeNameSmall != null)
+            {
+                Minimap.instance.m_biomeNameSmall.gameObject.SetActive(_originalBiomeNameSmallActive);
+            }
+
+            _biomeNameSmallHidden = false;
+            _originalBiomeNameSmallActive = true;
             _isSwapped = false;
             _originalSmallMapTex = null;
             _originalSmallMapMat = null;
@@ -343,6 +355,7 @@ namespace ValheimPropHunt.UI
                 smallMapImage.texture = _radarTex;
                 smallMapImage.material = null;
                 smallMapImage.uvRect = FullUvRect;
+                SuppressVanillaBiomeLabel(Minimap.instance);
                 _isSwapped = true;
                 // Force immediate first paint on swap.
                 _accumSec = UpdateIntervalSec;
@@ -368,6 +381,28 @@ namespace ValheimPropHunt.UI
                 {
                     smallMapImage.uvRect = FullUvRect;
                 }
+
+                SuppressVanillaBiomeLabel(Minimap.instance);
+            }
+        }
+
+        private static void SuppressVanillaBiomeLabel(Minimap minimap)
+        {
+            if (minimap == null || minimap.m_biomeNameSmall == null)
+            {
+                return;
+            }
+
+            GameObject biomeLabelGo = minimap.m_biomeNameSmall.gameObject;
+            if (!_biomeNameSmallHidden)
+            {
+                _originalBiomeNameSmallActive = biomeLabelGo.activeSelf;
+                _biomeNameSmallHidden = true;
+            }
+
+            if (biomeLabelGo.activeSelf)
+            {
+                biomeLabelGo.SetActive(false);
             }
         }
 
@@ -583,7 +618,7 @@ namespace ValheimPropHunt.UI
 
                     if (distSq > RadarOuterRadiusSq)
                     {
-                        buf[idx] = TransparentColor;
+                        buf[idx] = OuterCornerObsidianOakColor;
                         continue;
                     }
 
@@ -789,6 +824,7 @@ namespace ValheimPropHunt.UI
                 {
                     __instance.m_mapImageSmall.material = null;
                     __instance.m_mapImageSmall.uvRect = FullUvRect;
+                    SuppressVanillaBiomeLabel(__instance);
                 }
             }
         }

@@ -414,6 +414,10 @@ namespace ValheimPropHunt.Config
             "blackmarble_arch",
             "wood_door",
             "iron_grate",
+            "piece_brazierceiling01",
+            "piece_banner01",
+            "piece_banner02",
+            "piece_banner04",
         };
 
         public static readonly IReadOnlyList<string> VerifiedTauntPrefabs = Array.AsReadOnly(new[]

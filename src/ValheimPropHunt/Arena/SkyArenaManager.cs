@@ -68,6 +68,7 @@ namespace ValheimPropHunt.Arena
             "TavernCourtyard",
             "BlackForestOutpost",
             "VikingMeadhall",
+            "VikingGreatHall",
             "MountainKeep",
             "DvergrDockyard",
             "AshlandsCitadel",
@@ -139,6 +140,8 @@ namespace ValheimPropHunt.Arena
 
         private static int _nextArenaInstanceId = 1;
         private static int _activeArenaInstanceId;
+        private static volatile bool _isBuildingArena;
+        private static Vector3 _activeBuildOrigin;
         private static BlueprintDefinition _activeBlueprintDefinition;
         private static int _arrivedArenaRound = -1;
         private static bool _forceDaylightOverride;
@@ -199,6 +202,8 @@ namespace ValheimPropHunt.Arena
 
         public static int ActiveArenaInstanceId => _activeArenaInstanceId;
 
+        internal static bool IsBuildingArena => _isBuildingArena;
+
         public static Vector3 ArenaOrigin =>
             PropHuntState.ArenaOrigin.sqrMagnitude > 1f
                 ? PropHuntState.ArenaOrigin
@@ -253,6 +258,78 @@ namespace ValheimPropHunt.Arena
 
             ZDO zdo = nview.GetZDO();
             return zdo != null && zdo.GetInt(PropHuntState.HashArenaTag, 0) != 0;
+        }
+
+        private static bool ShouldProtectArenaStructure(WearNTear wnt)
+        {
+            if (wnt == null)
+            {
+                return false;
+            }
+
+            if (HasArenaTag(wnt))
+            {
+                return true;
+            }
+
+            if (PropHuntState.IsInMatch && IsWithinActiveArena(wnt.transform.position, 8f))
+            {
+                return true;
+            }
+
+            if (_isBuildingArena && _activeBuildOrigin.sqrMagnitude > 1f)
+            {
+                Vector3 pos = wnt.transform.position;
+                float dx = pos.x - _activeBuildOrigin.x;
+                float dz = pos.z - _activeBuildOrigin.z;
+                if ((dx * dx + dz * dz) <= (64f * 64f) && Mathf.Abs(pos.y - _activeBuildOrigin.y) <= 45f)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static void PreWarpLocalHostForBuild(Vector3 targetOrigin)
+        {
+            if (GUIManager.IsHeadless() || Player.m_localPlayer == null)
+            {
+                return;
+            }
+
+            Player local = Player.m_localPlayer;
+            float safeY = targetOrigin.y;
+            if (targetOrigin.y < PropHuntState.SkyArenaMinAltitudeY &&
+                GroundedArenaLocator.TrySampleGroundHeight(targetOrigin, out float groundY))
+            {
+                safeY = Mathf.Max(safeY, groundY);
+            }
+
+            Vector3 warpPos = new Vector3(targetOrigin.x, safeY + 2.0f, targetOrigin.z);
+            local.transform.position = warpPos;
+            if (local.m_body != null)
+            {
+                local.m_body.position = warpPos;
+                if (!local.m_body.isKinematic)
+                {
+                    local.m_body.linearVelocity = Vector3.zero;
+                    local.m_body.angularVelocity = Vector3.zero;
+                }
+            }
+
+            Physics.SyncTransforms();
+
+            ZDO playerZdo = local.m_nview != null ? local.m_nview.GetZDO() : null;
+            if (playerZdo != null && playerZdo.IsValid())
+            {
+                playerZdo.SetPosition(warpPos);
+            }
+
+            if (ZNet.instance != null)
+            {
+                ZNet.instance.SetReferencePosition(warpPos);
+            }
         }
 
         internal static void RaiseLocalRingWardBell()
@@ -509,94 +586,107 @@ namespace ValheimPropHunt.Arena
                 return BuildOpenWorldArenaServer(arenaName, out origin, out hiderSpawn, out seekerSpawn);
             }
 
-            bool grounded = ShouldUseGroundedMode(arenaName);
-            if (grounded)
+            _isBuildingArena = true;
+            _activeBuildOrigin = origin;
+            try
             {
-                BlueprintDefinition previewDef = LoadBlueprint(arenaName);
-                FootprintBounds scoutFootprint = previewDef != null
-                    ? GroundedArenaLocator.ComputeBlueprintFootprint(previewDef)
-                    : default;
-                if (GroundedArenaLocator.TryScoutBiomeSite(arenaName, scoutFootprint, out Vector3 scoutedSite))
+                bool grounded = ShouldUseGroundedMode(arenaName);
+                if (grounded)
                 {
-                    origin = scoutedSite;
-                    if (ZNet.instance != null && (GUIManager.IsHeadless() || Player.m_localPlayer == null))
+                    BlueprintDefinition previewDef = LoadBlueprint(arenaName);
+                    FootprintBounds scoutFootprint = previewDef != null
+                        ? GroundedArenaLocator.ComputeBlueprintFootprint(previewDef)
+                        : default;
+                    if (GroundedArenaLocator.TryScoutBiomeSite(arenaName, scoutFootprint, out Vector3 scoutedSite))
                     {
-                        ZNet.instance.SetReferencePosition(origin);
+                        origin = scoutedSite;
+                        _activeBuildOrigin = origin;
+                        PreWarpLocalHostForBuild(origin);
+                        if (ZNet.instance != null && (GUIManager.IsHeadless() || Player.m_localPlayer == null))
+                        {
+                            ZNet.instance.SetReferencePosition(origin);
+                        }
+
+                        PokeArenaZones(origin);
                     }
-
-                    PokeArenaZones(origin);
                 }
-            }
 
-            if (!PrepareArenaBuild(arenaName, origin, out BlueprintDefinition definition, out List<BlueprintPiece> pieces))
-            {
-                return false;
-            }
-
-            FootprintBounds footprint = GroundedArenaLocator.ComputeBlueprintFootprint(definition);
-            float minGroundY = origin.y;
-            float maxGroundY = origin.y;
-            bool builtOnGround = grounded && origin.y < PropHuntState.SkyArenaMinAltitudeY;
-            if (builtOnGround)
-            {
-                GroundedArenaLocator.SampleFootprintGroundHeights(origin, footprint, out minGroundY, out maxGroundY);
-                origin = new Vector3(origin.x, GroundedArenaLocator.ComputeGroundedOriginY(maxGroundY), origin.z);
-                _activeGroundedFootprint = footprint;
-                _activeGroundedOrigin = origin;
-                _nextGroundedFoliageSweepTime = Time.unscaledTime + 1.5f;
-                GroundedArenaLocator.HideOverlappingWorldFoliage(origin, footprint, HiddenWorldFoliage);
-            }
-
-            List<Vector2> floorTileXZ = builtOnGround ? CollectFloorTileXZ(pieces) : null;
-            int spawnedCount = 0;
-            for (int i = 0; i < pieces.Count; i++)
-            {
-                if (SpawnSingleArenaPiece(pieces[i], origin, _activeArenaInstanceId, builtOnGround, floorTileXZ))
+                if (!PrepareArenaBuild(arenaName, origin, out BlueprintDefinition definition, out List<BlueprintPiece> pieces))
                 {
-                    spawnedCount++;
+                    return false;
                 }
-            }
 
-            if (builtOnGround)
-            {
-                ArenaBiomeProfile profile = GroundedArenaLocator.GetBiomeProfileForArena(arenaName);
-                List<SkirtPiecePlacement> skirtPieces = GroundedArenaLocator.ComputeFoundationSkirtPieces(
-                    footprint,
-                    origin.y,
-                    minGroundY,
-                    profile.UseBlackMarbleSkirt);
-                for (int i = 0; i < skirtPieces.Count; i++)
+                FootprintBounds footprint = GroundedArenaLocator.ComputeBlueprintFootprint(definition);
+                float minGroundY = origin.y;
+                float maxGroundY = origin.y;
+                bool builtOnGround = grounded && origin.y < PropHuntState.SkyArenaMinAltitudeY;
+                if (builtOnGround)
                 {
-                    if (SpawnSkirtPiece(skirtPieces[i], origin, _activeArenaInstanceId))
+                    GroundedArenaLocator.SampleFootprintGroundHeights(origin, footprint, out minGroundY, out maxGroundY);
+                    origin = new Vector3(origin.x, GroundedArenaLocator.ComputeGroundedOriginY(maxGroundY), origin.z);
+                    _activeBuildOrigin = origin;
+                    _activeGroundedFootprint = footprint;
+                    _activeGroundedOrigin = origin;
+                    _nextGroundedFoliageSweepTime = Time.unscaledTime + 1.5f;
+                    GroundedArenaLocator.HideOverlappingWorldFoliage(origin, footprint, HiddenWorldFoliage);
+                }
+
+                List<Vector2> floorTileXZ = builtOnGround ? CollectFloorTileXZ(pieces) : null;
+                int spawnedCount = 0;
+                for (int i = 0; i < pieces.Count; i++)
+                {
+                    if (SpawnSingleArenaPiece(pieces[i], origin, _activeArenaInstanceId, builtOnGround, floorTileXZ))
                     {
                         spawnedCount++;
                     }
                 }
 
-                float stepSampleY = origin.y;
-                float stepFallbackY = minGroundY;
-                List<SkirtPiecePlacement> entranceSteps = GroundedArenaLocator.ComputeExteriorEntranceSteps(
-                    footprint,
-                    origin.x,
-                    stepSampleY,
-                    origin.z,
-                    (wx, wz) => GroundedArenaLocator.TrySampleGroundHeight(new Vector3(wx, stepSampleY, wz), out float gy) ? gy : stepFallbackY);
-                for (int i = 0; i < entranceSteps.Count; i++)
+                if (builtOnGround)
                 {
-                    if (SpawnSkirtPiece(entranceSteps[i], origin, _activeArenaInstanceId))
+                    ArenaBiomeProfile profile = GroundedArenaLocator.GetBiomeProfileForArena(arenaName);
+                    List<SkirtPiecePlacement> skirtPieces = GroundedArenaLocator.ComputeFoundationSkirtPieces(
+                        footprint,
+                        origin.y,
+                        minGroundY,
+                        profile.UseBlackMarbleSkirt);
+                    for (int i = 0; i < skirtPieces.Count; i++)
                     {
-                        spawnedCount++;
+                        if (SpawnSkirtPiece(skirtPieces[i], origin, _activeArenaInstanceId))
+                        {
+                            spawnedCount++;
+                        }
                     }
+
+                    float stepSampleY = origin.y;
+                    float stepFallbackY = minGroundY;
+                    List<SkirtPiecePlacement> entranceSteps = GroundedArenaLocator.ComputeExteriorEntranceSteps(
+                        footprint,
+                        origin.x,
+                        stepSampleY,
+                        origin.z,
+                        (wx, wz) => GroundedArenaLocator.TrySampleGroundHeight(new Vector3(wx, stepSampleY, wz), out float gy) ? gy : stepFallbackY);
+                    for (int i = 0; i < entranceSteps.Count; i++)
+                    {
+                        if (SpawnSkirtPiece(entranceSteps[i], origin, _activeArenaInstanceId))
+                        {
+                            spawnedCount++;
+                        }
+                    }
+
+                    GroundedArenaLocator.HideOverlappingWorldFoliage(origin, footprint, HiddenWorldFoliage);
                 }
 
-                GroundedArenaLocator.HideOverlappingWorldFoliage(origin, footprint, HiddenWorldFoliage);
+                PropHuntState.IsOpenWorldMatch = false;
+                PropHuntState.ActiveArenaRadius = Mathf.Max(28f, footprint.HalfExtentMax + 6f);
+                FinalizeArenaBuild(arenaName, definition, origin, spawnedCount, ref hiderSpawn, ref seekerSpawn);
+                builtDefinition = definition;
+                return spawnedCount > 0;
             }
-
-            PropHuntState.IsOpenWorldMatch = false;
-            PropHuntState.ActiveArenaRadius = Mathf.Max(28f, footprint.HalfExtentMax + 6f);
-            FinalizeArenaBuild(arenaName, definition, origin, spawnedCount, ref hiderSpawn, ref seekerSpawn);
-            builtDefinition = definition;
-            return spawnedCount > 0;
+            finally
+            {
+                _isBuildingArena = false;
+                _activeBuildOrigin = Vector3.zero;
+            }
         }
 
         public static IEnumerator BuildArenaServerRoutine(
@@ -627,138 +717,156 @@ namespace ValheimPropHunt.Arena
                 yield break;
             }
 
-            bool grounded = ShouldUseGroundedMode(arenaName);
-            if (grounded)
+            _isBuildingArena = true;
+            _activeBuildOrigin = origin;
+            try
             {
-                BlueprintDefinition previewDef = LoadBlueprint(arenaName);
-                FootprintBounds scoutFootprint = previewDef != null
-                    ? GroundedArenaLocator.ComputeBlueprintFootprint(previewDef)
-                    : default;
-                if (GroundedArenaLocator.TryScoutBiomeSite(arenaName, scoutFootprint, out Vector3 scoutedSite))
+                bool grounded = ShouldUseGroundedMode(arenaName);
+                if (grounded)
                 {
-                    origin = scoutedSite;
-                    if (ZNet.instance != null && (GUIManager.IsHeadless() || Player.m_localPlayer == null))
+                    BlueprintDefinition previewDef = LoadBlueprint(arenaName);
+                    FootprintBounds scoutFootprint = previewDef != null
+                        ? GroundedArenaLocator.ComputeBlueprintFootprint(previewDef)
+                        : default;
+                    if (GroundedArenaLocator.TryScoutBiomeSite(arenaName, scoutFootprint, out Vector3 scoutedSite))
                     {
-                        ZNet.instance.SetReferencePosition(origin);
-                    }
+                        origin = scoutedSite;
+                        _activeBuildOrigin = origin;
 
-                    PokeArenaZones(origin);
+                        // Pre-warp listen-server host to the grounded arena site BEFORE spawning pieces
+                        // so the target terrain/zone loads and ZNetScene keeps all spawned pieces active.
+                        PreWarpLocalHostForBuild(origin);
 
-                    float waited = 0f;
-                    Vector2s targetZone = ZoneSystem.GetZone(origin);
-                    while (ZoneSystem.instance != null && !ZoneSystem.instance.IsZoneLoaded(targetZone) && waited < 3.0f)
-                    {
                         if (ZNet.instance != null && (GUIManager.IsHeadless() || Player.m_localPlayer == null))
                         {
                             ZNet.instance.SetReferencePosition(origin);
                         }
 
                         PokeArenaZones(origin);
-                        waited += Time.deltaTime;
-                        yield return null;
+
+                        float waited = 0f;
+                        Vector2s targetZone = ZoneSystem.GetZone(origin);
+                        while (ZoneSystem.instance != null && !ZoneSystem.instance.IsZoneLoaded(targetZone) && waited < 3.0f)
+                        {
+                            if (ZNet.instance != null && (GUIManager.IsHeadless() || Player.m_localPlayer == null))
+                            {
+                                ZNet.instance.SetReferencePosition(origin);
+                            }
+
+                            PokeArenaZones(origin);
+                            waited += Time.deltaTime;
+                            yield return null;
+                        }
                     }
                 }
-            }
 
-            if (!PrepareArenaBuild(arenaName, origin, out BlueprintDefinition definition, out List<BlueprintPiece> pieces))
-            {
-                yield break;
-            }
-
-            FootprintBounds footprint = GroundedArenaLocator.ComputeBlueprintFootprint(definition);
-            float minGroundY = origin.y;
-            float maxGroundY = origin.y;
-            bool builtOnGround = grounded && origin.y < PropHuntState.SkyArenaMinAltitudeY;
-            if (builtOnGround)
-            {
-                GroundedArenaLocator.SampleFootprintGroundHeights(origin, footprint, out minGroundY, out maxGroundY);
-                origin = new Vector3(origin.x, GroundedArenaLocator.ComputeGroundedOriginY(maxGroundY), origin.z);
-                _activeGroundedFootprint = footprint;
-                _activeGroundedOrigin = origin;
-                _nextGroundedFoliageSweepTime = Time.unscaledTime + 1.5f;
-                GroundedArenaLocator.HideOverlappingWorldFoliage(origin, footprint, HiddenWorldFoliage);
-            }
-
-            List<Vector2> floorTileXZ = builtOnGround ? CollectFloorTileXZ(pieces) : null;
-            int batchSize = Math.Max(1, piecesPerFrame);
-            int spawnedCount = 0;
-
-            for (int i = 0; i < pieces.Count; i++)
-            {
-                if (ZNet.instance == null || !ZNet.instance.IsServer() || ZNetScene.instance == null)
+                if (!PrepareArenaBuild(arenaName, origin, out BlueprintDefinition definition, out List<BlueprintPiece> pieces))
                 {
                     yield break;
                 }
 
-                if (SpawnSingleArenaPiece(pieces[i], origin, _activeArenaInstanceId, builtOnGround, floorTileXZ))
+                FootprintBounds footprint = GroundedArenaLocator.ComputeBlueprintFootprint(definition);
+                float minGroundY = origin.y;
+                float maxGroundY = origin.y;
+                bool builtOnGround = grounded && origin.y < PropHuntState.SkyArenaMinAltitudeY;
+                if (builtOnGround)
                 {
-                    spawnedCount++;
+                    GroundedArenaLocator.SampleFootprintGroundHeights(origin, footprint, out minGroundY, out maxGroundY);
+                    origin = new Vector3(origin.x, GroundedArenaLocator.ComputeGroundedOriginY(maxGroundY), origin.z);
+                    _activeBuildOrigin = origin;
+                    PreWarpLocalHostForBuild(origin);
+                    _activeGroundedFootprint = footprint;
+                    _activeGroundedOrigin = origin;
+                    _nextGroundedFoliageSweepTime = Time.unscaledTime + 1.5f;
+                    GroundedArenaLocator.HideOverlappingWorldFoliage(origin, footprint, HiddenWorldFoliage);
                 }
 
-                if (((i + 1) % batchSize) == 0 && (i + 1) < pieces.Count)
-                {
-                    yield return null;
-                }
-            }
+                List<Vector2> floorTileXZ = builtOnGround ? CollectFloorTileXZ(pieces) : null;
+                int batchSize = Math.Max(1, piecesPerFrame);
+                int spawnedCount = 0;
 
-            if (builtOnGround)
-            {
-                ArenaBiomeProfile profile = GroundedArenaLocator.GetBiomeProfileForArena(arenaName);
-                List<SkirtPiecePlacement> skirtPieces = GroundedArenaLocator.ComputeFoundationSkirtPieces(
-                    footprint,
-                    origin.y,
-                    minGroundY,
-                    profile.UseBlackMarbleSkirt);
-                for (int i = 0; i < skirtPieces.Count; i++)
+                for (int i = 0; i < pieces.Count; i++)
                 {
                     if (ZNet.instance == null || !ZNet.instance.IsServer() || ZNetScene.instance == null)
                     {
                         yield break;
                     }
 
-                    if (SpawnSkirtPiece(skirtPieces[i], origin, _activeArenaInstanceId))
+                    if (SpawnSingleArenaPiece(pieces[i], origin, _activeArenaInstanceId, builtOnGround, floorTileXZ))
                     {
                         spawnedCount++;
                     }
 
-                    if (((i + 1) % batchSize) == 0 && (i + 1) < skirtPieces.Count)
+                    if (((i + 1) % batchSize) == 0 && (i + 1) < pieces.Count)
                     {
                         yield return null;
                     }
                 }
 
-                List<SkirtPiecePlacement> entranceSteps = GroundedArenaLocator.ComputeExteriorEntranceSteps(
-                    footprint,
-                    origin.x,
-                    origin.y,
-                    origin.z,
-                    (wx, wz) => GroundedArenaLocator.TrySampleGroundHeight(new Vector3(wx, origin.y, wz), out float gy) ? gy : minGroundY);
-                for (int i = 0; i < entranceSteps.Count; i++)
+                if (builtOnGround)
                 {
-                    if (ZNet.instance == null || !ZNet.instance.IsServer() || ZNetScene.instance == null)
+                    ArenaBiomeProfile profile = GroundedArenaLocator.GetBiomeProfileForArena(arenaName);
+                    List<SkirtPiecePlacement> skirtPieces = GroundedArenaLocator.ComputeFoundationSkirtPieces(
+                        footprint,
+                        origin.y,
+                        minGroundY,
+                        profile.UseBlackMarbleSkirt);
+                    for (int i = 0; i < skirtPieces.Count; i++)
                     {
-                        yield break;
+                        if (ZNet.instance == null || !ZNet.instance.IsServer() || ZNetScene.instance == null)
+                        {
+                            yield break;
+                        }
+
+                        if (SpawnSkirtPiece(skirtPieces[i], origin, _activeArenaInstanceId))
+                        {
+                            spawnedCount++;
+                        }
+
+                        if (((i + 1) % batchSize) == 0 && (i + 1) < skirtPieces.Count)
+                        {
+                            yield return null;
+                        }
                     }
 
-                    if (SpawnSkirtPiece(entranceSteps[i], origin, _activeArenaInstanceId))
+                    List<SkirtPiecePlacement> entranceSteps = GroundedArenaLocator.ComputeExteriorEntranceSteps(
+                        footprint,
+                        origin.x,
+                        origin.y,
+                        origin.z,
+                        (wx, wz) => GroundedArenaLocator.TrySampleGroundHeight(new Vector3(wx, origin.y, wz), out float gy) ? gy : minGroundY);
+                    for (int i = 0; i < entranceSteps.Count; i++)
                     {
-                        spawnedCount++;
+                        if (ZNet.instance == null || !ZNet.instance.IsServer() || ZNetScene.instance == null)
+                        {
+                            yield break;
+                        }
+
+                        if (SpawnSkirtPiece(entranceSteps[i], origin, _activeArenaInstanceId))
+                        {
+                            spawnedCount++;
+                        }
                     }
+
+                    GroundedArenaLocator.HideOverlappingWorldFoliage(origin, footprint, HiddenWorldFoliage);
                 }
 
-                GroundedArenaLocator.HideOverlappingWorldFoliage(origin, footprint, HiddenWorldFoliage);
+                PropHuntState.IsOpenWorldMatch = false;
+                PropHuntState.ActiveArenaRadius = Mathf.Max(28f, footprint.HalfExtentMax + 6f);
+                FinalizeArenaBuild(arenaName, definition, origin, spawnedCount, ref hiderSpawn, ref seekerSpawn);
+
+                result.Origin = origin;
+                result.HiderSpawn = hiderSpawn;
+                result.SeekerSpawn = seekerSpawn;
+                result.Definition = definition;
+                result.SpawnedCount = spawnedCount;
+                result.Success = spawnedCount > 0;
             }
-
-            PropHuntState.IsOpenWorldMatch = false;
-            PropHuntState.ActiveArenaRadius = Mathf.Max(28f, footprint.HalfExtentMax + 6f);
-            FinalizeArenaBuild(arenaName, definition, origin, spawnedCount, ref hiderSpawn, ref seekerSpawn);
-
-            result.Origin = origin;
-            result.HiderSpawn = hiderSpawn;
-            result.SeekerSpawn = seekerSpawn;
-            result.Definition = definition;
-            result.SpawnedCount = spawnedCount;
-            result.Success = spawnedCount > 0;
+            finally
+            {
+                _isBuildingArena = false;
+                _activeBuildOrigin = Vector3.zero;
+            }
         }
 
         private static bool ShouldUseOpenWorldMode(string arenaName)
@@ -796,21 +904,33 @@ namespace ValheimPropHunt.Arena
                 return false;
             }
 
-            CleanupCurrentArena(origin);
-            if (ZNet.instance != null && (GUIManager.IsHeadless() || Player.m_localPlayer == null))
+            _isBuildingArena = true;
+            _activeBuildOrigin = origin;
+            try
             {
-                ZNet.instance.SetReferencePosition(origin);
-            }
+                CleanupCurrentArena(origin);
+                PreWarpLocalHostForBuild(origin);
+                if (ZNet.instance != null && (GUIManager.IsHeadless() || Player.m_localPlayer == null))
+                {
+                    ZNet.instance.SetReferencePosition(origin);
+                }
 
-            PokeArenaZones(origin);
-            if (GroundedArenaLocator.TrySampleGroundHeight(origin, out float groundY) &&
-                groundY >= GroundedArenaLocator.WaterAvoidanceY)
+                PokeArenaZones(origin);
+                if (GroundedArenaLocator.TrySampleGroundHeight(origin, out float groundY) &&
+                    groundY >= GroundedArenaLocator.WaterAvoidanceY)
+                {
+                    origin = new Vector3(origin.x, groundY, origin.z);
+                    _activeBuildOrigin = origin;
+                }
+
+                int spawned = PopulateOpenWorldCampAndSpawns(arenaName, origin, out hiderSpawn, out seekerSpawn);
+                return spawned >= 0;
+            }
+            finally
             {
-                origin = new Vector3(origin.x, groundY, origin.z);
+                _isBuildingArena = false;
+                _activeBuildOrigin = Vector3.zero;
             }
-
-            int spawned = PopulateOpenWorldCampAndSpawns(arenaName, origin, out hiderSpawn, out seekerSpawn);
-            return spawned >= 0;
         }
 
         private static IEnumerator BuildOpenWorldArenaRoutine(string arenaName, ArenaBuildResult result)
@@ -820,42 +940,54 @@ namespace ValheimPropHunt.Arena
                 yield break;
             }
 
-            Vector3 origin = ResolveOpenWorldOrigin(arenaName);
-            CleanupCurrentArena(origin);
-            if (ZNet.instance != null && (GUIManager.IsHeadless() || Player.m_localPlayer == null))
+            _isBuildingArena = true;
+            try
             {
-                ZNet.instance.SetReferencePosition(origin);
-            }
-
-            PokeArenaZones(origin);
-
-            float waited = 0f;
-            Vector2s zone = ZoneSystem.GetZone(origin);
-            while (ZoneSystem.instance != null && !ZoneSystem.instance.IsZoneLoaded(zone) && waited < 3.0f)
-            {
+                Vector3 origin = ResolveOpenWorldOrigin(arenaName);
+                _activeBuildOrigin = origin;
+                CleanupCurrentArena(origin);
+                PreWarpLocalHostForBuild(origin);
                 if (ZNet.instance != null && (GUIManager.IsHeadless() || Player.m_localPlayer == null))
                 {
                     ZNet.instance.SetReferencePosition(origin);
                 }
 
                 PokeArenaZones(origin);
-                waited += Time.deltaTime;
-                yield return null;
-            }
 
-            if (GroundedArenaLocator.TrySampleGroundHeight(origin, out float groundY) &&
-                groundY >= GroundedArenaLocator.WaterAvoidanceY)
+                float waited = 0f;
+                Vector2s zone = ZoneSystem.GetZone(origin);
+                while (ZoneSystem.instance != null && !ZoneSystem.instance.IsZoneLoaded(zone) && waited < 3.0f)
+                {
+                    if (ZNet.instance != null && (GUIManager.IsHeadless() || Player.m_localPlayer == null))
+                    {
+                        ZNet.instance.SetReferencePosition(origin);
+                    }
+
+                    PokeArenaZones(origin);
+                    waited += Time.deltaTime;
+                    yield return null;
+                }
+
+                if (GroundedArenaLocator.TrySampleGroundHeight(origin, out float groundY) &&
+                    groundY >= GroundedArenaLocator.WaterAvoidanceY)
+                {
+                    origin = new Vector3(origin.x, groundY, origin.z);
+                    _activeBuildOrigin = origin;
+                }
+
+                int spawned = PopulateOpenWorldCampAndSpawns(arenaName, origin, out Vector3 hiderSpawn, out Vector3 seekerSpawn);
+                result.Origin = origin;
+                result.HiderSpawn = hiderSpawn;
+                result.SeekerSpawn = seekerSpawn;
+                result.Definition = null;
+                result.SpawnedCount = spawned;
+                result.Success = true;
+            }
+            finally
             {
-                origin = new Vector3(origin.x, groundY, origin.z);
+                _isBuildingArena = false;
+                _activeBuildOrigin = Vector3.zero;
             }
-
-            int spawned = PopulateOpenWorldCampAndSpawns(arenaName, origin, out Vector3 hiderSpawn, out Vector3 seekerSpawn);
-            result.Origin = origin;
-            result.HiderSpawn = hiderSpawn;
-            result.SeekerSpawn = seekerSpawn;
-            result.Definition = null;
-            result.SpawnedCount = spawned;
-            result.Success = true;
         }
 
         private static Vector3 ResolveOpenWorldOrigin(string arenaName)
@@ -922,7 +1054,9 @@ namespace ValheimPropHunt.Arena
 
             float openRadius = PropHuntConfig.EffectiveOpenWorldRadius;
             var rng = new System.Random(Environment.TickCount ^ (_activeArenaInstanceId * 733));
-            string[] campPrefabs = GroundedArenaLocator.OpenWorldCampPropPrefabs;
+            string[] campPrefabs = GroundedArenaLocator.IsWildernessOpenWorldArenaName(arenaName)
+                ? GroundedArenaLocator.WildernessOpenWorldPropPrefabs
+                : GroundedArenaLocator.OpenWorldCampPropPrefabs;
 
             const int targetCampProps = 14;
             int spawnedCount = 0;
@@ -1201,13 +1335,25 @@ namespace ValheimPropHunt.Arena
         {
             if (definition.TryGetSnapPoint("HiderSpawn", out BlueprintSnapPoint hiderSnap))
             {
-                hiderSpawn = origin + new Vector3(hiderSnap.Position.X, Mathf.Max(0.35f, hiderSnap.Position.Y), hiderSnap.Position.Z);
+                hiderSpawn = origin + new Vector3(hiderSnap.Position.X, Mathf.Max(0.45f, hiderSnap.Position.Y), hiderSnap.Position.Z);
+            }
+            else
+            {
+                hiderSpawn = origin + new Vector3(6f, 0.50f, -2f);
             }
 
             if (definition.TryGetSnapPoint("SeekerSpawn", out BlueprintSnapPoint seekerSnap))
             {
-                seekerSpawn = origin + new Vector3(seekerSnap.Position.X, Mathf.Max(0.35f, seekerSnap.Position.Y), seekerSnap.Position.Z);
+                seekerSpawn = origin + new Vector3(seekerSnap.Position.X, Mathf.Max(0.45f, seekerSnap.Position.Y), seekerSnap.Position.Z);
             }
+            else
+            {
+                seekerSpawn = origin + new Vector3(-7f, 0.50f, 0f);
+            }
+
+            // Guarantee both spawns sit strictly ON the built floor (>= origin.y + 0.35f) rather than beneath it.
+            hiderSpawn.y = Mathf.Max(hiderSpawn.y, origin.y + 0.35f);
+            seekerSpawn.y = Mathf.Max(seekerSpawn.y, origin.y + 0.35f);
 
             PropHuntState.ArenaOrigin = origin;
             PropHuntState.ActiveArenaName = !string.IsNullOrWhiteSpace(definition.Name)
@@ -4368,6 +4514,25 @@ namespace ValheimPropHunt.Arena
 
         private static List<GameObject> CollectThemedPropPrefabs(BlueprintDefinition def)
         {
+            var validPrefabs = new List<GameObject>();
+            if (def == null && GroundedArenaLocator.IsWildernessOpenWorldArenaName(PropHuntState.ActiveArenaName))
+            {
+                string[] wildernessPrefabs = GroundedArenaLocator.WildernessOpenWorldPropPrefabs;
+                for (int i = 0; i < wildernessPrefabs.Length; i++)
+                {
+                    GameObject pf = ZNetScene.instance.GetPrefab(wildernessPrefabs[i]);
+                    if (pf != null)
+                    {
+                        validPrefabs.Add(pf);
+                    }
+                }
+
+                if (validPrefabs.Count > 0)
+                {
+                    return validPrefabs;
+                }
+            }
+
             HashSet<string> blueprintPrefabs = null;
             if (def != null && def.Pieces.Count > 0)
             {
@@ -4381,7 +4546,6 @@ namespace ValheimPropHunt.Arena
                 }
             }
 
-            var validPrefabs = new List<GameObject>();
             if (blueprintPrefabs != null && blueprintPrefabs.Count > 0)
             {
                 for (int i = 0; i < PreferredDecoyPrefabs.Length; i++)
@@ -4833,19 +4997,36 @@ namespace ValheimPropHunt.Arena
             }
         }
 
-        [HarmonyPatch(typeof(WearNTear), nameof(WearNTear.UpdateWear))]
+        [HarmonyPatch(typeof(WearNTear), nameof(WearNTear.UpdateWear), new[] { typeof(float) })]
         private static class SkyArenaSupportPatch
         {
             private static bool Prefix(WearNTear __instance)
             {
-                if (PropHuntState.IsInMatch &&
-                    __instance != null &&
-                    (HasArenaTag(__instance) || IsWithinActiveArena(__instance.transform.position, 6f)))
+                return !ShouldProtectArenaStructure(__instance);
+            }
+        }
+
+        [HarmonyPatch(typeof(WearNTear), nameof(WearNTear.HaveSupport), new Type[0])]
+        private static class SkyArenaHaveSupportPatch
+        {
+            private static bool Prefix(WearNTear __instance, ref bool __result)
+            {
+                if (ShouldProtectArenaStructure(__instance))
                 {
+                    __result = true;
                     return false;
                 }
 
                 return true;
+            }
+        }
+
+        [HarmonyPatch(typeof(WearNTear), nameof(WearNTear.UpdateSupport), new Type[0])]
+        private static class SkyArenaUpdateSupportPatch
+        {
+            private static bool Prefix(WearNTear __instance)
+            {
+                return !ShouldProtectArenaStructure(__instance);
             }
         }
 
@@ -4875,6 +5056,9 @@ namespace ValheimPropHunt.Arena
 
             private static void Prefix(ZNetScene __instance)
             {
+                bool shouldPin = _isBuildingArena || PropHuntState.IsInMatch || PinnedArenaZdoSet.Count > 0;
+                byte earmark = (byte)(Time.frameCount & 255);
+
                 if (__instance != null && __instance.m_instances != null)
                 {
                     StaleInstanceKeys.Clear();
@@ -4883,6 +5067,13 @@ namespace ValheimPropHunt.Arena
                         if (kv.Value == null)
                         {
                             StaleInstanceKeys.Add(kv.Key);
+                        }
+                        else if (kv.Key != null &&
+                                 kv.Key.IsValid() &&
+                                 kv.Key.GetInt(PropHuntState.HashArenaTag, 0) != 0)
+                        {
+                            kv.Key.TempRemoveEarmark = earmark;
+                            TrackPinnedArenaZdo(kv.Key);
                         }
                     }
 
@@ -4894,12 +5085,11 @@ namespace ValheimPropHunt.Arena
                     StaleInstanceKeys.Clear();
                 }
 
-                if (!PropHuntState.IsInMatch || PinnedArenaZdoSet.Count == 0)
+                if (!shouldPin || PinnedArenaZdoSet.Count == 0)
                 {
                     return;
                 }
 
-                byte earmark = (byte)(Time.frameCount & 255);
                 for (int i = PinnedArenaZdos.Count - 1; i >= 0; i--)
                 {
                     ZDO zdo = PinnedArenaZdos[i];
@@ -4924,7 +5114,7 @@ namespace ValheimPropHunt.Arena
         {
             private static bool Prefix(StaticPhysics __instance)
             {
-                return !(PropHuntState.IsInMatch &&
+                return !((_isBuildingArena || PropHuntState.IsInMatch) &&
                          __instance != null &&
                          (HasArenaTag(__instance) || IsWithinActiveArena(__instance.transform.position)));
             }
@@ -4935,7 +5125,7 @@ namespace ValheimPropHunt.Arena
         {
             private static bool Prefix(Plant __instance)
             {
-                return !(PropHuntState.IsInMatch &&
+                return !((_isBuildingArena || PropHuntState.IsInMatch) &&
                          __instance != null &&
                          (HasArenaTag(__instance) || IsWithinActiveArena(__instance.transform.position)));
             }
@@ -4946,7 +5136,7 @@ namespace ValheimPropHunt.Arena
         {
             private static bool Prefix(SmokeSpawner __instance)
             {
-                return !(PropHuntState.IsInMatch &&
+                return !((_isBuildingArena || PropHuntState.IsInMatch) &&
                          __instance != null &&
                          (HasArenaTag(__instance) || IsWithinActiveArena(__instance.transform.position)));
             }

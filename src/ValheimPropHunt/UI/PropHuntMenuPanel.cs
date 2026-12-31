@@ -106,30 +106,45 @@ namespace ValheimPropHunt.UI
         private static readonly int[] ChargeCountPresets = { 0, 1, 2, 3, 4, 5 };
         private static readonly int[] EchoCooldownPresets = { 0, 15, 20, 25, 30, 45, 60 };
 
-        private static readonly Color WoodPanelBgColor = new Color(0.129f, 0.086f, 0.055f, 0.96f);
-        private static readonly Color CardDarkOakBgColor = new Color(0.173f, 0.118f, 0.075f, 0.92f);
-        private static readonly Color HammeredGoldColor = new Color(0.784f, 0.608f, 0.235f, 1.0f);
-        private static readonly Color HammeredGoldBorderColor = new Color(0.784f, 0.608f, 0.235f, 0.90f);
-        private static readonly Color HighlightGoldColor = new Color(1.0f, 0.851f, 0.490f, 1.0f);
-        private static readonly Color WarmParchmentColor = new Color(0.949f, 0.894f, 0.776f, 1.0f);
+        // High-Contrast Obsidian-Oak palette (#0D0906 @ 0.985f, #16100B wells, #A67C37 bronze, #FFE082 gold)
+        private static readonly Color WoodPanelBgColor = new Color(13f / 255f, 9f / 255f, 6f / 255f, 0.985f);
+        private static readonly Color CardDarkOakBgColor = new Color(22f / 255f, 16f / 255f, 11f / 255f, 0.98f);
+        private static readonly Color HammeredGoldColor = new Color(1.0f, 224f / 255f, 130f / 255f, 1.0f);
+        private static readonly Color HammeredGoldBorderColor = new Color(166f / 255f, 124f / 255f, 55f / 255f, 0.96f);
+        private static readonly Color HighlightGoldColor = new Color(1.0f, 224f / 255f, 130f / 255f, 1.0f);
+        private static readonly Color WarmParchmentColor = new Color(1.0f, 253f / 255f, 247f / 255f, 1.0f);
+        private static readonly Color CrispSubtextColor = new Color(234f / 255f, 219f / 255f, 192f / 255f, 1.0f);
 
-        private static readonly Color ButtonOakNormalColor = new Color(0.173f, 0.118f, 0.075f, 0.94f);
-        private static readonly Color ButtonOakHighlightColor = new Color(0.282f, 0.196f, 0.110f, 0.98f);
-        private static readonly Color ButtonOakPressedColor = new Color(0.360f, 0.255f, 0.125f, 1.0f);
-        private static readonly Color ButtonOakDisabledColor = new Color(0.110f, 0.078f, 0.055f, 0.62f);
+        private static readonly Color ButtonOakNormalColor = new Color(34f / 255f, 24f / 255f, 17f / 255f, 0.98f);
+        private static readonly Color ButtonOakHighlightColor = new Color(56f / 255f, 38f / 255f, 22f / 255f, 1.0f);
+        private static readonly Color ButtonOakPressedColor = new Color(76f / 255f, 52f / 255f, 29f / 255f, 1.0f);
+        private static readonly Color ButtonOakDisabledColor = new Color(20f / 255f, 17f / 255f, 14f / 255f, 0.92f);
+
+        // Saturated CTA button accents (with bold #FFFFFF text)
+        private static readonly Color AccentGoldNormalColor = new Color(201f / 255f, 131f / 255f, 26f / 255f, 1.0f);
+        private static readonly Color AccentGoldHighlightColor = new Color(224f / 255f, 152f / 255f, 38f / 255f, 1.0f);
+        private static readonly Color AccentGoldPressedColor = new Color(172f / 255f, 108f / 255f, 18f / 255f, 1.0f);
+
+        private static readonly Color AccentGreenNormalColor = new Color(27f / 255f, 115f / 255f, 62f / 255f, 1.0f);
+        private static readonly Color AccentGreenHighlightColor = new Color(36f / 255f, 142f / 255f, 78f / 255f, 1.0f);
+        private static readonly Color AccentGreenPressedColor = new Color(20f / 255f, 92f / 255f, 48f / 255f, 1.0f);
+
+        private static readonly Color AccentRedNormalColor = new Color(150f / 255f, 36f / 255f, 36f / 255f, 1.0f);
+        private static readonly Color AccentRedHighlightColor = new Color(180f / 255f, 48f / 255f, 48f / 255f, 1.0f);
+        private static readonly Color AccentRedPressedColor = new Color(122f / 255f, 26f / 255f, 26f / 255f, 1.0f);
 
         private static readonly Color HeaderGoldColor = HighlightGoldColor;
-        private static readonly Color SectionGoldColor = HammeredGoldColor;
-        private static readonly Color SubtitleColor = WarmParchmentColor;
-        private static readonly Color FooterColor = new Color(0.82f, 0.76f, 0.64f, 0.90f);
+        private static readonly Color SectionGoldColor = HighlightGoldColor;
+        private static readonly Color SubtitleColor = CrispSubtextColor;
+        private static readonly Color FooterColor = new Color(234f / 255f, 219f / 255f, 192f / 255f, 0.92f);
         private static readonly Color DefaultButtonTextColor = WarmParchmentColor;
         private static readonly Color SelectedGoldTextColor = HighlightGoldColor;
-        private static readonly Color DisabledButtonTextColor = new Color(0.56f, 0.50f, 0.42f, 0.76f);
+        private static readonly Color DisabledButtonTextColor = new Color(0.54f, 0.49f, 0.43f, 0.85f);
         private static readonly Color ActiveRuleTextColor = HighlightGoldColor;
-        private static readonly Color EnabledToggleTextColor = new Color(0.68f, 0.92f, 0.54f, 1f);
-        private static readonly Color AdminNoteColor = new Color(0.95f, 0.75f, 0.42f, 0.95f);
+        private static readonly Color EnabledToggleTextColor = new Color(0.56f, 0.96f, 0.58f, 1f);
+        private static readonly Color AdminNoteColor = new Color(1.0f, 0.82f, 0.46f, 0.98f);
         private static readonly Color StepperBgColor = CardDarkOakBgColor;
-        private static readonly Color ScrollBgColor = new Color(0.102f, 0.067f, 0.043f, 0.86f);
+        private static readonly Color ScrollBgColor = CardDarkOakBgColor;
 
         public static event Action<int> OnLocalMapVoteSelected;
         public static event Action<string> OnLocalHostCommandRequested;
@@ -893,7 +908,7 @@ namespace ValheimPropHunt.UI
                 HeaderGoldColor,
                 TextAnchor.MiddleCenter);
 
-            CreateMenuButton(
+            Button closeBtn = CreateMenuButton(
                 "CloseButton",
                 "X",
                 _panelObj.transform,
@@ -902,6 +917,7 @@ namespace ValheimPropHunt.UI
                 26f,
                 15,
                 CloseMenu);
+            StyleAccentButton(closeBtn, AccentRedNormalColor, AccentRedHighlightColor, AccentRedPressedColor, HammeredGoldColor);
 
             _statusSubtitleText = CreateMenuLabel(
                 "StatusSubtitle",
@@ -1205,7 +1221,7 @@ namespace ValheimPropHunt.UI
                 bestFit: true,
                 minFontSize: 9);
 
-            CreateAdminButton(
+            Button startMatchBtn = CreateAdminButton(
                 "ActionStartMatchButton",
                 "Start Match",
                 root,
@@ -1215,8 +1231,9 @@ namespace ValheimPropHunt.UI
                 13,
                 OnStartMatchClicked,
                 trackStaticLabel: true);
+            StyleAccentButton(startMatchBtn, AccentGoldNormalColor, AccentGoldHighlightColor, AccentGoldPressedColor, HammeredGoldColor);
 
-            CreateAdminButton(
+            Button practiceHiderBtn = CreateAdminButton(
                 "ActionPracticeHiderButton",
                 "Practice Hider",
                 root,
@@ -1226,8 +1243,9 @@ namespace ValheimPropHunt.UI
                 13,
                 OnPracticeHiderClicked,
                 trackStaticLabel: true);
+            StyleAccentButton(practiceHiderBtn, AccentGreenNormalColor, AccentGreenHighlightColor, AccentGreenPressedColor, HammeredGoldBorderColor);
 
-            CreateAdminButton(
+            Button practiceSeekerBtn = CreateAdminButton(
                 "ActionPracticeSeekerButton",
                 "Practice Seeker",
                 root,
@@ -1237,6 +1255,7 @@ namespace ValheimPropHunt.UI
                 13,
                 OnPracticeSeekerClicked,
                 trackStaticLabel: true);
+            StyleAccentButton(practiceSeekerBtn, AccentGreenNormalColor, AccentGreenHighlightColor, AccentGreenPressedColor, HammeredGoldBorderColor);
 
             // Live 2.0s-cached biome, ward-clearance & nearest real Valheim village readiness strip
             var readinessBgGo = new GameObject("LobbyLiveVenueReadinessBadge", typeof(RectTransform), typeof(Image));
@@ -1250,7 +1269,7 @@ namespace ValheimPropHunt.UI
             Image readinessImg = readinessBgGo.GetComponent<Image>();
             readinessImg.color = StepperBgColor;
             readinessImg.raycastTarget = false;
-            ApplyHammeredGoldOutline(readinessBgGo, new Color(0.784f, 0.608f, 0.235f, 0.68f), new Vector2(1.1f, -1.1f));
+            ApplyHammeredGoldOutline(readinessBgGo, HammeredGoldBorderColor, new Vector2(1.2f, -1.2f));
 
             _lobbyVenueReadinessText = CreateMenuLabel(
                 "LobbyLiveVenueReadinessText",
@@ -1266,7 +1285,7 @@ namespace ValheimPropHunt.UI
                 bestFit: true,
                 minFontSize: 8);
 
-            CreateAdminButton(
+            Button playRightHereBtn = CreateAdminButton(
                 "ActionPlayRightHereButton",
                 "Play Right Here (Open World)",
                 root,
@@ -1276,8 +1295,9 @@ namespace ValheimPropHunt.UI
                 13,
                 OnPlayRightHereClicked,
                 trackStaticLabel: true);
+            StyleAccentButton(playRightHereBtn, AccentGoldNormalColor, AccentGoldHighlightColor, AccentGoldPressedColor, HammeredGoldColor);
 
-            CreateAdminButton(
+            Button playRealVillageBtn = CreateAdminButton(
                 "ActionPlayRealVillageButton",
                 "Real Valheim Village",
                 root,
@@ -1287,6 +1307,7 @@ namespace ValheimPropHunt.UI
                 13,
                 OnPlayRealVillageClicked,
                 trackStaticLabel: true);
+            StyleAccentButton(playRealVillageBtn, AccentGoldNormalColor, AccentGoldHighlightColor, AccentGoldPressedColor, HammeredGoldColor);
 
             CreateAdminButton(
                 "ActionCaptureBaseButton",
@@ -1299,7 +1320,7 @@ namespace ValheimPropHunt.UI
                 OnCaptureBaseClicked,
                 trackStaticLabel: true);
 
-            CreateAdminButton(
+            Button stopMatchBtn = CreateAdminButton(
                 "ActionStopMatchButton",
                 "Stop Match",
                 root,
@@ -1309,6 +1330,7 @@ namespace ValheimPropHunt.UI
                 12,
                 () => RequestHostCommand("stop", closeAfter: true),
                 trackStaticLabel: true);
+            StyleAccentButton(stopMatchBtn, AccentRedNormalColor, AccentRedHighlightColor, AccentRedPressedColor, HammeredGoldBorderColor);
 
             _spectateButton = CreateMenuButton(
                 "ActionSpectateActiveRoundButton",
@@ -1319,10 +1341,11 @@ namespace ValheimPropHunt.UI
                 28f,
                 13,
                 OnSpectateActiveRoundClicked);
+            StyleAccentButton(_spectateButton, AccentGreenNormalColor, AccentGreenHighlightColor, AccentGreenPressedColor, HammeredGoldColor);
             _spectateButtonText = ExtractLabelRef(_spectateButton != null ? _spectateButton.gameObject : null);
             if (_spectateButtonText.IsValid)
             {
-                _spectateButtonText.SetColor(SelectedGoldTextColor);
+                _spectateButtonText.SetColor(Color.white);
             }
             if (_spectateButton != null)
             {
@@ -1360,7 +1383,7 @@ namespace ValheimPropHunt.UI
                 () => OnStepProfileClicked(1),
                 buttonWidth: 26f);
 
-            CreateAdminButton(
+            Button loadProfileBtn = CreateAdminButton(
                 "ProfileLoadButton",
                 "Load",
                 root,
@@ -1370,8 +1393,9 @@ namespace ValheimPropHunt.UI
                 12,
                 OnLoadProfileClicked,
                 trackStaticLabel: true);
+            StyleAccentButton(loadProfileBtn, AccentGreenNormalColor, AccentGreenHighlightColor, AccentGreenPressedColor, HammeredGoldBorderColor);
 
-            CreateAdminButton(
+            Button saveProfileBtn = CreateAdminButton(
                 "ProfileSaveButton",
                 "Save Slot",
                 root,
@@ -1381,8 +1405,9 @@ namespace ValheimPropHunt.UI
                 12,
                 OnSaveProfileClicked,
                 trackStaticLabel: true);
+            StyleAccentButton(saveProfileBtn, AccentGoldNormalColor, AccentGoldHighlightColor, AccentGoldPressedColor, HammeredGoldColor);
 
-            CreateAdminButton(
+            Button resetProfileBtn = CreateAdminButton(
                 "ProfileResetButton",
                 "Reset",
                 root,
@@ -1392,6 +1417,7 @@ namespace ValheimPropHunt.UI
                 12,
                 OnResetProfileClicked,
                 trackStaticLabel: true);
+            StyleAccentButton(resetProfileBtn, AccentRedNormalColor, AccentRedHighlightColor, AccentRedPressedColor, HammeredGoldBorderColor);
 
             CreateAdminButton(
                 "RuleReloadCfgButton",
@@ -1423,7 +1449,7 @@ namespace ValheimPropHunt.UI
             Image scrollBg = scrollGo.GetComponent<Image>();
             scrollBg.color = ScrollBgColor;
             scrollBg.raycastTarget = true;
-            ApplyHammeredGoldOutline(scrollGo, new Color(0.784f, 0.608f, 0.235f, 0.72f), new Vector2(1.2f, -1.2f));
+            ApplyHammeredGoldOutline(scrollGo, HammeredGoldBorderColor, new Vector2(1.4f, -1.4f));
 
             ScrollRect scrollRect = scrollGo.GetComponent<ScrollRect>();
             scrollRect.horizontal = false;
@@ -4576,6 +4602,45 @@ namespace ValheimPropHunt.UI
                 colors.colorMultiplier = 1f;
                 colors.fadeDuration = 0.08f;
                 btn.colors = colors;
+            }
+        }
+
+        private static void StyleAccentButton(
+            Button btn,
+            Color normalColor,
+            Color highlightColor,
+            Color pressedColor,
+            Color borderColor)
+        {
+            if (btn == null)
+            {
+                return;
+            }
+
+            GameObject go = btn.gameObject;
+            ApplyHammeredGoldOutline(go, borderColor, new Vector2(1.5f, -1.5f));
+
+            btn.transition = Selectable.Transition.ColorTint;
+            ColorBlock colors = btn.colors;
+            colors.normalColor = normalColor;
+            colors.highlightedColor = highlightColor;
+            colors.pressedColor = pressedColor;
+            colors.selectedColor = highlightColor;
+            colors.disabledColor = ButtonOakDisabledColor;
+            colors.colorMultiplier = 1f;
+            colors.fadeDuration = 0.08f;
+            btn.colors = colors;
+
+            LabelRef lbl = ExtractLabelRef(go);
+            if (lbl.UiText != null)
+            {
+                lbl.UiText.color = Color.white;
+                lbl.UiText.fontStyle = FontStyle.Bold;
+            }
+            else if (lbl.TmpText != null)
+            {
+                lbl.TmpText.color = Color.white;
+                lbl.TmpText.fontStyle = FontStyles.Bold;
             }
         }
 

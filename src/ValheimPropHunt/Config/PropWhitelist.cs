@@ -41,6 +41,7 @@ namespace ValheimPropHunt.Config
         private static volatile bool _initialized;
         private static volatile bool _validatedWithZNetScene;
         private static volatile bool _includedNaturalOpenWorld;
+        private static volatile bool _includedWildernessOnly;
 
         public static int Generation { get; private set; }
 
@@ -64,11 +65,17 @@ namespace ValheimPropHunt.Config
                 ZNetScene scene = ZNetScene.instance;
 
                 bool includeNaturalOpenWorld = ShouldIncludeNaturalOpenWorldProps();
+                bool wildernessOnly = ShouldUseWildernessNaturalPropsOnly();
                 List<PropSeedDefinition> effectiveSeeds = PropCatalog.GetEffectivePropSeeds(includeNaturalOpenWorld);
                 for (int i = 0; i < effectiveSeeds.Count; i++)
                 {
                     PropSeedDefinition seed = effectiveSeeds[i];
                     if (exclusions.Contains(seed.PrefabName))
+                    {
+                        continue;
+                    }
+
+                    if (wildernessOnly && !GroundedArenaLocator.IsWildernessNaturalPropName(seed.PrefabName))
                     {
                         continue;
                     }
@@ -81,6 +88,15 @@ namespace ValheimPropHunt.Config
                         seed.RadiusHint,
                         seed.HeightHint,
                         scene);
+                }
+
+                if (wildernessOnly)
+                {
+                    // Ensure curated outdoor wilderness prefabs (shrub_2, Beech_small1, fire_pit) are always registered
+                    // in wilderness Open-World matches without mutating PropCatalog.DefaultProps (45) or NaturalOpenWorldProps (14).
+                    RegisterWildernessOutdoorSeedIfMissing(allEntries, exclusions, "shrub_2", PropSizeTier.Small, 60f, 0.36f, 0.70f, scene);
+                    RegisterWildernessOutdoorSeedIfMissing(allEntries, exclusions, "Beech_small1", PropSizeTier.Large, 150f, 0.45f, 1.50f, scene);
+                    RegisterWildernessOutdoorSeedIfMissing(allEntries, exclusions, "fire_pit", PropSizeTier.Small, 60f, 0.42f, 0.55f, scene);
                 }
 
                 string additionsRaw = PropHuntConfig.EffectiveCustomWhitelistAdditions;
@@ -150,6 +166,7 @@ namespace ValheimPropHunt.Config
                 _rejectedDynamicHashes.Clear();
                 _validatedWithZNetScene = scene != null;
                 _includedNaturalOpenWorld = includeNaturalOpenWorld;
+                _includedWildernessOnly = wildernessOnly;
                 _initialized = true;
                 Generation++;
             }
@@ -160,6 +177,34 @@ namespace ValheimPropHunt.Config
             return PropHuntState.IsInMatch &&
                    (PropHuntState.IsOpenWorldMatch ||
                     GroundedArenaLocator.IsOpenWorldArenaName(PropHuntState.ActiveArenaName));
+        }
+
+        internal static bool ShouldUseWildernessNaturalPropsOnly()
+        {
+            return PropHuntState.IsInMatch &&
+                   GroundedArenaLocator.IsWildernessOpenWorldArenaName(PropHuntState.ActiveArenaName);
+        }
+
+        private static void RegisterWildernessOutdoorSeedIfMissing(
+            Dictionary<int, PropWhitelistEntry> target,
+            HashSet<string> exclusions,
+            string prefabName,
+            PropSizeTier tier,
+            float defaultHp,
+            float radiusHint,
+            float heightHint,
+            ZNetScene scene)
+        {
+            if (exclusions.Contains(prefabName))
+            {
+                return;
+            }
+
+            int hash = StringExtensionMethods.GetStableHashCode(prefabName);
+            if (!target.ContainsKey(hash))
+            {
+                RegisterEntryInternal(target, prefabName, tier, defaultHp, radiusHint, heightHint, scene);
+            }
         }
 
         internal static bool MatchesTierFilter(PropSizeTier tier, PropTierFilter filter)
@@ -460,9 +505,11 @@ namespace ValheimPropHunt.Config
         private static void EnsureInitialized()
         {
             bool wantNatural = ShouldIncludeNaturalOpenWorldProps();
+            bool wantWildernessOnly = ShouldUseWildernessNaturalPropsOnly();
             if (!_initialized ||
                 (!_validatedWithZNetScene && ZNetScene.instance != null) ||
-                _includedNaturalOpenWorld != wantNatural)
+                _includedNaturalOpenWorld != wantNatural ||
+                _includedWildernessOnly != wantWildernessOnly)
             {
                 Initialize();
             }

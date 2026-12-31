@@ -604,6 +604,7 @@ namespace ValheimPropHunt.Disguise
             }
 
             int currentHash = PropHuntState.GetDisguiseHash(local);
+            bool wildernessOnly = ValheimPropHunt.Arena.GroundedArenaLocator.IsWildernessOpenWorldArenaName(PropHuntState.ActiveArenaName);
             var primaryCandidates = new List<PropWhitelistEntry>(entries.Count);
             var smallFallbacks = new List<PropWhitelistEntry>();
             var sameHashFallbacks = new List<PropWhitelistEntry>();
@@ -611,6 +612,11 @@ namespace ValheimPropHunt.Disguise
             foreach (PropWhitelistEntry candidate in entries)
             {
                 if (candidate == null || candidate.PrefabHash == 0)
+                {
+                    continue;
+                }
+
+                if (wildernessOnly && !ValheimPropHunt.Arena.GroundedArenaLocator.IsWildernessNaturalPropName(candidate.PrefabName))
                 {
                     continue;
                 }
@@ -726,6 +732,36 @@ namespace ValheimPropHunt.Disguise
                 PropHuntState.IsDisguised(local) || !PropHuntState.IsAlive(local) || local.IsDead() ||
                 ZNetScene.instance == null)
             {
+                return false;
+            }
+
+            bool wildernessOnly = PropHuntState.IsInMatch &&
+                                  ValheimPropHunt.Arena.GroundedArenaLocator.IsWildernessOpenWorldArenaName(PropHuntState.ActiveArenaName);
+            if (wildernessOnly)
+            {
+                string[] wildernessPrefabs = ValheimPropHunt.Arena.GroundedArenaLocator.WildernessOpenWorldPropPrefabs;
+                int startOffset = UnityEngine.Random.Range(0, wildernessPrefabs.Length);
+                for (int i = 0; i < wildernessPrefabs.Length; i++)
+                {
+                    string name = wildernessPrefabs[(startOffset + i) % wildernessPrefabs.Length];
+                    int hash = name.GetStableHashCode();
+                    if (PropWhitelist.TryGetEntry(hash, out PropWhitelistEntry wildEntry) &&
+                        TryApplyFallbackEntry(local, hash, wildEntry))
+                    {
+                        return true;
+                    }
+                }
+
+                foreach (PropWhitelistEntry entry in PropWhitelist.Entries)
+                {
+                    if (entry != null &&
+                        ValheimPropHunt.Arena.GroundedArenaLocator.IsWildernessNaturalPropName(entry.PrefabName) &&
+                        TryApplyFallbackEntry(local, entry.PrefabHash, entry))
+                    {
+                        return true;
+                    }
+                }
+
                 return false;
             }
 

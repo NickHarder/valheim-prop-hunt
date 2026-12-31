@@ -21,6 +21,7 @@ namespace ValheimPropHunt.Tests
         [Theory]
         [InlineData("TavernCourtyard", GroundedBiomeKind.Meadows, false, false)]
         [InlineData("VikingMeadhall", GroundedBiomeKind.Meadows, false, false)]
+        [InlineData("VikingGreatHall", GroundedBiomeKind.Meadows, false, false)]
         [InlineData("BlackForestOutpost", GroundedBiomeKind.BlackForest, false, false)]
         [InlineData("DvergrDockyard", GroundedBiomeKind.BlackForest, true, false)]
         [InlineData("SunkenCryptCourtyard", GroundedBiomeKind.Swamp, false, false)]

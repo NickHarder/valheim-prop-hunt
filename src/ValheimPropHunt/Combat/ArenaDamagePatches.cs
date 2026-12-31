@@ -19,6 +19,55 @@ namespace ValheimPropHunt.Combat
     public static class ArenaDamagePatches
     {
         private const float WorldProtectionBufferMeters = 15f;
+        private static readonly int HashSeFreezing = "Freezing".GetStableHashCode();
+        private static readonly int HashSeCold = "Cold".GetStableHashCode();
+
+        /// <summary>
+        /// Quietly clears Freezing and Cold status effects on a player during active Prop Hunt matches.
+        /// </summary>
+        public static void ClearFreezeAndColdQuietly(Player player)
+        {
+            if (player == null)
+            {
+                return;
+            }
+
+            SEMan seman = player.GetSEMan();
+            if (seman == null)
+            {
+                return;
+            }
+
+            if (seman.HaveStatusEffect(HashSeFreezing))
+            {
+                seman.RemoveStatusEffect(HashSeFreezing, true);
+            }
+
+            if (seman.HaveStatusEffect(HashSeCold))
+            {
+                seman.RemoveStatusEffect(HashSeCold, true);
+            }
+        }
+
+        private static bool ShouldBlockFreezeOrColdStatusEffect(SEMan seman, int nameHash)
+        {
+            if (!PropHuntState.IsMatchActive)
+            {
+                return false;
+            }
+
+            if (nameHash != HashSeFreezing && nameHash != HashSeCold)
+            {
+                return false;
+            }
+
+            if (seman != null && seman.m_character is Player player)
+            {
+                return PropHuntState.IsParticipant(player) || player == Player.m_localPlayer;
+            }
+
+            return false;
+        }
 
         /// <summary>
         /// Clears any active vanilla random raid on match start (leaving forced boss events untouched)
@@ -100,7 +149,17 @@ namespace ValheimPropHunt.Combat
 
         private static bool ShouldBlockWorldDamage(Component target)
         {
-            if (!PropHuntState.IsMatchActive || target == null)
+            if (target == null)
+            {
+                return false;
+            }
+
+            if (SkyArenaManager.IsBuildingArena && HasArenaOrDecoyTag(target))
+            {
+                return true;
+            }
+
+            if (!PropHuntState.IsMatchActive)
             {
                 return false;
             }
@@ -300,6 +359,48 @@ namespace ValheimPropHunt.Combat
                     __instance.m_placementGhost = null;
                 }
 
+                return false;
+            }
+
+            return true;
+        }
+
+        // -----------------------------------------------------------------
+        // Freeze & Cold Immunity During Active Prop Hunt Matches
+        // -----------------------------------------------------------------
+
+        [HarmonyPatch(
+            typeof(SEMan),
+            nameof(SEMan.AddStatusEffect),
+            new[] { typeof(int), typeof(bool), typeof(int), typeof(float), typeof(short) })]
+        [HarmonyPrefix]
+        private static bool SEMan_AddStatusEffect_Hash_Prefix(
+            SEMan __instance,
+            int nameHash,
+            ref StatusEffect __result)
+        {
+            if (ShouldBlockFreezeOrColdStatusEffect(__instance, nameHash))
+            {
+                __result = null;
+                return false;
+            }
+
+            return true;
+        }
+
+        [HarmonyPatch(
+            typeof(SEMan),
+            nameof(SEMan.AddStatusEffect),
+            new[] { typeof(StatusEffect), typeof(bool), typeof(int), typeof(float), typeof(short) })]
+        [HarmonyPrefix]
+        private static bool SEMan_AddStatusEffect_Object_Prefix(
+            SEMan __instance,
+            StatusEffect statusEffect,
+            ref StatusEffect __result)
+        {
+            if (statusEffect != null && ShouldBlockFreezeOrColdStatusEffect(__instance, statusEffect.NameHash()))
+            {
+                __result = null;
                 return false;
             }
 
