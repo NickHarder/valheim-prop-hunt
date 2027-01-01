@@ -1182,6 +1182,13 @@ namespace ValheimPropHunt.UI
                 return;
             }
 
+            if (BepInEx.Bootstrap.Chainloader.PluginInfos != null &&
+                BepInEx.Bootstrap.Chainloader.PluginInfos.ContainsKey("com.nharder.valheimpartyhub"))
+            {
+                _onboardingToastShown = true;
+                return;
+            }
+
             Player local = Player.m_localPlayer;
             if (local == null || local.IsDead() || PropHuntState.CurrentPhase != PropHuntPhase.Lobby)
             {

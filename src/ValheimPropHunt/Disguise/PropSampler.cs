@@ -605,6 +605,7 @@ namespace ValheimPropHunt.Disguise
 
             int currentHash = PropHuntState.GetDisguiseHash(local);
             bool wildernessOnly = ValheimPropHunt.Arena.GroundedArenaLocator.IsWildernessOpenWorldArenaName(PropHuntState.ActiveArenaName);
+            bool indoorHall = ValheimPropHunt.Arena.GroundedArenaLocator.IsIndoorHallArenaName(PropHuntState.ActiveArenaName);
             var primaryCandidates = new List<PropWhitelistEntry>(entries.Count);
             var smallFallbacks = new List<PropWhitelistEntry>();
             var sameHashFallbacks = new List<PropWhitelistEntry>();
@@ -617,6 +618,11 @@ namespace ValheimPropHunt.Disguise
                 }
 
                 if (wildernessOnly && !ValheimPropHunt.Arena.GroundedArenaLocator.IsWildernessNaturalPropName(candidate.PrefabName))
+                {
+                    continue;
+                }
+
+                if (indoorHall && ValheimPropHunt.Arena.GroundedArenaLocator.IsOutdoorNaturePropName(candidate.PrefabName))
                 {
                     continue;
                 }
@@ -756,6 +762,47 @@ namespace ValheimPropHunt.Disguise
                 {
                     if (entry != null &&
                         ValheimPropHunt.Arena.GroundedArenaLocator.IsWildernessNaturalPropName(entry.PrefabName) &&
+                        TryApplyFallbackEntry(local, entry.PrefabHash, entry))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+
+            bool indoorHall = PropHuntState.IsInMatch &&
+                              ValheimPropHunt.Arena.GroundedArenaLocator.IsIndoorHallArenaName(PropHuntState.ActiveArenaName);
+            if (indoorHall)
+            {
+                string[] indoorPrefabs = ValheimPropHunt.Arena.GroundedArenaLocator.IndoorHallPreferredPropPrefabs;
+                if (!string.IsNullOrEmpty(preferredPrefab) &&
+                    !ValheimPropHunt.Arena.GroundedArenaLocator.IsOutdoorNaturePropName(preferredPrefab))
+                {
+                    int prefHash = preferredPrefab.GetStableHashCode();
+                    if (PropWhitelist.TryGetEntry(prefHash, out PropWhitelistEntry prefEntry) &&
+                        TryApplyFallbackEntry(local, prefHash, prefEntry))
+                    {
+                        return true;
+                    }
+                }
+
+                int startOffset = UnityEngine.Random.Range(0, indoorPrefabs.Length);
+                for (int i = 0; i < indoorPrefabs.Length; i++)
+                {
+                    string name = indoorPrefabs[(startOffset + i) % indoorPrefabs.Length];
+                    int hash = name.GetStableHashCode();
+                    if (PropWhitelist.TryGetEntry(hash, out PropWhitelistEntry indoorEntry) &&
+                        TryApplyFallbackEntry(local, hash, indoorEntry))
+                    {
+                        return true;
+                    }
+                }
+
+                foreach (PropWhitelistEntry entry in PropWhitelist.Entries)
+                {
+                    if (entry != null &&
+                        !ValheimPropHunt.Arena.GroundedArenaLocator.IsOutdoorNaturePropName(entry.PrefabName) &&
                         TryApplyFallbackEntry(local, entry.PrefabHash, entry))
                     {
                         return true;

@@ -80,6 +80,10 @@ namespace ValheimPropHunt.UI
         private static Rect _originalSmallMapUvRect = new Rect(0f, 0f, 1f, 1f);
         private static bool _originalBiomeNameSmallActive = true;
         private static bool _biomeNameSmallHidden;
+        private static bool _originalPinRootSmallActive = true;
+        private static bool _pinRootSmallHidden;
+        private static bool _originalPinNameRootSmallActive = true;
+        private static bool _pinNameRootSmallHidden;
         private static bool _isSwapped;
         private static bool _echoEventHooked;
         private static float _accumSec;
@@ -288,8 +292,28 @@ namespace ValheimPropHunt.UI
                 Minimap.instance.m_biomeNameSmall.gameObject.SetActive(_originalBiomeNameSmallActive);
             }
 
+            if (!GUIManager.IsHeadless() &&
+                _pinRootSmallHidden &&
+                Minimap.instance != null &&
+                Minimap.instance.m_pinRootSmall != null)
+            {
+                Minimap.instance.m_pinRootSmall.gameObject.SetActive(_originalPinRootSmallActive);
+            }
+
+            if (!GUIManager.IsHeadless() &&
+                _pinNameRootSmallHidden &&
+                Minimap.instance != null &&
+                Minimap.instance.m_pinNameRootSmall != null)
+            {
+                Minimap.instance.m_pinNameRootSmall.gameObject.SetActive(_originalPinNameRootSmallActive);
+            }
+
             _biomeNameSmallHidden = false;
             _originalBiomeNameSmallActive = true;
+            _pinRootSmallHidden = false;
+            _originalPinRootSmallActive = true;
+            _pinNameRootSmallHidden = false;
+            _originalPinNameRootSmallActive = true;
             _isSwapped = false;
             _originalSmallMapTex = null;
             _originalSmallMapMat = null;
@@ -356,6 +380,7 @@ namespace ValheimPropHunt.UI
                 smallMapImage.material = null;
                 smallMapImage.uvRect = FullUvRect;
                 SuppressVanillaBiomeLabel(Minimap.instance);
+                SuppressVanillaSmallPins(Minimap.instance);
                 _isSwapped = true;
                 // Force immediate first paint on swap.
                 _accumSec = UpdateIntervalSec;
@@ -383,6 +408,45 @@ namespace ValheimPropHunt.UI
                 }
 
                 SuppressVanillaBiomeLabel(Minimap.instance);
+                SuppressVanillaSmallPins(Minimap.instance);
+            }
+        }
+
+        private static void SuppressVanillaSmallPins(Minimap minimap)
+        {
+            if (minimap == null)
+            {
+                return;
+            }
+
+            if (minimap.m_pinRootSmall != null)
+            {
+                GameObject pinRootGo = minimap.m_pinRootSmall.gameObject;
+                if (!_pinRootSmallHidden)
+                {
+                    _originalPinRootSmallActive = pinRootGo.activeSelf;
+                    _pinRootSmallHidden = true;
+                }
+
+                if (pinRootGo.activeSelf)
+                {
+                    pinRootGo.SetActive(false);
+                }
+            }
+
+            if (minimap.m_pinNameRootSmall != null)
+            {
+                GameObject pinNameRootGo = minimap.m_pinNameRootSmall.gameObject;
+                if (!_pinNameRootSmallHidden)
+                {
+                    _originalPinNameRootSmallActive = pinNameRootGo.activeSelf;
+                    _pinNameRootSmallHidden = true;
+                }
+
+                if (pinNameRootGo.activeSelf)
+                {
+                    pinNameRootGo.SetActive(false);
+                }
             }
         }
 
@@ -825,6 +889,7 @@ namespace ValheimPropHunt.UI
                     __instance.m_mapImageSmall.material = null;
                     __instance.m_mapImageSmall.uvRect = FullUvRect;
                     SuppressVanillaBiomeLabel(__instance);
+                    SuppressVanillaSmallPins(__instance);
                 }
             }
         }

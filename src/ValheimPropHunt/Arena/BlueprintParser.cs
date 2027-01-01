@@ -1473,6 +1473,131 @@ namespace ValheimPropHunt.Arena
                    normalized == "openworldplains";
         }
 
+        /// <summary>
+        /// Curated authentic Viking feast-hall prop prefabs for indoor halls
+        /// (VikingGreatHall, VikingMeadhall, DeepNorthMeadhall) — strictly verified Valheim 1.0 prefabs
+        /// with zero outdoor boulders, bushes, stumps, or trees.
+        /// </summary>
+        public static readonly string[] IndoorHallPreferredPropPrefabs =
+        {
+            "piece_chest_barrel",
+            "piece_chair",
+            "piece_chair02",
+            "piece_chair03",
+            "piece_chest_wood",
+            "piece_chest",
+            "piece_chest_private",
+            "wood_stack",
+            "piece_table",
+            "piece_table_round",
+            "piece_table_oak",
+            "piece_bench01",
+            "piece_logbench01",
+            "piece_spinningwheel",
+            "piece_artisanstation",
+            "fermenter",
+            "piece_cartographytable",
+            "piece_brazierfloor01",
+            "piece_workbench_ext1",
+            "piece_workbench_ext3"
+        };
+
+        private static readonly HashSet<string> OutdoorNaturePropNameSet =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "Rock_4",
+                "Rock_3",
+                "Rock_7",
+                "rock4_coast",
+                "rock4_forest",
+                "rock4_heath",
+                "stubbe",
+                "shrub_2",
+                "shrub_2_heath",
+                "Beech_small1",
+                "Beech_small2",
+                "Beech_Sapling",
+                "Beech1",
+                "FirTree_small",
+                "FirTree_small_dead",
+                "FirTree_oldLog",
+                "FirTree",
+                "PineTree_01",
+                "PineTree_log",
+                "PineTree_log_half",
+                "Birch1",
+                "Birch2",
+                "Birch1_aut",
+                "Birch2_aut",
+                "Oak1",
+                "RaspberryBush",
+                "BlueberryBush",
+                "CloudberryBush",
+                "Pickable_Branch",
+                "Pickable_Stone",
+                "Pickable_Mushroom",
+                "Pickable_Mushroom_yellow",
+                "Pickable_Dandelion",
+                "Pickable_Thistle",
+                "Pickable_Flint"
+            };
+
+        public static bool IsIndoorHallArenaName(string arenaName)
+        {
+            if (string.IsNullOrWhiteSpace(arenaName))
+            {
+                return false;
+            }
+
+            string normalized = NormalizeArenaToken(arenaName);
+            return normalized == "vikinggreathall" ||
+                   normalized == "vikingmeadhall" ||
+                   normalized == "deepnorthmeadhall";
+        }
+
+        public static bool IsOutdoorNaturePropName(string prefabName)
+        {
+            if (string.IsNullOrWhiteSpace(prefabName))
+            {
+                return false;
+            }
+
+            string trimmed = prefabName.Trim();
+            if (trimmed.EndsWith("(Clone)", StringComparison.OrdinalIgnoreCase))
+            {
+                trimmed = trimmed.Substring(0, trimmed.Length - "(Clone)".Length).Trim();
+            }
+
+            if (OutdoorNaturePropNameSet.Contains(trimmed))
+            {
+                return true;
+            }
+
+            return trimmed.StartsWith("Rock_", StringComparison.OrdinalIgnoreCase) ||
+                   trimmed.StartsWith("FirTree", StringComparison.OrdinalIgnoreCase) ||
+                   trimmed.StartsWith("PineTree", StringComparison.OrdinalIgnoreCase) ||
+                   trimmed.StartsWith("Birch", StringComparison.OrdinalIgnoreCase) ||
+                   trimmed.StartsWith("Beech_", StringComparison.OrdinalIgnoreCase) ||
+                   trimmed.StartsWith("shrub_", StringComparison.OrdinalIgnoreCase) ||
+                   trimmed.StartsWith("Pickable_", StringComparison.OrdinalIgnoreCase) ||
+                   trimmed.EndsWith("Bush", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static bool IsAllowedPropInArena(string arenaName, string prefabName)
+        {
+            if (IsWildernessOpenWorldArenaName(arenaName))
+            {
+                return IsWildernessNaturalPropName(prefabName);
+            }
+
+            if (IsIndoorHallArenaName(arenaName))
+            {
+                return !IsOutdoorNaturePropName(prefabName);
+            }
+
+            return true;
+        }
+
         public static bool IsWildernessNaturalPropName(string prefabName)
         {
             if (string.IsNullOrWhiteSpace(prefabName))

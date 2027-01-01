@@ -42,6 +42,7 @@ namespace ValheimPropHunt.Config
         private static volatile bool _validatedWithZNetScene;
         private static volatile bool _includedNaturalOpenWorld;
         private static volatile bool _includedWildernessOnly;
+        private static volatile bool _excludedOutdoorNature;
 
         public static int Generation { get; private set; }
 
@@ -66,6 +67,7 @@ namespace ValheimPropHunt.Config
 
                 bool includeNaturalOpenWorld = ShouldIncludeNaturalOpenWorldProps();
                 bool wildernessOnly = ShouldUseWildernessNaturalPropsOnly();
+                bool excludeOutdoorNature = ShouldExcludeOutdoorNatureProps();
                 List<PropSeedDefinition> effectiveSeeds = PropCatalog.GetEffectivePropSeeds(includeNaturalOpenWorld);
                 for (int i = 0; i < effectiveSeeds.Count; i++)
                 {
@@ -76,6 +78,11 @@ namespace ValheimPropHunt.Config
                     }
 
                     if (wildernessOnly && !GroundedArenaLocator.IsWildernessNaturalPropName(seed.PrefabName))
+                    {
+                        continue;
+                    }
+
+                    if (excludeOutdoorNature && GroundedArenaLocator.IsOutdoorNaturePropName(seed.PrefabName))
                     {
                         continue;
                     }
@@ -167,6 +174,7 @@ namespace ValheimPropHunt.Config
                 _validatedWithZNetScene = scene != null;
                 _includedNaturalOpenWorld = includeNaturalOpenWorld;
                 _includedWildernessOnly = wildernessOnly;
+                _excludedOutdoorNature = excludeOutdoorNature;
                 _initialized = true;
                 Generation++;
             }
@@ -183,6 +191,12 @@ namespace ValheimPropHunt.Config
         {
             return PropHuntState.IsInMatch &&
                    GroundedArenaLocator.IsWildernessOpenWorldArenaName(PropHuntState.ActiveArenaName);
+        }
+
+        internal static bool ShouldExcludeOutdoorNatureProps()
+        {
+            return PropHuntState.IsInMatch &&
+                   GroundedArenaLocator.IsIndoorHallArenaName(PropHuntState.ActiveArenaName);
         }
 
         private static void RegisterWildernessOutdoorSeedIfMissing(
@@ -506,10 +520,12 @@ namespace ValheimPropHunt.Config
         {
             bool wantNatural = ShouldIncludeNaturalOpenWorldProps();
             bool wantWildernessOnly = ShouldUseWildernessNaturalPropsOnly();
+            bool wantExcludeOutdoorNature = ShouldExcludeOutdoorNatureProps();
             if (!_initialized ||
                 (!_validatedWithZNetScene && ZNetScene.instance != null) ||
                 _includedNaturalOpenWorld != wantNatural ||
-                _includedWildernessOnly != wantWildernessOnly)
+                _includedWildernessOnly != wantWildernessOnly ||
+                _excludedOutdoorNature != wantExcludeOutdoorNature)
             {
                 Initialize();
             }

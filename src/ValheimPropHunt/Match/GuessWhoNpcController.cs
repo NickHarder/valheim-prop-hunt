@@ -129,25 +129,23 @@ namespace ValheimPropHunt.Match
         private static readonly List<Fireplace> CachedClientFireplaces = new List<Fireplace>(16);
         private static float _nextClientPoiCacheRefreshTime;
 
-        // Verified Valheim 1.0 tavern & social emotes (zero unverified names; never uses "clap").
+        // Verified Valheim 1.0 natural standing social emotes (zero floor-lying poses; never uses "clap" or "relax").
         private static readonly string[] SocialEmoteNames =
         {
+            "emote_cheer",
             "emote_wave",
             "emote_toast",
-            "emote_laugh",
-            "emote_cheer",
-            "emote_vibe",
-            "emote_dance",
-            "emote_shrug",
+            "emote_point",
             "emote_thumbsup",
-            "emote_headbang"
+            "emote_challenge"
         };
 
-        // Verified Valheim 1.0 hearth warming emotes.
+        // Verified Valheim 1.0 standing hearthside emotes (never lies flat via "emote_relax" on open hall walkways).
         private static readonly string[] HearthEmoteNames =
         {
-            "emote_rest",
-            "emote_relax"
+            "emote_toast",
+            "emote_cheer",
+            "emote_thumbsup"
         };
 
         public static Action<List<Vector3>> PopulateServerSeekerPositions;
@@ -935,7 +933,16 @@ namespace ValheimPropHunt.Match
                     string emoteTrigger = null;
                     if (vis.AnimState == GuessWhoNpcAnimState.SitBench)
                     {
-                        emoteTrigger = "emote_sit";
+                        if (IsNearCachedBenchClient(nextPos))
+                        {
+                            emoteTrigger = "emote_sit";
+                        }
+                        else if (stateEntered || nowUnscaled >= vis.NextEmoteTime)
+                        {
+                            emoteTrigger = SocialEmoteNames[(vis.Id + vis.EmoteCycle) % SocialEmoteNames.Length];
+                            vis.EmoteCycle++;
+                            vis.NextEmoteTime = nowUnscaled + 2.8f;
+                        }
                     }
                     else if (vis.AnimState == GuessWhoNpcAnimState.WarmHearth)
                     {
@@ -2109,6 +2116,28 @@ namespace ValheimPropHunt.Match
                     }
                 }
             }
+        }
+
+        private static bool IsNearCachedBenchClient(Vector3 worldPos)
+        {
+            float now = Time.unscaledTime;
+            if (now >= _nextClientPoiCacheRefreshTime)
+            {
+                RefreshClientPoiCache();
+                _nextClientPoiCacheRefreshTime = now + ClientPoiCacheRefreshSec;
+            }
+
+            const float seatRadiusSq = 1.15f * 1.15f;
+            for (int i = 0; i < CachedClientBenches.Count; i++)
+            {
+                Vector3 p = CachedClientBenches[i];
+                if (Mathf.Abs(p.y - worldPos.y) <= 1.6f && HorizontalDistSq(p, worldPos) <= seatRadiusSq)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private static bool IsBenchPrefabName(string name)

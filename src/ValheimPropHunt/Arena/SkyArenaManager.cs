@@ -212,6 +212,9 @@ namespace ValheimPropHunt.Arena
         public static bool IsOpenWorldArenaName(string arenaName) =>
             GroundedArenaLocator.IsOpenWorldArenaName(arenaName);
 
+        public static bool IsIndoorHallArenaName(string arenaName) =>
+            GroundedArenaLocator.IsIndoorHallArenaName(arenaName);
+
         public static void SetPendingOpenWorldHereAnchor(Vector3? anchor)
         {
             _pendingOpenWorldHereAnchor = anchor;
@@ -1233,6 +1236,25 @@ namespace ValheimPropHunt.Arena
 
             int seed = Environment.TickCount ^ (_activeArenaInstanceId * 397);
             pieces = BlueprintParser.ResolvePieces(definition, new System.Random(seed));
+
+            bool isIndoorHall = GroundedArenaLocator.IsIndoorHallArenaName(arenaName) ||
+                                GroundedArenaLocator.IsIndoorHallArenaName(definition.Name);
+            if (isIndoorHall && pieces != null && pieces.Count > 0)
+            {
+                string[] indoorFallbacks = GroundedArenaLocator.IndoorHallPreferredPropPrefabs;
+                int subIdx = Math.Abs(seed) % indoorFallbacks.Length;
+                for (int i = 0; i < pieces.Count; i++)
+                {
+                    BlueprintPiece piece = pieces[i];
+                    if (piece != null && GroundedArenaLocator.IsOutdoorNaturePropName(piece.Prefab))
+                    {
+                        piece.Prefab = indoorFallbacks[subIdx % indoorFallbacks.Length];
+                        piece.Category = "Furniture";
+                        subIdx++;
+                    }
+                }
+            }
+
             return true;
         }
 
@@ -1361,6 +1383,7 @@ namespace ValheimPropHunt.Arena
                 : (string.IsNullOrWhiteSpace(arenaName) ? DefaultArenaName : arenaName.Trim());
             PropHuntState.HiderSpawnPos = hiderSpawn;
             PropHuntState.SeekerSpawnPos = seekerSpawn;
+            PropWhitelist.Initialize();
 
             // Trigger Valheim 1.0 Recast NavMesh tile baking at Y = 5600m (unlocked by SkyArenaPathfindingPatches).
             if (Pathfinding.instance != null)
@@ -4533,15 +4556,20 @@ namespace ValheimPropHunt.Arena
                 }
             }
 
+            bool isIndoorHall = GroundedArenaLocator.IsIndoorHallArenaName(PropHuntState.ActiveArenaName) ||
+                                (def != null && GroundedArenaLocator.IsIndoorHallArenaName(def.Name));
+
             HashSet<string> blueprintPrefabs = null;
             if (def != null && def.Pieces.Count > 0)
             {
                 blueprintPrefabs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 for (int i = 0; i < def.Pieces.Count; i++)
                 {
-                    if (!string.IsNullOrWhiteSpace(def.Pieces[i].Prefab))
+                    string prefabName = def.Pieces[i].Prefab;
+                    if (!string.IsNullOrWhiteSpace(prefabName) &&
+                        (!isIndoorHall || !GroundedArenaLocator.IsOutdoorNaturePropName(prefabName)))
                     {
-                        blueprintPrefabs.Add(def.Pieces[i].Prefab);
+                        blueprintPrefabs.Add(prefabName);
                     }
                 }
             }
@@ -4550,7 +4578,8 @@ namespace ValheimPropHunt.Arena
             {
                 for (int i = 0; i < PreferredDecoyPrefabs.Length; i++)
                 {
-                    if (!blueprintPrefabs.Contains(PreferredDecoyPrefabs[i]))
+                    if ((isIndoorHall && GroundedArenaLocator.IsOutdoorNaturePropName(PreferredDecoyPrefabs[i])) ||
+                        !blueprintPrefabs.Contains(PreferredDecoyPrefabs[i]))
                     {
                         continue;
                     }
@@ -4567,7 +4596,8 @@ namespace ValheimPropHunt.Arena
                     for (int i = 0; i < PropCatalog.DefaultProps.Count; i++)
                     {
                         string prefabName = PropCatalog.DefaultProps[i].PrefabName;
-                        if (!blueprintPrefabs.Contains(prefabName))
+                        if ((isIndoorHall && GroundedArenaLocator.IsOutdoorNaturePropName(prefabName)) ||
+                            !blueprintPrefabs.Contains(prefabName))
                         {
                             continue;
                         }
@@ -4581,10 +4611,28 @@ namespace ValheimPropHunt.Arena
                 }
             }
 
+            if (validPrefabs.Count == 0 && isIndoorHall)
+            {
+                string[] indoorPrefabs = GroundedArenaLocator.IndoorHallPreferredPropPrefabs;
+                for (int i = 0; i < indoorPrefabs.Length; i++)
+                {
+                    GameObject pf = ZNetScene.instance.GetPrefab(indoorPrefabs[i]);
+                    if (pf != null)
+                    {
+                        validPrefabs.Add(pf);
+                    }
+                }
+            }
+
             if (validPrefabs.Count == 0)
             {
                 for (int i = 0; i < PreferredDecoyPrefabs.Length; i++)
                 {
+                    if (isIndoorHall && GroundedArenaLocator.IsOutdoorNaturePropName(PreferredDecoyPrefabs[i]))
+                    {
+                        continue;
+                    }
+
                     GameObject pf = ZNetScene.instance.GetPrefab(PreferredDecoyPrefabs[i]);
                     if (pf != null)
                     {
@@ -4597,7 +4645,13 @@ namespace ValheimPropHunt.Arena
             {
                 for (int i = 0; i < PropCatalog.DefaultProps.Count; i++)
                 {
-                    GameObject pf = ZNetScene.instance.GetPrefab(PropCatalog.DefaultProps[i].PrefabName);
+                    string prefabName = PropCatalog.DefaultProps[i].PrefabName;
+                    if (isIndoorHall && GroundedArenaLocator.IsOutdoorNaturePropName(prefabName))
+                    {
+                        continue;
+                    }
+
+                    GameObject pf = ZNetScene.instance.GetPrefab(prefabName);
                     if (pf != null)
                     {
                         validPrefabs.Add(pf);

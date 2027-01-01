@@ -8002,10 +8002,14 @@ namespace ValheimPropHunt.Match
             }
 
             bool prevOpenWorld = PropHuntState.IsOpenWorldMatch;
+            bool prevIndoorHall = SkyArenaManager.IsIndoorHallArenaName(PropHuntState.ActiveArenaName);
             bool nextOpenWorld = nextPhase != PropHuntPhase.Lobby &&
                                  nextPhase != PropHuntPhase.Reset &&
                                  (SkyArenaManager.IsOpenWorldArenaName(activeArenaName) ||
                                   (ZNet.instance != null && ZNet.instance.IsServer() && prevOpenWorld));
+            bool nextIndoorHall = nextPhase != PropHuntPhase.Lobby &&
+                                  nextPhase != PropHuntPhase.Reset &&
+                                  SkyArenaManager.IsIndoorHallArenaName(activeArenaName);
 
             PropHuntState.CurrentPhase = nextPhase;
             PropHuntState.CurrentMode = nextMode;
@@ -8030,7 +8034,7 @@ namespace ValheimPropHunt.Match
             {
                 SkyArenaManager.ClearOpenWorldRunicBoundaryVisual();
             }
-            if (prevOpenWorld != nextOpenWorld || previousPhase != nextPhase)
+            if (prevOpenWorld != nextOpenWorld || prevIndoorHall != nextIndoorHall || previousPhase != nextPhase)
             {
                 PropWhitelist.Initialize();
             }

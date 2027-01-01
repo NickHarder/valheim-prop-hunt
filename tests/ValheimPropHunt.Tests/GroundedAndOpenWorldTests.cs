@@ -379,6 +379,36 @@ namespace ValheimPropHunt.Tests
         // ------------------------------------------------------------------
 
         [Fact]
+        public void GroundedArenaLocator_IndoorHallArenaFilter_ExcludesOutdoorRocksAndTreesWhileAllowingFeastHallProps()
+        {
+            Assert.True(GroundedArenaLocator.IsIndoorHallArenaName("VikingGreatHall"));
+            Assert.True(GroundedArenaLocator.IsIndoorHallArenaName("Viking Great Hall"));
+            Assert.True(GroundedArenaLocator.IsIndoorHallArenaName("VikingMeadhall"));
+            Assert.True(GroundedArenaLocator.IsIndoorHallArenaName("Viking Meadhall"));
+            Assert.True(GroundedArenaLocator.IsIndoorHallArenaName("DeepNorthMeadhall"));
+            Assert.True(GroundedArenaLocator.IsIndoorHallArenaName("Deep North Meadhall"));
+            Assert.False(GroundedArenaLocator.IsIndoorHallArenaName("TavernCourtyard"));
+            Assert.False(GroundedArenaLocator.IsIndoorHallArenaName("OpenWorldMeadows"));
+
+            string[] outdoorNature = { "Rock_4", "Rock_3", "stubbe", "shrub_2", "Beech_small1", "FirTree_small", "Birch1", "RaspberryBush", "Beech_Sapling" };
+            foreach (string prefab in outdoorNature)
+            {
+                Assert.True(GroundedArenaLocator.IsOutdoorNaturePropName(prefab), $"Expected '{prefab}' to be classified as outdoor nature.");
+                Assert.False(GroundedArenaLocator.IsAllowedPropInArena("VikingGreatHall", prefab), $"Expected '{prefab}' to be excluded inside VikingGreatHall.");
+            }
+
+            string[] indoorFeastHallProps = { "piece_chest_barrel", "piece_chair", "piece_chest_wood", "wood_stack", "piece_table", "piece_table_oak", "piece_spinningwheel", "piece_artisanstation", "fermenter" };
+            foreach (string prefab in indoorFeastHallProps)
+            {
+                Assert.False(GroundedArenaLocator.IsOutdoorNaturePropName(prefab), $"Expected indoor feast-hall prop '{prefab}' not to be classified as outdoor nature.");
+                Assert.True(GroundedArenaLocator.IsAllowedPropInArena("VikingGreatHall", prefab), $"Expected '{prefab}' to be allowed inside VikingGreatHall.");
+            }
+
+            Assert.Equal(45, PropCatalog.DefaultProps.Count);
+            Assert.Equal(14, PropCatalog.NaturalOpenWorldProps.Count);
+        }
+
+        [Fact]
         public void PropCatalog_NaturalOpenWorldProps_Preserves45DefaultPropsAndMerges14NaturalPropsCleanly()
         {
             Assert.Equal(45, PropCatalog.DefaultProps.Count);

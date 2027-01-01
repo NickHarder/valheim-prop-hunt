@@ -474,7 +474,9 @@ namespace ValheimPropHunt.Tests
             "stone_wall_4x2",
             "stone_wall_2x1",
             "woodwall",
+            "wood_wall_half",
             "wood_wall_roof",
+            "wood_wall_roof_top",
             "wood_wall_log",
             "blackmarble_2x2x2",
             "blackmarble_2x2x1",
@@ -863,6 +865,41 @@ namespace ValheimPropHunt.Tests
                     blockedByLowArch,
                     $"{fileName}: Seeker exit at ({px:F2}, {pz:F2}) is obstructed by a low stone/blackmarble arch (Y < 2.5m).");
             }
+        }
+
+        [Fact]
+        public void VikingGreatHall_OverhaulInvariants_SealedGablesBalustradesVaultedBraziersAndNoOutdoorNatureProps()
+        {
+            BlueprintDefinition def = BlueprintParser.ParseFile(GetArenaBlueprintPath("VikingGreatHall.blueprint"));
+
+            // 1. Sealed East/West gable closures with flush Y=8 base and Y=13 ridge peaks (zero odd Y=9/11 bottom-pivot woodwall gaps)
+            var gableWalls = def.Pieces.Where(p => Math.Abs(Math.Abs(p.Position.X) - 15.0f) < 0.1f && p.Position.Y >= 8.0f).ToList();
+            Assert.Contains(gableWalls, p => string.Equals(p.Prefab, "wood_wall_roof_top", StringComparison.OrdinalIgnoreCase) && Math.Abs(p.Position.X + 15f) < 0.1f);
+            Assert.Contains(gableWalls, p => string.Equals(p.Prefab, "wood_wall_roof_top", StringComparison.OrdinalIgnoreCase) && Math.Abs(p.Position.X - 15f) < 0.1f);
+            Assert.DoesNotContain(gableWalls, p => string.Equals(p.Prefab, "woodwall", StringComparison.OrdinalIgnoreCase) && (Math.Abs(p.Position.Y - 9f) < 0.1f || Math.Abs(p.Position.Y - 11f) < 0.1f));
+
+            // 2. Continuous upper loft balustrade railings along open interior edges
+            var loftRailings = def.Pieces.Where(p => string.Equals(p.Prefab, "wood_fence", StringComparison.OrdinalIgnoreCase) && Math.Abs(p.Position.Y - 3.0f) < 0.1f).ToList();
+            Assert.True(loftRailings.Count >= 24, $"Expected >= 24 loft balustrade wood_fence panels, found {loftRailings.Count}.");
+
+            // 3. Hanging ceiling braziers strictly mounted on high vaulted nave crossbeams (Y >= 5.6m, central nave |Z| <= 1.0m)
+            var ceilingBraziers = def.Pieces.Where(p => string.Equals(p.Prefab, "piece_brazierceiling01", StringComparison.OrdinalIgnoreCase)).ToList();
+            Assert.NotEmpty(ceilingBraziers);
+            Assert.All(ceilingBraziers, b =>
+            {
+                Assert.True(b.Position.Y >= 5.6f, $"Ceiling brazier at Y={b.Position.Y:F2}m must be >= 5.6m.");
+                Assert.True(Math.Abs(b.Position.Z) <= 1.0f, $"Ceiling brazier at Z={b.Position.Z:F2}m must stay strictly on the central vaulted nave spine.");
+                bool hasCrossbeamAbove = def.Pieces.Any(beam =>
+                    string.Equals(beam.Prefab, "darkwood_beam", StringComparison.OrdinalIgnoreCase) &&
+                    beam.Position.Y >= b.Position.Y &&
+                    beam.Position.Y <= b.Position.Y + 0.5f &&
+                    DistanceXZ(beam.Position, b.Position) <= 0.5f);
+                Assert.True(hasCrossbeamAbove, $"Ceiling brazier at ({b.Position.X},{b.Position.Y},{b.Position.Z}) lacks a supporting vaulted nave darkwood_beam crossbeam above it.");
+            });
+
+            // 4. Zero outdoor nature prefabs (rocks/trees/bushes) inside VikingGreatHall
+            var outdoorProps = def.Pieces.Where(p => GroundedArenaLocator.IsOutdoorNaturePropName(p.Prefab)).ToList();
+            Assert.Empty(outdoorProps);
         }
 
         [Fact]

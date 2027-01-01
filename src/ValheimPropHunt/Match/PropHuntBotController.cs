@@ -3066,6 +3066,8 @@ namespace ValheimPropHunt.Match
 
             bool wildernessOnly = PropHuntState.IsInMatch &&
                                   GroundedArenaLocator.IsWildernessOpenWorldArenaName(PropHuntState.ActiveArenaName);
+            bool indoorHall = PropHuntState.IsInMatch &&
+                              GroundedArenaLocator.IsIndoorHallArenaName(PropHuntState.ActiveArenaName);
 
             IReadOnlyCollection<PropWhitelistEntry> whitelistEntries = PropWhitelist.Entries;
             if (whitelistEntries != null && whitelistEntries.Count > 0)
@@ -3078,6 +3080,11 @@ namespace ValheimPropHunt.Match
                     }
 
                     if (wildernessOnly && !GroundedArenaLocator.IsWildernessNaturalPropName(entry.PrefabName))
+                    {
+                        continue;
+                    }
+
+                    if (indoorHall && GroundedArenaLocator.IsOutdoorNaturePropName(entry.PrefabName))
                     {
                         continue;
                     }
@@ -3107,6 +3114,11 @@ namespace ValheimPropHunt.Match
                     }
 
                     if (wildernessOnly && !GroundedArenaLocator.IsWildernessNaturalPropName(spec.PrefabName))
+                    {
+                        continue;
+                    }
+
+                    if (indoorHall && GroundedArenaLocator.IsOutdoorNaturePropName(spec.PrefabName))
                     {
                         continue;
                     }

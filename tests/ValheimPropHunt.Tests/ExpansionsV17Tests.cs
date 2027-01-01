@@ -387,6 +387,71 @@ namespace ValheimPropHunt.Tests
         }
 
         [Fact]
+        public void CecilAudit_OverhaulPhInvariants_PartyHubToastSuppressionVillagerEmoteHygieneAndRadarPinHiding()
+        {
+            using var modAssembly = LoadModAssembly();
+
+            // 1. PropHuntHud.UpdateLobbyOnboardingToast suppresses standalone toast when PartyHub is installed
+            TypeDefinition? hudType = modAssembly.MainModule.GetType("ValheimPropHunt.UI.PropHuntHud");
+            Assert.NotNull(hudType);
+            MethodDefinition? toastMethod = hudType!.Methods.FirstOrDefault(m => m.Name == "UpdateLobbyOnboardingToast" && m.HasBody);
+            Assert.NotNull(toastMethod);
+            bool checksPartyHubGuid = toastMethod!.Body.Instructions.Any(i =>
+                i.OpCode == OpCodes.Ldstr &&
+                i.Operand is string s &&
+                string.Equals(s, "com.nharder.valheimpartyhub", StringComparison.Ordinal));
+            Assert.True(checksPartyHubGuid, "PropHuntHud.UpdateLobbyOnboardingToast must check Chainloader.PluginInfos for 'com.nharder.valheimpartyhub'.");
+
+            // 2. GuessWhoNpcController never triggers floor-lying emote_relax or emote_rest
+            TypeDefinition? npcType = modAssembly.MainModule.GetType("ValheimPropHunt.Match.GuessWhoNpcController");
+            Assert.NotNull(npcType);
+            var npcStrings = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (MethodDefinition method in npcType!.Methods)
+            {
+                if (!method.HasBody) continue;
+                foreach (Instruction instr in method.Body.Instructions)
+                {
+                    if (instr.OpCode == OpCodes.Ldstr && instr.Operand is string s)
+                    {
+                        npcStrings.Add(s);
+                    }
+                }
+            }
+
+            Assert.DoesNotContain("emote_relax", npcStrings);
+            Assert.DoesNotContain("emote_rest", npcStrings);
+            Assert.Contains("emote_cheer", npcStrings);
+            Assert.Contains("emote_wave", npcStrings);
+            Assert.Contains("emote_toast", npcStrings);
+            Assert.Contains("emote_point", npcStrings);
+            Assert.Contains("emote_thumbsup", npcStrings);
+            Assert.Contains("emote_challenge", npcStrings);
+
+            // 3. PropHuntTacticalRadar hides and restores Minimap.m_pinRootSmall & m_pinNameRootSmall
+            TypeDefinition? radarType = modAssembly.MainModule.GetType("ValheimPropHunt.UI.PropHuntTacticalRadar");
+            Assert.NotNull(radarType);
+            var referencedMinimapFields = new HashSet<string>(StringComparer.Ordinal);
+            foreach (TypeDefinition t in WalkType(radarType!))
+            {
+                foreach (MethodDefinition method in t.Methods)
+                {
+                    if (!method.HasBody) continue;
+                    foreach (Instruction instr in method.Body.Instructions)
+                    {
+                        if (instr.Operand is FieldReference fr &&
+                            string.Equals(fr.DeclaringType?.Name, "Minimap", StringComparison.Ordinal))
+                        {
+                            referencedMinimapFields.Add(fr.Name);
+                        }
+                    }
+                }
+            }
+
+            Assert.Contains("m_pinRootSmall", referencedMinimapFields);
+            Assert.Contains("m_pinNameRootSmall", referencedMinimapFields);
+        }
+
+        [Fact]
         public void CecilAudit_ZeroNewHotkeys_Exactly12ConfigKeyCodeBindings()
         {
             using var modAssembly = LoadModAssembly();
