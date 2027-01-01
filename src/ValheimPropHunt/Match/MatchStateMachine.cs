@@ -397,6 +397,7 @@ namespace ValheimPropHunt.Match
             SkyArenaManager.ClearWisplightShroudVisual();
             SkyArenaManager.ClearOdinRavenVisuals();
             SkyArenaManager.ClearArenaGadgetVisuals();
+            SkyArenaManager.ClearGreatHallCustomDecorVisual();
             PropHuntTacticalRadar.ClearRoundMarkers();
             ForcedPvpPatches.ResetEchoAndTrapTimers();
             HiderAbilityController.ResetAll();
@@ -494,6 +495,7 @@ namespace ValheimPropHunt.Match
             SkyArenaManager.ClearWisplightShroudVisual();
             SkyArenaManager.ClearOdinRavenVisuals();
             SkyArenaManager.ClearArenaGadgetVisuals();
+            SkyArenaManager.ClearGreatHallCustomDecorVisual();
             PropHuntTacticalRadar.ClearRoundMarkers();
             _rpcsInitialized = false;
 
@@ -8029,10 +8031,25 @@ namespace ValheimPropHunt.Match
             {
                 PropHuntState.ActiveArenaRadius = Mathf.Max(PropHuntState.ActiveArenaRadius, PropHuntConfig.EffectiveOpenWorldRadius);
                 SkyArenaManager.SyncOpenWorldRunicBoundaryVisual(true, arenaOrigin, PropHuntState.ActiveArenaRadius);
+                SkyArenaManager.ClearGreatHallCustomDecorVisual();
             }
-            else if (prevOpenWorld)
+            else
             {
-                SkyArenaManager.ClearOpenWorldRunicBoundaryVisual();
+                if (prevOpenWorld)
+                {
+                    SkyArenaManager.ClearOpenWorldRunicBoundaryVisual();
+                }
+
+                if (nextPhase != PropHuntPhase.Lobby &&
+                    nextPhase != PropHuntPhase.Reset &&
+                    arenaOrigin.sqrMagnitude > 1f)
+                {
+                    SkyArenaManager.SyncGreatHallCustomDecorVisual(true, arenaOrigin, activeArenaName);
+                }
+                else
+                {
+                    SkyArenaManager.ClearGreatHallCustomDecorVisual();
+                }
             }
             if (prevOpenWorld != nextOpenWorld || prevIndoorHall != nextIndoorHall || previousPhase != nextPhase)
             {
@@ -8309,6 +8326,7 @@ namespace ValheimPropHunt.Match
                 SkyArenaManager.ClearWisplightShroudVisual();
                 SkyArenaManager.ClearOdinRavenVisuals();
                 SkyArenaManager.ClearArenaGadgetVisuals();
+                SkyArenaManager.ClearGreatHallCustomDecorVisual();
                 _wisplightVisualActive = false;
                 _arenaGadgetsActive = false;
                 ActiveFermenterPositions.Clear();
@@ -8351,6 +8369,7 @@ namespace ValheimPropHunt.Match
             SkyArenaManager.ClearWisplightShroudVisual();
             SkyArenaManager.ClearOdinRavenVisuals();
             SkyArenaManager.ClearArenaGadgetVisuals();
+            SkyArenaManager.ClearGreatHallCustomDecorVisual();
             PropHuntTacticalRadar.ClearRoundMarkers();
             _wisplightVisualActive = false;
             _arenaGadgetsActive = false;

@@ -113,6 +113,7 @@ namespace ValheimPropHunt
             MatchStateMachine.Shutdown();
             PropHuntBotController.DestroyMaterials();
             GuessWhoNpcController.DestroyMaterials();
+            PropHuntCustomModelBuilder.DisposeAll();
 
             if (!_isHeadless)
             {
@@ -169,6 +170,7 @@ namespace ValheimPropHunt
             SkyArenaManager.ClearWisplightShroudVisual();
             SkyArenaManager.ClearOdinRavenVisuals();
             SkyArenaManager.ClearArenaGadgetVisuals();
+            SkyArenaManager.ClearGreatHallCustomDecorVisual();
             SkyArenaManager.ResetDaylightOverride();
             TauntAudioManager.ResetTimers();
             HiderAbilityController.ResetAll();

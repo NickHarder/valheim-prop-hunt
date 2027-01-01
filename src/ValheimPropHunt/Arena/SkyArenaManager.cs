@@ -46,6 +46,7 @@ namespace ValheimPropHunt.Arena
         private const float MirageGhostDurationSeconds = 0.35f;
         private const float MirageGhostStaggerSeconds = 0.03f;
         private const float MirageGhostUpwardDissolveMeters = 0.85f;
+        public const float IndoorHallExtraGroundClearanceY = 0.45f;
 
         public sealed class ArenaBuildResult
         {
@@ -185,6 +186,9 @@ namespace ValheimPropHunt.Arena
 
         private static GameObject _gadgetVisualsRoot;
         private static GameObject _wardBellVisualRoot;
+        private static GameObject _greatHallDecorRoot;
+        private static Vector3 _greatHallDecorOrigin;
+        private static bool _greatHallDecorActive;
 
         private const float RunicBoundaryLightRange = 7f;
         private const float RunicBoundaryLightIntensity = 1.4f;
@@ -626,7 +630,11 @@ namespace ValheimPropHunt.Arena
                 if (builtOnGround)
                 {
                     GroundedArenaLocator.SampleFootprintGroundHeights(origin, footprint, out minGroundY, out maxGroundY);
-                    origin = new Vector3(origin.x, GroundedArenaLocator.ComputeGroundedOriginY(maxGroundY), origin.z);
+                    bool isIndoorHall = GroundedArenaLocator.IsIndoorHallArenaName(arenaName) ||
+                                        GroundedArenaLocator.IsIndoorHallArenaName(definition.Name);
+                    float groundedY = GroundedArenaLocator.ComputeGroundedOriginY(maxGroundY) +
+                                      (isIndoorHall ? IndoorHallExtraGroundClearanceY : 0f);
+                    origin = new Vector3(origin.x, groundedY, origin.z);
                     _activeBuildOrigin = origin;
                     _activeGroundedFootprint = footprint;
                     _activeGroundedOrigin = origin;
@@ -775,7 +783,11 @@ namespace ValheimPropHunt.Arena
                 if (builtOnGround)
                 {
                     GroundedArenaLocator.SampleFootprintGroundHeights(origin, footprint, out minGroundY, out maxGroundY);
-                    origin = new Vector3(origin.x, GroundedArenaLocator.ComputeGroundedOriginY(maxGroundY), origin.z);
+                    bool isIndoorHall = GroundedArenaLocator.IsIndoorHallArenaName(arenaName) ||
+                                        GroundedArenaLocator.IsIndoorHallArenaName(definition.Name);
+                    float groundedY = GroundedArenaLocator.ComputeGroundedOriginY(maxGroundY) +
+                                      (isIndoorHall ? IndoorHallExtraGroundClearanceY : 0f);
+                    origin = new Vector3(origin.x, groundedY, origin.z);
                     _activeBuildOrigin = origin;
                     PreWarpLocalHostForBuild(origin);
                     _activeGroundedFootprint = footprint;
@@ -1384,6 +1396,7 @@ namespace ValheimPropHunt.Arena
             PropHuntState.HiderSpawnPos = hiderSpawn;
             PropHuntState.SeekerSpawnPos = seekerSpawn;
             PropWhitelist.Initialize();
+            SyncGreatHallCustomDecorVisual(true, origin, PropHuntState.ActiveArenaName);
 
             // Trigger Valheim 1.0 Recast NavMesh tile baking at Y = 5600m (unlocked by SkyArenaPathfindingPatches).
             if (Pathfinding.instance != null)
@@ -1702,6 +1715,7 @@ namespace ValheimPropHunt.Arena
             ClearOdinRavenVisuals();
             ClearMirageGhostVisuals();
             ClearArenaGadgetVisuals();
+            ClearGreatHallCustomDecorVisual();
             ClearOpenWorldRunicBoundaryVisual();
             PinnedArenaZdos.Clear();
             PinnedArenaZdoSet.Clear();
@@ -1739,6 +1753,7 @@ namespace ValheimPropHunt.Arena
             ClearOdinRavenVisuals();
             ClearMirageGhostVisuals();
             ClearArenaGadgetVisuals();
+            ClearGreatHallCustomDecorVisual();
             ClearOpenWorldRunicBoundaryVisual();
             if (_glowParticleMaterial != null)
             {
@@ -3074,6 +3089,176 @@ namespace ValheimPropHunt.Arena
             ClearOpenWorldRunicBoundaryVisual();
         }
 
+        private static readonly Vector3[] GreatHallChandelierLocalPositions =
+        {
+            new Vector3(-9f, 7.65f, 0f),
+            new Vector3(-3f, 7.65f, 0f),
+            new Vector3(3f, 7.65f, 0f),
+            new Vector3(9f, 7.65f, 0f)
+        };
+
+        private static readonly float[] GreatHallFeastTableLocalXs = { -7f, 0f, 7f };
+        private static readonly float[] GreatHallFeastTableLocalZs = { -3.8f, 3.8f };
+        private static readonly float[] GreatHallBarrelRackLocalXs = { -11f, -5f, 5f, 11f };
+        private static readonly float[] GreatHallBarrelRackLocalZs = { -9.6f, 9.6f };
+
+        private sealed class GreatHallChandelierFlicker : MonoBehaviour
+        {
+            public Light TargetLight;
+            public float BaseIntensity = 1.85f;
+            public float PhaseOffset;
+
+            private void Update()
+            {
+                if (TargetLight == null)
+                {
+                    return;
+                }
+
+                float t = Time.time;
+                float wave = Mathf.Sin(t * 5.7f + PhaseOffset) * 0.11f
+                           + Mathf.Sin(t * 11.3f + PhaseOffset * 1.7f) * 0.06f;
+                TargetLight.intensity = Mathf.Max(1.35f, BaseIntensity + wave);
+            }
+        }
+
+        private static bool IsVikingGreatHallArenaName(string arenaName)
+        {
+            if (string.IsNullOrWhiteSpace(arenaName))
+            {
+                return false;
+            }
+
+            string normalized = arenaName.Trim()
+                .Replace(" ", string.Empty)
+                .Replace("_", string.Empty)
+                .Replace("-", string.Empty);
+            return string.Equals(normalized, "VikingGreatHall", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Mounts zero-ZDO custom 3D Grand Nave centerpieces inside <c>VikingGreatHall</c> on client/host:
+        /// 4 vaulted wrought-iron ring chandeliers (with warm flickering point lights), 6 laden oak feast
+        /// tables flanking the central hearth aisle, and 8 stacked oak mead barrel racks flush against the
+        /// North and South stone perimeter walls. Headless-gated and cleaned up cleanly on match end.
+        /// </summary>
+        public static void SyncGreatHallCustomDecorVisual(bool active, Vector3 origin, string arenaName)
+        {
+            if (!active ||
+                GUIManager.IsHeadless() ||
+                !IsVikingGreatHallArenaName(arenaName) ||
+                !IsFiniteVector(origin) ||
+                origin.sqrMagnitude <= 1f)
+            {
+                ClearGreatHallCustomDecorVisual();
+                return;
+            }
+
+            if (_greatHallDecorActive &&
+                _greatHallDecorRoot != null &&
+                (_greatHallDecorOrigin - origin).sqrMagnitude <= 0.04f)
+            {
+                return;
+            }
+
+            ClearGreatHallCustomDecorVisual();
+
+            var root = new GameObject("PH_GreatHallCustomDecor");
+            root.hideFlags = HideFlags.HideAndDontSave;
+            root.transform.position = origin;
+            root.transform.rotation = Quaternion.identity;
+
+            // 1. Four vaulted wrought-iron ring chandeliers along central nave beams (Y = 7.65m)
+            for (int i = 0; i < GreatHallChandelierLocalPositions.Length; i++)
+            {
+                Vector3 worldPos = origin + GreatHallChandelierLocalPositions[i];
+                GameObject chandelier = PropHuntCustomModelBuilder.CreateModelInstance(
+                    PropHuntCustomModelBuilder.IronChandelierModelId,
+                    $"PH_GreatHall_Chandelier_{i}",
+                    worldPos,
+                    Quaternion.identity,
+                    root.transform,
+                    addBoxCollider: false);
+
+                if (chandelier == null)
+                {
+                    continue;
+                }
+
+                var lightObj = new GameObject("ChandelierWarmLight");
+                lightObj.hideFlags = HideFlags.HideAndDontSave;
+                lightObj.transform.SetParent(chandelier.transform, worldPositionStays: false);
+                lightObj.transform.localPosition = new Vector3(0f, -1.4f, 0f);
+                lightObj.transform.localRotation = Quaternion.identity;
+
+                Light warmLight = lightObj.AddComponent<Light>();
+                warmLight.type = LightType.Point;
+                warmLight.color = new Color(1.0f, 0.62f, 0.25f);
+                warmLight.range = 14f;
+                warmLight.intensity = 1.85f;
+                warmLight.shadows = LightShadows.None;
+
+                GreatHallChandelierFlicker flicker = lightObj.AddComponent<GreatHallChandelierFlicker>();
+                flicker.TargetLight = warmLight;
+                flicker.BaseIntensity = 1.85f;
+                flicker.PhaseOffset = i * 1.67f;
+            }
+
+            // 2. Six laden oak feast tables symmetrically flanking the central Z=0 hearth aisle (oriented along X)
+            Quaternion feastTableRot = Quaternion.Euler(0f, 90f, 0f);
+            int tableIdx = 0;
+            for (int zi = 0; zi < GreatHallFeastTableLocalZs.Length; zi++)
+            {
+                float lz = GreatHallFeastTableLocalZs[zi];
+                for (int xi = 0; xi < GreatHallFeastTableLocalXs.Length; xi++)
+                {
+                    Vector3 worldPos = origin + new Vector3(GreatHallFeastTableLocalXs[xi], 0f, lz);
+                    PropHuntCustomModelBuilder.CreateModelInstance(
+                        PropHuntCustomModelBuilder.FeastTableSetModelId,
+                        $"PH_GreatHall_FeastTable_{tableIdx++}",
+                        worldPos,
+                        feastTableRot,
+                        root.transform,
+                        addBoxCollider: true);
+                }
+            }
+
+            // 3. Eight stacked oak mead barrel racks flush against North & South walls, facing inward toward the nave
+            int rackIdx = 0;
+            for (int zi = 0; zi < GreatHallBarrelRackLocalZs.Length; zi++)
+            {
+                float lz = GreatHallBarrelRackLocalZs[zi];
+                Quaternion rackRot = lz > 0f ? Quaternion.Euler(0f, 180f, 0f) : Quaternion.identity;
+                for (int xi = 0; xi < GreatHallBarrelRackLocalXs.Length; xi++)
+                {
+                    Vector3 worldPos = origin + new Vector3(GreatHallBarrelRackLocalXs[xi], 0f, lz);
+                    PropHuntCustomModelBuilder.CreateModelInstance(
+                        PropHuntCustomModelBuilder.MeadBarrelRackModelId,
+                        $"PH_GreatHall_MeadBarrelRack_{rackIdx++}",
+                        worldPos,
+                        rackRot,
+                        root.transform,
+                        addBoxCollider: true);
+                }
+            }
+
+            _greatHallDecorRoot = root;
+            _greatHallDecorOrigin = origin;
+            _greatHallDecorActive = true;
+        }
+
+        public static void ClearGreatHallCustomDecorVisual()
+        {
+            if (_greatHallDecorRoot != null)
+            {
+                UnityEngine.Object.Destroy(_greatHallDecorRoot);
+                _greatHallDecorRoot = null;
+            }
+
+            _greatHallDecorOrigin = Vector3.zero;
+            _greatHallDecorActive = false;
+        }
+
         /// <summary>
         /// Spawns 16 zero-ZDO diegetic Runic Boundary Wisp Stones evenly spaced around an Open-World
         /// arena perimeter, snapped cleanly to ZoneSystem.GetGroundHeight (falling back to origin.y).
@@ -3850,6 +4035,7 @@ namespace ValheimPropHunt.Arena
                 ClearOdinRavenVisuals();
                 ClearMirageGhostVisuals();
                 ClearArenaGadgetVisuals();
+                ClearGreatHallCustomDecorVisual();
                 ClearOpenWorldRunicBoundaryVisual();
                 GroundedArenaLocator.RestoreHiddenWorldFoliage(HiddenWorldFoliage);
                 _activeGroundedFootprint = default;
@@ -3860,6 +4046,7 @@ namespace ValheimPropHunt.Arena
             {
                 _arrivedArenaRound = PropHuntState.RoundNumber;
                 EnsureGroundedFoliageHidden(ArenaOrigin, PropHuntState.ActiveArenaName, forceImmediate: true);
+                SyncGreatHallCustomDecorVisual(true, ArenaOrigin, PropHuntState.ActiveArenaName);
                 if (PropHuntState.IsOpenWorldMatch)
                 {
                     float boundaryRadius = Mathf.Max(PropHuntState.ActiveArenaRadius, PropHuntConfig.EffectiveOpenWorldRadius);
@@ -4960,6 +5147,11 @@ namespace ValheimPropHunt.Arena
                         ClearArenaGadgetVisuals();
                     }
 
+                    if (_greatHallDecorRoot != null || _greatHallDecorActive)
+                    {
+                        ClearGreatHallCustomDecorVisual();
+                    }
+
                     if (HiddenWorldFoliage.Count > 0 || _activeGroundedFootprint.Valid)
                     {
                         GroundedArenaLocator.RestoreHiddenWorldFoliage(HiddenWorldFoliage);
@@ -4995,6 +5187,18 @@ namespace ValheimPropHunt.Arena
                 if (!PropHuntState.IsOpenWorldMatch && origin.y < PropHuntState.SkyArenaMinAltitudeY)
                 {
                     EnsureGroundedFoliageHidden(origin, PropHuntState.ActiveArenaName, forceImmediate: false);
+                }
+
+                if (!PropHuntState.IsOpenWorldMatch &&
+                    PropHuntState.CurrentPhase != PropHuntPhase.Lobby &&
+                    PropHuntState.CurrentPhase != PropHuntPhase.Reset &&
+                    origin.sqrMagnitude > 1f)
+                {
+                    SyncGreatHallCustomDecorVisual(true, origin, PropHuntState.ActiveArenaName);
+                }
+                else if (_greatHallDecorRoot != null || _greatHallDecorActive)
+                {
+                    ClearGreatHallCustomDecorVisual();
                 }
                 bool inSkyMatch = origin.y >= PropHuntState.SkyArenaMinAltitudeY &&
                                   (_forceDaylightOverride ||

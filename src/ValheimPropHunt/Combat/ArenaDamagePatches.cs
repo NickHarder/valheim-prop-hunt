@@ -406,5 +406,36 @@ namespace ValheimPropHunt.Combat
 
             return true;
         }
+        // -----------------------------------------------------------------
+        // Suppress Vanilla "New item" / Unlock / Biome Popups During Matches
+        // -----------------------------------------------------------------
+
+        [HarmonyPatch(typeof(Player), nameof(Player.AddKnownItem), new[] { typeof(ItemDrop.ItemData) })]
+        [HarmonyPrefix]
+        private static bool Player_AddKnownItem_Prefix(Player __instance)
+        {
+            if (PropHuntState.IsMatchActive &&
+                __instance != null &&
+                (PropHuntState.IsParticipant(__instance) || __instance == Player.m_localPlayer))
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        [HarmonyPatch(typeof(MessageHud), nameof(MessageHud.QueueUnlockMsg), new[] { typeof(Sprite), typeof(string), typeof(string) })]
+        [HarmonyPrefix]
+        private static bool MessageHud_QueueUnlockMsg_Prefix()
+        {
+            return !PropHuntState.IsMatchActive;
+        }
+
+        [HarmonyPatch(typeof(MessageHud), nameof(MessageHud.ShowBiomeFoundMsg), new[] { typeof(string), typeof(bool) })]
+        [HarmonyPrefix]
+        private static bool MessageHud_ShowBiomeFoundMsg_Prefix()
+        {
+            return !PropHuntState.IsMatchActive;
+        }
     }
 }

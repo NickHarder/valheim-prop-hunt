@@ -878,24 +878,34 @@ namespace ValheimPropHunt.Tests
             Assert.Contains(gableWalls, p => string.Equals(p.Prefab, "wood_wall_roof_top", StringComparison.OrdinalIgnoreCase) && Math.Abs(p.Position.X - 15f) < 0.1f);
             Assert.DoesNotContain(gableWalls, p => string.Equals(p.Prefab, "woodwall", StringComparison.OrdinalIgnoreCase) && (Math.Abs(p.Position.Y - 9f) < 0.1f || Math.Abs(p.Position.Y - 11f) < 0.1f));
 
-            // 2. Continuous upper loft balustrade railings along open interior edges
-            var loftRailings = def.Pieces.Where(p => string.Equals(p.Prefab, "wood_fence", StringComparison.OrdinalIgnoreCase) && Math.Abs(p.Position.Y - 3.0f) < 0.1f).ToList();
-            Assert.True(loftRailings.Count >= 24, $"Expected >= 24 loft balustrade wood_fence panels, found {loftRailings.Count}.");
+            // 2. Cross-braced carved darkwood upper loft balustrade railings (zero rustic wood_fence stick rails)
+            var legacyWoodFence = def.Pieces.Where(p => string.Equals(p.Prefab, "wood_fence", StringComparison.OrdinalIgnoreCase)).ToList();
+            Assert.Empty(legacyWoodFence);
 
-            // 3. Hanging ceiling braziers strictly mounted on high vaulted nave crossbeams (Y >= 5.6m, central nave |Z| <= 1.0m)
-            var ceilingBraziers = def.Pieces.Where(p => string.Equals(p.Prefab, "piece_brazierceiling01", StringComparison.OrdinalIgnoreCase)).ToList();
-            Assert.NotEmpty(ceilingBraziers);
-            Assert.All(ceilingBraziers, b =>
+            var darkwoodRails = def.Pieces.Where(p =>
+                string.Equals(p.Prefab, "darkwood_beam", StringComparison.OrdinalIgnoreCase) &&
+                p.Position.Y >= 3.05f && p.Position.Y <= 4.0f).ToList();
+            Assert.True(darkwoodRails.Count >= 48, $"Expected >= 48 carved darkwood_beam bottom/top loft balustrade rails, found {darkwoodRails.Count}.");
+
+            var crossBraces = def.Pieces.Where(p =>
+                string.Equals(p.Prefab, "wood_beam_26", StringComparison.OrdinalIgnoreCase) &&
+                p.Position.Y >= 3.05f && p.Position.Y <= 4.0f).ToList();
+            Assert.True(crossBraces.Count >= 24, $"Expected >= 24 wood_beam_26 loft balustrade cross-braces, found {crossBraces.Count}.");
+
+            // 3. Low vanilla piece_brazierceiling01 entries removed (replaced by 4 high vaulted custom 3D ph_iron_chandelier models in SkyArenaManager)
+            var vanillaCeilingBraziers = def.Pieces.Where(p => string.Equals(p.Prefab, "piece_brazierceiling01", StringComparison.OrdinalIgnoreCase)).ToList();
+            Assert.Empty(vanillaCeilingBraziers);
+
+            // Confirm the 4 high vaulted nave crossbeams at X = -9, -3, 3, 9, Y = 8.0, Z = 0 remain intact to support the custom 3D chandeliers
+            foreach (float cx in new[] { -9f, -3f, 3f, 9f })
             {
-                Assert.True(b.Position.Y >= 5.6f, $"Ceiling brazier at Y={b.Position.Y:F2}m must be >= 5.6m.");
-                Assert.True(Math.Abs(b.Position.Z) <= 1.0f, $"Ceiling brazier at Z={b.Position.Z:F2}m must stay strictly on the central vaulted nave spine.");
-                bool hasCrossbeamAbove = def.Pieces.Any(beam =>
+                bool hasCrossbeam = def.Pieces.Any(beam =>
                     string.Equals(beam.Prefab, "darkwood_beam", StringComparison.OrdinalIgnoreCase) &&
-                    beam.Position.Y >= b.Position.Y &&
-                    beam.Position.Y <= b.Position.Y + 0.5f &&
-                    DistanceXZ(beam.Position, b.Position) <= 0.5f);
-                Assert.True(hasCrossbeamAbove, $"Ceiling brazier at ({b.Position.X},{b.Position.Y},{b.Position.Z}) lacks a supporting vaulted nave darkwood_beam crossbeam above it.");
-            });
+                    Math.Abs(beam.Position.Y - 8.0f) <= 0.1f &&
+                    Math.Abs(beam.Position.X - cx) <= 0.1f &&
+                    Math.Abs(beam.Position.Z) <= 0.1f);
+                Assert.True(hasCrossbeam, $"Missing vaulted nave darkwood_beam crossbeam at ({cx}, 8.0, 0) for custom 3D iron chandelier.");
+            }
 
             // 4. Zero outdoor nature prefabs (rocks/trees/bushes) inside VikingGreatHall
             var outdoorProps = def.Pieces.Where(p => GroundedArenaLocator.IsOutdoorNaturePropName(p.Prefab)).ToList();

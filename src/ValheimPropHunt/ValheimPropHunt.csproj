@@ -59,9 +59,21 @@
     <Reference Include="UnityEngine.ParticleSystemModule" HintPath="$(ManagedDir)/UnityEngine.ParticleSystemModule.dll" Private="false" />
     <Reference Include="UnityEngine.IMGUIModule" HintPath="$(ManagedDir)/UnityEngine.IMGUIModule.dll" Private="false" />
     <Reference Include="Unity.TextMeshPro" HintPath="$(ManagedDir)/Unity.TextMeshPro.dll" Private="false" />
+    <Reference Include="netstandard" HintPath="$(ManagedDir)/netstandard.dll" Private="false" Condition="Exists('$(ManagedDir)/netstandard.dll')" />
   </ItemGroup>
+
+  <Target Name="UseValheimNetStandard" AfterTargets="ImplicitlyExpandDesignTimeFacades" Condition="Exists('$(ManagedDir)/netstandard.dll')">
+    <ItemGroup>
+      <ReferencePath Remove="@(ReferencePath)" Condition="'%(Filename)' == 'netstandard' and '%(FullPath)' != '$([System.IO.Path]::GetFullPath(`$(ManagedDir)/netstandard.dll`))'" />
+      <ReferencePath Include="$(ManagedDir)/netstandard.dll" Private="false" />
+      <ReferencePath Remove="@(ReferencePath)" Condition="'%(Filename)' == 'mscorlib' and Exists('$(ManagedDir)/mscorlib.dll')" />
+      <ReferencePath Include="$(ManagedDir)/mscorlib.dll" Private="false" Condition="Exists('$(ManagedDir)/mscorlib.dll')" />
+    </ItemGroup>
+  </Target>
 
   <ItemGroup>
     <EmbeddedResource Include="Arena/DefaultArenas/*.blueprint" />
+    <EmbeddedResource Include="Assets/CustomModels/*.obj" />
+    <EmbeddedResource Include="Assets/CustomModels/*.png" />
   </ItemGroup>
 </Project>
