@@ -65,6 +65,7 @@ namespace ValheimPropHunt.UI
         private const float RadarLegendMaxExpandedWidthPx = 256f;
         private const float DisguisePillBottomOffsetY = 128f;
         private const float DisguisePillHeightPx = 26f;
+        internal const float LowerDockPromptBottomOffsetY = 132f;
         private const float RoleCueDisplayDurationSec = 14.0f;
         private const float AbilityPillWidth = 104f;
         private const float AbilityPillHeight = 46f;
@@ -102,7 +103,6 @@ namespace ValheimPropHunt.UI
         private static GameObject _statusPillObj;
         private static Text _statusPillText;
         private static GameObject _roleCueBannerObj;
-        private static RectTransform _roleCueBannerRect;
         private static Text _roleCueBannerText;
         private static GameObject _worldPromptObj;
         private static RectTransform _worldPromptRect;
@@ -1480,6 +1480,19 @@ namespace ValheimPropHunt.UI
                                  PropHuntState.LocalHearthDryActive &&
                                  IsStormOrWetWeatherActive();
 
+            bool roleCuePriorityActive =
+                PropHuntState.IsLocalParticipant &&
+                isAliveCombatant &&
+                !showGuessWho &&
+                (phase == PropHuntPhase.PreHide ||
+                 (_lastRoleCuePhase == phase && _lastRoleCueRole == localRole && _lastRoleCueMode == mode && Time.unscaledTime < _roleCueVisibleUntil) ||
+                 (_lastRoleCuePhase != phase || _lastRoleCueRole != localRole || _lastRoleCueMode != mode));
+            if (forsakenMode == 1 && roleCuePriorityActive)
+            {
+                forsakenMode = 0;
+                forsakenVal = 0;
+            }
+
             bool anyVisible = showWisp ||
                               forsakenMode != 0 ||
                               meadTenths > 0 ||
@@ -1731,30 +1744,13 @@ namespace ValheimPropHunt.UI
 
             bool beehiveActive = _beehiveVignetteObj != null && _beehiveVignetteObj.activeSelf;
             bool statusPillVisible = _statusPillObj != null && _statusPillObj.activeSelf;
-            // De-duplicate Guess Who top banners: _statusPillObj already displays Tasks, Body-Swap READY,
-            // and the crowd-blend cue for Guess Who Hiders, so never stack a duplicate second Guess Who banner beneath it.
-            bool suppressDuplicateGuessWhoBanner =
-                mode == MatchMode.GuessWho &&
-                localRole == PlayerRole.Hider &&
-                statusPillVisible;
-            // Never allow _statusPillObj ("Tasks: 0/8" / "Forsaken Surge") to suppress RoleObjectiveCueBanner
-            // during PreHide or the first 14s of ActiveHunt! When both are visible, offset RoleObjectiveCueBanner cleanly below.
+            // Strictly mutually exclusive with _statusPillObj in the single -56..-80px slot so Guess Who
+            // and all other modes NEVER render duplicate stacked top banners beneath _topBarObj.
             bool inPriorityWindow = phase == PropHuntPhase.PreHide || Time.unscaledTime < _roleCueVisibleUntil;
             bool visible = !showBlindfold &&
                            !beehiveActive &&
-                           !suppressDuplicateGuessWhoBanner &&
+                           !statusPillVisible &&
                            inPriorityWindow;
-
-            if (visible && _roleCueBannerRect != null)
-            {
-                float topY = statusPillVisible ? -84f : -56f;
-                float bottomY = statusPillVisible ? -108f : -80f;
-                if (Mathf.Abs(_roleCueBannerRect.offsetMax.y - topY) > 0.5f)
-                {
-                    _roleCueBannerRect.offsetMin = new Vector2(-440f, bottomY);
-                    _roleCueBannerRect.offsetMax = new Vector2(440f, topY);
-                }
-            }
 
             SetActiveSafe(_roleCueBannerObj, visible);
         }
@@ -2687,7 +2683,6 @@ namespace ValheimPropHunt.UI
                 new Vector2(-440f, -80f),
                 new Vector2(440f, -56f),
                 WeatheredDarkOakBgColor);
-            _roleCueBannerRect = _roleCueBannerObj.GetComponent<RectTransform>();
             AddHammeredGoldOutline(_roleCueBannerObj, new Color(0.784f, 0.608f, 0.235f, 0.76f), new Vector2(1.2f, -1.2f));
             _roleCueBannerText = CreateTextElement(
                 "RoleObjectiveCueText",
@@ -2897,7 +2892,6 @@ namespace ValheimPropHunt.UI
             _statusPillObj = null;
             _statusPillText = null;
             _roleCueBannerObj = null;
-            _roleCueBannerRect = null;
             _roleCueBannerText = null;
             _worldPromptObj = null;
             _worldPromptRect = null;
@@ -3157,7 +3151,7 @@ namespace ValheimPropHunt.UI
                 promptArgB = total;
                 promptKeyLabel = GetUseKeyLabel();
                 targetWorldPos = beaconPos + Vector3.up * 1.95f;
-                textColor = StatusPillCyanColor;
+                textColor = DefaultTopBarColor;
             }
             // 2. Guess Who closest Body-Swap villager within 5.0m (local Hider ONLY)
             // Dock cleanly above the lower ability bar so it NEVER overlaps Great Hall hearth flames in center frame.
@@ -3266,9 +3260,22 @@ namespace ValheimPropHunt.UI
 
             if (dockLowerCenter)
             {
-                float dockX = Screen.width * 0.5f;
-                float dockY = Mathf.Clamp(Screen.height * 0.145f, 128f, 178f);
-                _worldPromptRect.position = new Vector3(dockX, dockY, 0f);
+                // Anchor in canvas space cleanly above the bottom ability pill strip (top at Y=122)
+                // so [G] Body-Swap Villager sits in the lower dock well clear of Great Hall hearth flames
+                // at every resolution and CanvasScaler factor.
+                Vector2 lowerDockAnchor = new Vector2(0.5f, 0f);
+                if (_worldPromptRect.anchorMin != lowerDockAnchor || _worldPromptRect.anchorMax != lowerDockAnchor)
+                {
+                    _worldPromptRect.anchorMin = lowerDockAnchor;
+                    _worldPromptRect.anchorMax = lowerDockAnchor;
+                    _worldPromptRect.pivot = lowerDockAnchor;
+                }
+
+                Vector2 dockPos = new Vector2(0f, LowerDockPromptBottomOffsetY);
+                if (_worldPromptRect.anchoredPosition != dockPos)
+                {
+                    _worldPromptRect.anchoredPosition = dockPos;
+                }
             }
             else
             {
@@ -3277,6 +3284,13 @@ namespace ValheimPropHunt.UI
                 {
                     SetActiveSafe(_worldPromptObj, false);
                     return;
+                }
+
+                if (_worldPromptRect.anchorMin != Vector2.zero || _worldPromptRect.anchorMax != Vector2.zero)
+                {
+                    _worldPromptRect.anchorMin = Vector2.zero;
+                    _worldPromptRect.anchorMax = Vector2.zero;
+                    _worldPromptRect.pivot = new Vector2(0.5f, 0.5f);
                 }
 
                 float marginX = 160f;

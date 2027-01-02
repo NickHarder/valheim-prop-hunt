@@ -14,7 +14,7 @@ namespace ValheimPropHunt.Match
     /// Zero-ZDO Guess Who crowd controller:
     /// - Server owns a <see cref="GuessWhoSimulation"/> and packs 10 Hz snapshots into a pre-allocated reusable <see cref="ZPackage"/>.
     /// - Client renders 24–36 zero-ZDO stylized Viking/Dvergr villager proxies (6 tunic/cloak variants) with 60+ FPS interpolation
-    ///   plus glowing cyan Rune-Touch objective beacons exclusively for alive local Hiders.
+    ///   plus subtle Nordic gold runic Rune-Touch objective beacons exclusively for alive local Hiders.
     /// </summary>
     public static class GuessWhoNpcController
     {
@@ -304,6 +304,20 @@ namespace ValheimPropHunt.Match
         private const float TaskBeaconProximityGlowRadius = 3.0f;
         private const float HopArcDurationSec = 0.45f;
         private const float HopArcPeakHeightMeters = 0.36f;
+
+        // Subtle Nordic gold runic beacon palette (translucent hammered-gold aura, never garish/opaque neon cyan)
+        internal const float BeaconRingWidthMeters = 0.042f;
+        internal const float BeaconRingAlpha = 0.42f;
+        internal const float BeaconIdleLightIntensity = 0.85f;
+        internal const float BeaconNearLightIntensity = 1.35f;
+        private static readonly Color NordicGoldBeaconCoreColor = new Color(0.96f, 0.82f, 0.42f, 0.62f);
+        private static readonly Color NordicGoldBeaconCoreEmission = new Color(0.68f, 0.50f, 0.16f, 1.0f);
+        private static readonly Color NordicGoldBeaconRingMaterialColor = new Color(0.95f, 0.78f, 0.34f, 0.56f);
+        private static readonly Color NordicGoldBeaconRingEmission = new Color(0.56f, 0.40f, 0.14f, 1.0f);
+        private static readonly Color NordicGoldBeaconRingVertexColor = new Color(1.0f, 0.88f, 0.56f, 0.75f);
+        private static readonly Color NordicGoldBeaconLightColor = new Color(1.0f, 0.82f, 0.40f, 1.0f);
+        private static readonly Color NordicGoldBeaconParticleStartA = new Color(0.98f, 0.84f, 0.44f, 0.52f);
+        private static readonly Color NordicGoldBeaconParticleStartB = new Color(0.88f, 0.68f, 0.26f, 0.28f);
 
         public static bool TryGetLocalClosestSwapVillager(out Vector3 worldPos, out float distMeters)
         {
@@ -1457,8 +1471,8 @@ namespace ValheimPropHunt.Match
                     if (active && beacon.AuraLight != null)
                     {
                         float glowPulse = 0.5f + 0.5f * Mathf.Sin(_beaconAnimPhase * 2.0f + i);
-                        beacon.AuraLight.intensity = isNearBeacon ? (2.4f + glowPulse * 0.75f) : 1.4f;
-                        beacon.AuraLight.range = isNearBeacon ? 4.8f : 3.2f;
+                        beacon.AuraLight.intensity = isNearBeacon ? (BeaconNearLightIntensity + glowPulse * 0.30f) : BeaconIdleLightIntensity;
+                        beacon.AuraLight.range = isNearBeacon ? 3.6f : 2.6f;
                     }
                 }
             }
@@ -2172,16 +2186,18 @@ namespace ValheimPropHunt.Match
 
             var ringObj = new GameObject("RuneRing");
             ringObj.transform.SetParent(root.transform, false);
-            ringObj.transform.localPosition = new Vector3(0f, 0.08f, 0f);
+            ringObj.transform.localPosition = new Vector3(0f, 0.04f, 0f);
             ringObj.transform.localRotation = Quaternion.identity;
 
             LineRenderer lr = ringObj.AddComponent<LineRenderer>();
             lr.useWorldSpace = false;
             lr.loop = true;
-            const int ringSegments = 24;
+            const int ringSegments = 32;
             lr.positionCount = ringSegments;
-            lr.startWidth = 0.08f;
-            lr.endWidth = 0.08f;
+            lr.startWidth = BeaconRingWidthMeters;
+            lr.endWidth = BeaconRingWidthMeters;
+            lr.startColor = NordicGoldBeaconRingVertexColor;
+            lr.endColor = NordicGoldBeaconRingVertexColor;
             lr.numCapVertices = 2;
             lr.shadowCastingMode = ShadowCastingMode.Off;
             lr.receiveShadows = false;
@@ -2218,9 +2234,9 @@ namespace ValheimPropHunt.Match
                 "RuneCrystalAura",
                 crystal.transform,
                 Vector3.zero,
-                new Color(0.24f, 0.94f, 1.0f, 1f),
-                3.2f,
-                1.4f,
+                NordicGoldBeaconLightColor,
+                2.6f,
+                BeaconIdleLightIntensity,
                 _matBeaconCore);
 
             ClampParticleSystemsStartSize(root, MaxGuessWhoParticleStartSize);
@@ -2298,25 +2314,26 @@ namespace ValheimPropHunt.Match
             ParticleSystem.MainModule main = ps.main;
             main.loop = true;
             main.startLifetime = new ParticleSystem.MinMaxCurve(0.65f, 1.10f);
-            main.startSpeed = new ParticleSystem.MinMaxCurve(0.12f, 0.32f);
-            main.startSize = new ParticleSystem.MinMaxCurve(0.06f, 0.12f);
-            main.startColor = color;
-            main.gravityModifier = -0.10f;
-            main.maxParticles = 12;
+            main.startSpeed = new ParticleSystem.MinMaxCurve(0.10f, 0.26f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.04f, 0.09f);
+            main.startColor = new ParticleSystem.MinMaxGradient(NordicGoldBeaconParticleStartA, NordicGoldBeaconParticleStartB);
+            main.gravityModifier = -0.08f;
+            main.maxParticles = 8;
             main.simulationSpace = ParticleSystemSimulationSpace.Local;
 
             ParticleSystem.EmissionModule emission = ps.emission;
             emission.enabled = true;
-            emission.rateOverTime = 8f;
+            emission.rateOverTime = 5f;
 
             ParticleSystem.ShapeModule shape = ps.shape;
             shape.enabled = true;
             shape.shapeType = ParticleSystemShapeType.Sphere;
-            shape.radius = 0.24f;
+            shape.radius = 0.22f;
 
             ParticleSystemRenderer psRenderer = marker.GetComponent<ParticleSystemRenderer>();
             if (psRenderer != null)
             {
+                psRenderer.maxParticleSize = 0.12f;
                 psRenderer.shadowCastingMode = ShadowCastingMode.Off;
                 psRenderer.receiveShadows = false;
                 if (particleMaterial != null)
@@ -2396,17 +2413,18 @@ namespace ValheimPropHunt.Match
 
             _matBeaconCore = CreateEmissiveMaterial(
                 fxShader,
-                new Color(0.24f, 0.94f, 1.0f, 0.95f),
-                new Color(0.18f, 0.85f, 1.0f, 1.0f));
+                NordicGoldBeaconCoreColor,
+                NordicGoldBeaconCoreEmission);
             _matBeaconRing = CreateEmissiveMaterial(
                 fxShader,
-                new Color(0.12f, 0.72f, 0.92f, 0.85f),
-                new Color(0.08f, 0.55f, 0.80f, 1.0f));
+                NordicGoldBeaconRingMaterialColor,
+                NordicGoldBeaconRingEmission);
         }
 
         private static Material CreateMaterial(Shader shader, Color color)
         {
             var mat = shader != null ? new Material(shader) : new Material(Shader.Find("Hidden/Internal-Colored"));
+            mat.hideFlags = HideFlags.HideAndDontSave;
             mat.color = color;
             return mat;
         }

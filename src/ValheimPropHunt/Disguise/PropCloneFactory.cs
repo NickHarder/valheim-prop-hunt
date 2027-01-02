@@ -126,10 +126,12 @@ namespace ValheimPropHunt.Disguise
                         continue;
                     }
 
-                    SetActiveSafe(wnt.m_new, true);
+                    // Disable worn/broken/wet BEFORE enabling m_new: pieces like piece_chest_wood
+                    // share the exact same GameObject across m_new/m_worn/m_broken!
                     SetActiveSafe(wnt.m_worn, false);
                     SetActiveSafe(wnt.m_broken, false);
                     SetActiveSafe(wnt.m_wet, false);
+                    SetActiveSafe(wnt.m_new, true);
                 }
             }
             finally

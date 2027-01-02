@@ -18,7 +18,20 @@ namespace ValheimPropHunt.Disguise
     {
         private const float SuppressSweepIntervalSeconds = 0.25f;
         private const float LandingSquashDuration = 0.14f;
-        private const float TauntBounceDuration = 0.65f;
+        internal const float TauntBounceDuration = 0.72f;
+        internal const float TauntBouncePeakHeightMeters = 0.88f;
+        internal const float TauntBounceApexNormalizedT = 0.42f;
+        internal const float TauntBounceTakeoffEndT = 0.10f;
+        internal const float TauntBounceLandingStartT = 0.74f;
+        internal const float TauntBounceSquashXZ = 1.22f;
+        internal const float TauntBounceSquashY = 0.78f;
+        internal const float TauntBounceStretchXZ = 0.86f;
+        internal const float TauntBounceStretchY = 1.24f;
+        internal const float TauntBounceSpinDegrees = 360f;
+        internal const float MorphPuffMaxStartSize = 0.42f;
+        internal const float MorphPuffMaxRadius = 0.50f;
+        internal const float MorphPuffLifetimeSeconds = 0.35f;
+        private const float MorphPuffMaxScreenParticleSize = 0.20f;
         private const float MorphPopDuration = 0.24f;
         private const float MirageArrivalPopDuration = 0.28f;
         private const float OpenWorldPropMaxSlopeTiltDeg = 12f;
@@ -168,6 +181,8 @@ namespace ValheimPropHunt.Disguise
         private static readonly List<Renderer> SharedRenderers = new List<Renderer>(64);
         private static readonly List<Renderer> SharedEquipRenderers = new List<Renderer>(16);
         private static readonly List<Renderer> SharedHolderRenderers = new List<Renderer>(32);
+        private static readonly List<MeshFilter> SharedHolderMeshFilters = new List<MeshFilter>(32);
+        private static readonly List<SkinnedMeshRenderer> SharedHolderSkinnedRenderers = new List<SkinnedMeshRenderer>(8);
         private static readonly List<Light> SharedLights = new List<Light>(8);
         private static readonly List<ParticleSystem> SharedParticles = new List<ParticleSystem>(16);
         private static readonly List<Player> SharedTickPlayers = new List<Player>(16);
@@ -252,6 +267,10 @@ namespace ValheimPropHunt.Disguise
                 preparedHolder.SetActive(true);
             }
 
+            EnsureDisguiseHolderRenderersEnabled(preparedHolder);
+            EnsureDisguiseHolderGrounded(preparedHolder, prefabHash);
+            TrackPlayer(player);
+
             state.VisualHolder = preparedHolder;
             state.PrefabHash = prefabHash;
             state.PropFlags = propFlags;
@@ -267,7 +286,7 @@ namespace ValheimPropHunt.Disguise
 
             if (!GUIManager.IsHeadless())
             {
-                SpawnGuardedPrefab(HashVfxSawDust, player.transform.position + Vector3.up * 0.25f, 1.4f, playAudio: false);
+                SpawnMorphPuffVfx(player.transform.position + Vector3.up * 0.22f);
             }
 
             ApplyPetrifiedVisualOnNewHolder(player, state);
@@ -325,6 +344,10 @@ namespace ValheimPropHunt.Disguise
                 return;
             }
 
+            EnsureDisguiseHolderRenderersEnabled(holder);
+            EnsureDisguiseHolderGrounded(holder, prefabHash);
+            TrackPlayer(player);
+
             state.VisualHolder = holder;
             state.PrefabHash = prefabHash;
             state.PropFlags = propFlags;
@@ -340,7 +363,7 @@ namespace ValheimPropHunt.Disguise
 
             if (!GUIManager.IsHeadless())
             {
-                SpawnGuardedPrefab(HashVfxSawDust, player.transform.position + Vector3.up * 0.25f, 1.4f, playAudio: false);
+                SpawnMorphPuffVfx(player.transform.position + Vector3.up * 0.22f);
             }
 
             ApplyPetrifiedVisualOnNewHolder(player, state);
@@ -793,7 +816,16 @@ namespace ValheimPropHunt.Disguise
 
             if (!States.TryGetValue(player, out DisguiseVisualState state))
             {
-                return;
+                int activeHash = PropHuntState.GetDisguiseHash(player);
+                if (activeHash != 0)
+                {
+                    ApplyDisguise(player, activeHash);
+                }
+
+                if (!States.TryGetValue(player, out state))
+                {
+                    return;
+                }
             }
 
             if (state.IsGuessWhoVariant)
@@ -815,6 +847,10 @@ namespace ValheimPropHunt.Disguise
 
             state.TauntBounceTimer = TauntBounceDuration;
             state.TauntSpinDirection = (tauntVariant & 1) == 0 ? 1f : -1f;
+            state.MorphPopTimer = 0f;
+            state.LandingSquashTimer = 0f;
+            TrackPlayer(player);
+            EnsureDisguiseHolderRenderersEnabled(state.VisualHolder);
         }
 
         public static void TriggerMirageArrivalPop(Player player)
@@ -1085,6 +1121,17 @@ namespace ValheimPropHunt.Disguise
                     continue;
                 }
 
+                if (!state.VisualHolder.activeSelf)
+                {
+                    state.VisualHolder.SetActive(true);
+                }
+
+                if (now >= state.NextSuppressSweepTime)
+                {
+                    SuppressPlayerVisuals(p, state);
+                    state.NextSuppressSweepTime = now + SuppressSweepIntervalSeconds;
+                }
+
                 int liveFlags = PropHuntState.GetPropFlags(p);
                 if (liveFlags != state.PropFlags)
                 {
@@ -1203,51 +1250,53 @@ namespace ValheimPropHunt.Disguise
                 }
 
                 Quaternion tauntRot = Quaternion.identity;
+                float airborneParabola = 0f;
                 if (hasActiveBounce)
                 {
-                    // Full 360° mid-air pirouette + volume-preserving squash-and-stretch (runs even while [F] locked).
+                    // Full 360° mid-air jump-pirouette (+0.88m parabolic peak at t = 0.42) with crisp
+                    // elastic squash (1.22x / 0.78y) at takeoff/landing and stretch (0.86x / 1.24y) at apex.
                     float t = Mathf.Clamp01(1f - (state.TauntBounceTimer / TauntBounceDuration));
                     float spinDir = state.TauntSpinDirection >= 0f ? 1f : -1f;
-                    Vector3 crouchScale = new Vector3(1.18f, 0.76f, 1.18f);
-                    Vector3 stretchScale = new Vector3(0.86f, 1.26f, 0.86f);
-                    Vector3 landScale = new Vector3(1.15f, 0.82f, 1.15f);
+                    Vector3 takeoffSquash = new Vector3(TauntBounceSquashXZ, TauntBounceSquashY, TauntBounceSquashXZ);
+                    Vector3 apexStretch = new Vector3(TauntBounceStretchXZ, TauntBounceStretchY, TauntBounceStretchXZ);
+                    Vector3 landingSquash = new Vector3(TauntBounceSquashXZ, TauntBounceSquashY, TauntBounceSquashXZ);
                     Vector3 tauntScale;
 
-                    if (t < 0.15f)
+                    if (t < TauntBounceTakeoffEndT)
                     {
-                        float u = t / 0.15f;
+                        float u = t / TauntBounceTakeoffEndT;
                         float ease = u * u * (3f - 2f * u);
-                        tauntScale = Vector3.Lerp(Vector3.one, crouchScale, ease);
+                        tauntScale = Vector3.Lerp(Vector3.one, takeoffSquash, ease);
                     }
-                    else if (t < 0.75f)
+                    else if (t < TauntBounceLandingStartT)
                     {
-                        float u = (t - 0.15f) / 0.60f;
-                        float arc = Mathf.Sin(u * Mathf.PI);
-                        hopY += arc * 0.42f;
+                        float u = (t - TauntBounceTakeoffEndT) / (TauntBounceLandingStartT - TauntBounceTakeoffEndT);
+                        airborneParabola = 4f * u * (1f - u);
+                        hopY += airborneParabola * TauntBouncePeakHeightMeters;
 
                         float spinU = u * u * (3f - 2f * u);
-                        float spinYaw = spinU * 360f * spinDir;
-                        float tiltDeg = arc * 8f * spinDir;
+                        float spinYaw = spinU * TauntBounceSpinDegrees * spinDir;
+                        float tiltDeg = airborneParabola * 10f * spinDir;
                         tauntRot = Quaternion.Euler(0f, spinYaw, tiltDeg);
 
                         if (u < 0.5f)
                         {
                             float s = u / 0.5f;
                             float ease = s * s * (3f - 2f * s);
-                            tauntScale = Vector3.Lerp(crouchScale, stretchScale, ease);
+                            tauntScale = Vector3.Lerp(takeoffSquash, apexStretch, ease);
                         }
                         else
                         {
                             float s = (u - 0.5f) / 0.5f;
                             float ease = s * s * (3f - 2f * s);
-                            tauntScale = Vector3.Lerp(stretchScale, landScale, ease);
+                            tauntScale = Vector3.Lerp(apexStretch, landingSquash, ease);
                         }
                     }
                     else
                     {
-                        float u = (t - 0.75f) / 0.25f;
+                        float u = (t - TauntBounceLandingStartT) / (1f - TauntBounceLandingStartT);
                         float elastic = 1f - Mathf.Exp(-6.5f * u) * Mathf.Cos(u * Mathf.PI * 1.5f);
-                        tauntScale = Vector3.LerpUnclamped(landScale, Vector3.one, elastic);
+                        tauntScale = Vector3.LerpUnclamped(landingSquash, Vector3.one, elastic);
                     }
 
                     targetLocalScale = Vector3.Scale(targetLocalScale, tauntScale);
@@ -1295,9 +1344,13 @@ namespace ValheimPropHunt.Disguise
                     targetLocalScale *= popScale;
                 }
 
+                Quaternion bounceBaseRot = airborneParabola > 0.001f
+                    ? Quaternion.Slerp(targetLocalRot, Quaternion.identity, airborneParabola)
+                    : targetLocalRot;
+
                 holderTf.localPosition = new Vector3(0f, hopY, 0f);
                 holderTf.localRotation = hasActiveBounce
-                    ? (targetLocalRot * tauntRot)
+                    ? (bounceBaseRot * tauntRot)
                     : Quaternion.Slerp(holderTf.localRotation, targetLocalRot, Mathf.Clamp01(safeDt * 14f));
                 holderTf.localScale = targetLocalScale;
 
@@ -1431,6 +1484,470 @@ namespace ValheimPropHunt.Disguise
             finally
             {
                 SharedHolderRenderers.Clear();
+            }
+        }
+
+        private static void SpawnMorphPuffVfx(Vector3 worldPos)
+        {
+            if (GUIManager.IsHeadless() || ZNetScene.instance == null)
+            {
+                return;
+            }
+
+            GameObject prefab = ZNetScene.instance.GetPrefab(HashVfxSawDust);
+            if (prefab == null)
+            {
+                return;
+            }
+
+            GameObject instance = null;
+            ZNetView.m_forceDisableInit = true;
+            try
+            {
+                instance = UnityEngine.Object.Instantiate(prefab, worldPos, Quaternion.identity);
+            }
+            finally
+            {
+                ZNetView.m_forceDisableInit = false;
+            }
+
+            if (instance == null)
+            {
+                return;
+            }
+
+            instance.hideFlags = HideFlags.HideAndDontSave;
+
+            ZNetView[] views = instance.GetComponentsInChildren<ZNetView>(true);
+            for (int i = 0; i < views.Length; i++)
+            {
+                if (views[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(views[i], false);
+                }
+            }
+
+            ParticleSystem[] systems = instance.GetComponentsInChildren<ParticleSystem>(true);
+            // Stop and clear first so oversized playOnAwake burst particles never survive before clamping.
+            for (int i = 0; i < systems.Length; i++)
+            {
+                ParticleSystem ps = systems[i];
+                if (ps != null)
+                {
+                    ps.Stop(false, ParticleSystemStopBehavior.StopEmittingAndClear);
+                }
+            }
+
+            for (int i = 0; i < systems.Length; i++)
+            {
+                ParticleSystem ps = systems[i];
+                if (ps == null)
+                {
+                    continue;
+                }
+
+                ParticleSystem.MainModule main = ps.main;
+                main.loop = false;
+                if (main.duration > MorphPuffLifetimeSeconds)
+                {
+                    main.duration = MorphPuffLifetimeSeconds;
+                }
+
+                main.startLifetime = ClampMinMaxCurve(main.startLifetime, MorphPuffLifetimeSeconds);
+                main.startSize = ClampMinMaxCurve(main.startSize, MorphPuffMaxStartSize);
+                if (main.startSize3D)
+                {
+                    main.startSizeX = ClampMinMaxCurve(main.startSizeX, MorphPuffMaxStartSize);
+                    main.startSizeY = ClampMinMaxCurve(main.startSizeY, MorphPuffMaxStartSize);
+                    main.startSizeZ = ClampMinMaxCurve(main.startSizeZ, MorphPuffMaxStartSize);
+                }
+
+                ParticleSystem.ShapeModule shape = ps.shape;
+                if (shape.enabled)
+                {
+                    if (shape.radius > MorphPuffMaxRadius)
+                    {
+                        shape.radius = MorphPuffMaxRadius;
+                    }
+
+                    Vector3 shapeScale = shape.scale;
+                    float maxDiameter = MorphPuffMaxRadius * 2f;
+                    shape.scale = new Vector3(
+                        Mathf.Min(shapeScale.x, maxDiameter),
+                        Mathf.Min(shapeScale.y, maxDiameter),
+                        Mathf.Min(shapeScale.z, maxDiameter));
+                }
+
+                ParticleSystem.SizeOverLifetimeModule sol = ps.sizeOverLifetime;
+                if (sol.enabled && sol.sizeMultiplier > 1f)
+                {
+                    sol.sizeMultiplier = 1f;
+                }
+
+                ParticleSystemRenderer psRenderer = ps.GetComponent<ParticleSystemRenderer>();
+                if (psRenderer != null)
+                {
+                    psRenderer.maxParticleSize = MorphPuffMaxScreenParticleSize;
+                    psRenderer.shadowCastingMode = ShadowCastingMode.Off;
+                    psRenderer.receiveShadows = false;
+                }
+            }
+
+            for (int i = 0; i < systems.Length; i++)
+            {
+                ParticleSystem ps = systems[i];
+                if (ps != null && ps.gameObject.activeInHierarchy)
+                {
+                    ps.Play(false);
+                }
+            }
+
+            UnityEngine.Object.Destroy(instance, MorphPuffLifetimeSeconds);
+        }
+
+        private static ParticleSystem.MinMaxCurve ClampMinMaxCurve(ParticleSystem.MinMaxCurve curve, float maxValue)
+        {
+            switch (curve.mode)
+            {
+                case ParticleSystemCurveMode.Constant:
+                    if (curve.constant > maxValue)
+                    {
+                        curve.constant = maxValue;
+                    }
+                    return curve;
+
+                case ParticleSystemCurveMode.TwoConstants:
+                    return new ParticleSystem.MinMaxCurve(
+                        Mathf.Min(curve.constantMin, maxValue),
+                        Mathf.Min(curve.constantMax, maxValue));
+
+                default:
+                    if (curve.curveMultiplier > maxValue)
+                    {
+                        curve.curveMultiplier = maxValue;
+                    }
+                    return curve;
+            }
+        }
+
+        private static void EnsureDisguiseHolderRenderersEnabled(GameObject visualHolder)
+        {
+            if (visualHolder == null)
+            {
+                return;
+            }
+
+            if (!visualHolder.activeSelf)
+            {
+                visualHolder.SetActive(true);
+            }
+
+            Transform holderTf = visualHolder.transform;
+            for (int i = 0; i < holderTf.childCount; i++)
+            {
+                Transform child = holderTf.GetChild(i);
+                if (child != null && !child.gameObject.activeSelf)
+                {
+                    child.gameObject.SetActive(true);
+                }
+            }
+
+            SharedHolderRenderers.Clear();
+            try
+            {
+                visualHolder.GetComponentsInChildren(true, SharedHolderRenderers);
+                int activeVisibleMeshCount = 0;
+
+                for (int i = 0; i < SharedHolderRenderers.Count; i++)
+                {
+                    Renderer r = SharedHolderRenderers[i];
+                    if (r == null || !(r is MeshRenderer || r is SkinnedMeshRenderer))
+                    {
+                        continue;
+                    }
+
+                    if (r.gameObject.activeInHierarchy)
+                    {
+                        if (!r.enabled)
+                        {
+                            r.enabled = true;
+                        }
+
+                        if (r.forceRenderingOff)
+                        {
+                            r.forceRenderingOff = false;
+                        }
+
+                        if (HasVisibleMesh(r))
+                        {
+                            activeVisibleMeshCount++;
+                        }
+                    }
+                }
+
+                // Recover Valheim prefabs (e.g. piece_chest_wood) whose WearNTear shares the same
+                // GameObject across m_new / m_worn / m_broken, causing deactivation of the sole
+                // visual branch during strip setup.
+                if (activeVisibleMeshCount == 0 && SharedHolderRenderers.Count > 0)
+                {
+                    int bestPriority = int.MaxValue;
+                    for (int i = 0; i < SharedHolderRenderers.Count; i++)
+                    {
+                        Renderer r = SharedHolderRenderers[i];
+                        if (!HasVisibleMesh(r))
+                        {
+                            continue;
+                        }
+
+                        int priority = ClassifyVisualBranchPriority(r.transform, holderTf);
+                        if (priority < bestPriority)
+                        {
+                            bestPriority = priority;
+                        }
+                    }
+
+                    if (bestPriority < int.MaxValue)
+                    {
+                        for (int i = 0; i < SharedHolderRenderers.Count; i++)
+                        {
+                            Renderer r = SharedHolderRenderers[i];
+                            if (!HasVisibleMesh(r))
+                            {
+                                continue;
+                            }
+
+                            if (ClassifyVisualBranchPriority(r.transform, holderTf) != bestPriority)
+                            {
+                                continue;
+                            }
+
+                            ActivateHierarchyUpTo(r.transform, holderTf);
+                            r.enabled = true;
+                            r.forceRenderingOff = false;
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                SharedHolderRenderers.Clear();
+            }
+        }
+
+        private static bool HasVisibleMesh(Renderer renderer)
+        {
+            if (renderer == null || renderer.shadowCastingMode == ShadowCastingMode.ShadowsOnly)
+            {
+                return false;
+            }
+
+            if (renderer is MeshRenderer)
+            {
+                MeshFilter mf = renderer.GetComponent<MeshFilter>();
+                return mf != null && mf.sharedMesh != null;
+            }
+
+            if (renderer is SkinnedMeshRenderer smr)
+            {
+                return smr.sharedMesh != null;
+            }
+
+            return false;
+        }
+
+        private static int ClassifyVisualBranchPriority(Transform target, Transform holderRoot)
+        {
+            bool sawPreferred = false;
+            bool sawExcluded = false;
+            Transform cur = target;
+            while (cur != null && cur != holderRoot && cur.parent != holderRoot)
+            {
+                string n = cur.name;
+                if (!string.IsNullOrEmpty(n))
+                {
+                    if (n.Equals("new", StringComparison.OrdinalIgnoreCase) ||
+                        n.Equals("default", StringComparison.OrdinalIgnoreCase) ||
+                        n.IndexOf("new", StringComparison.OrdinalIgnoreCase) == 0)
+                    {
+                        sawPreferred = true;
+                    }
+
+                    if (n.IndexOf("worn", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        n.IndexOf("broken", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        n.IndexOf("destroyed", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        n.IndexOf("wet", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        n.IndexOf("empty", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        n.IndexOf("shadow", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        n.IndexOf("collider", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        n.IndexOf("ghost", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        sawExcluded = true;
+                    }
+                }
+
+                cur = cur.parent;
+            }
+
+            if (sawPreferred && !sawExcluded)
+            {
+                return 1;
+            }
+
+            if (!sawExcluded)
+            {
+                return 2;
+            }
+
+            return 3;
+        }
+
+        private static void ActivateHierarchyUpTo(Transform target, Transform stopInclusive)
+        {
+            Transform cur = target;
+            while (cur != null)
+            {
+                if (!cur.gameObject.activeSelf)
+                {
+                    cur.gameObject.SetActive(true);
+                }
+
+                if (cur == stopInclusive)
+                {
+                    break;
+                }
+
+                cur = cur.parent;
+            }
+        }
+
+        private static void EnsureDisguiseHolderGrounded(GameObject visualHolder, int prefabHash)
+        {
+            if (visualHolder == null)
+            {
+                return;
+            }
+
+            Transform holderTf = visualHolder.transform;
+            holderTf.localPosition = Vector3.zero;
+            holderTf.localRotation = Quaternion.identity;
+            holderTf.localScale = Vector3.one;
+
+            if (holderTf.childCount <= 0)
+            {
+                return;
+            }
+
+            Matrix4x4 holderWorldToLocal = holderTf.worldToLocalMatrix;
+            Bounds combinedBounds = default;
+            bool hasBounds = false;
+
+            SharedHolderMeshFilters.Clear();
+            SharedHolderSkinnedRenderers.Clear();
+            try
+            {
+                visualHolder.GetComponentsInChildren(false, SharedHolderMeshFilters);
+                for (int i = 0; i < SharedHolderMeshFilters.Count; i++)
+                {
+                    MeshFilter mf = SharedHolderMeshFilters[i];
+                    if (mf == null || mf.sharedMesh == null)
+                    {
+                        continue;
+                    }
+
+                    MeshRenderer mr = mf.GetComponent<MeshRenderer>();
+                    if (mr == null || !mr.enabled || mr.shadowCastingMode == ShadowCastingMode.ShadowsOnly)
+                    {
+                        continue;
+                    }
+
+                    Matrix4x4 localMatrix = holderWorldToLocal * mf.transform.localToWorldMatrix;
+                    EncapsulateLocalBoundsCorners(ref combinedBounds, ref hasBounds, mf.sharedMesh.bounds, localMatrix);
+                }
+
+                visualHolder.GetComponentsInChildren(false, SharedHolderSkinnedRenderers);
+                for (int i = 0; i < SharedHolderSkinnedRenderers.Count; i++)
+                {
+                    SkinnedMeshRenderer smr = SharedHolderSkinnedRenderers[i];
+                    if (smr == null || smr.sharedMesh == null || !smr.enabled || smr.shadowCastingMode == ShadowCastingMode.ShadowsOnly)
+                    {
+                        continue;
+                    }
+
+                    Matrix4x4 localMatrix = holderWorldToLocal * smr.transform.localToWorldMatrix;
+                    EncapsulateLocalBoundsCorners(ref combinedBounds, ref hasBounds, smr.sharedMesh.bounds, localMatrix);
+                }
+            }
+            finally
+            {
+                SharedHolderMeshFilters.Clear();
+                SharedHolderSkinnedRenderers.Clear();
+            }
+
+            if (!hasBounds)
+            {
+                return;
+            }
+
+            string prefabName = null;
+            if (PropWhitelist.TryGetEntry(prefabHash, out PropWhitelistEntry entry) && entry != null)
+            {
+                prefabName = entry.PrefabName;
+            }
+            else if (ZNetScene.instance != null)
+            {
+                GameObject prefab = ZNetScene.instance.GetPrefab(prefabHash);
+                if (prefab != null)
+                {
+                    prefabName = prefab.name;
+                }
+            }
+
+            float rootSink = PropCloneFactory.GetSubterraneanRootSinkMeters(prefabName);
+            float targetMinY = -rootSink;
+            float deltaY = targetMinY - combinedBounds.min.y;
+            if (Mathf.Abs(deltaY) > 0.005f)
+            {
+                for (int i = 0; i < holderTf.childCount; i++)
+                {
+                    Transform child = holderTf.GetChild(i);
+                    if (child != null)
+                    {
+                        child.localPosition += new Vector3(0f, deltaY, 0f);
+                    }
+                }
+            }
+        }
+
+        private static void EncapsulateLocalBoundsCorners(
+            ref Bounds target,
+            ref bool hasBounds,
+            Bounds meshBounds,
+            Matrix4x4 matrix)
+        {
+            Vector3 min = meshBounds.min;
+            Vector3 max = meshBounds.max;
+
+            for (int x = 0; x < 2; x++)
+            {
+                float px = x == 0 ? min.x : max.x;
+                for (int y = 0; y < 2; y++)
+                {
+                    float py = y == 0 ? min.y : max.y;
+                    for (int z = 0; z < 2; z++)
+                    {
+                        float pz = z == 0 ? min.z : max.z;
+                        Vector3 corner = matrix.MultiplyPoint3x4(new Vector3(px, py, pz));
+                        if (!hasBounds)
+                        {
+                            target = new Bounds(corner, Vector3.zero);
+                            hasBounds = true;
+                        }
+                        else
+                        {
+                            target.Encapsulate(corner);
+                        }
+                    }
+                }
             }
         }
 
@@ -1704,8 +2221,21 @@ namespace ValheimPropHunt.Disguise
                 for (int i = 0; i < SharedRenderers.Count; i++)
                 {
                     Renderer r = SharedRenderers[i];
-                    if (r == null || IsInsideVisualHolder(r.transform, holderTransform))
+                    if (r == null)
                     {
+                        continue;
+                    }
+
+                    if (IsInsideVisualHolder(r.transform, holderTransform))
+                    {
+                        if (state.IsDisguised &&
+                            (r is MeshRenderer || r is SkinnedMeshRenderer) &&
+                            r.gameObject.activeInHierarchy &&
+                            !r.enabled)
+                        {
+                            r.enabled = true;
+                        }
+
                         continue;
                     }
 

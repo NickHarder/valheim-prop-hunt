@@ -330,6 +330,110 @@ namespace ValheimPropHunt.Tests
             Assert.True(CallsMethod(formatKeyHud!, "PropHuntConfig", "FormatKeyCode"));
         }
 
+        [Fact]
+        public void CecilAudit_M1Strip04MorphTauntVisibility_AndM5GuessWhoNordicGoldBeaconAndLowerDock()
+        {
+            using var modAssembly = LoadModAssembly();
+
+            // 1. DisguiseVisualController: modest short-lived morph puff, unmistakable jump-pirouette constants,
+            //    and guaranteed active/grounded prop mesh renderers.
+            TypeDefinition? disguiseType = modAssembly.MainModule.GetType("ValheimPropHunt.Disguise.DisguiseVisualController");
+            Assert.NotNull(disguiseType);
+
+            float puffMaxSize = GetConstFloat(disguiseType!, "MorphPuffMaxStartSize");
+            float puffMaxRadius = GetConstFloat(disguiseType!, "MorphPuffMaxRadius");
+            float puffLifetime = GetConstFloat(disguiseType!, "MorphPuffLifetimeSeconds");
+            Assert.InRange(puffMaxSize, 0.05f, 0.45f);
+            Assert.InRange(puffMaxRadius, 0.05f, 0.55f);
+            Assert.InRange(puffLifetime, 0.15f, 0.35f);
+
+            Assert.Equal(0.88f, GetConstFloat(disguiseType!, "TauntBouncePeakHeightMeters"), 3);
+            Assert.Equal(0.42f, GetConstFloat(disguiseType!, "TauntBounceApexNormalizedT"), 3);
+            float takeoffEnd = GetConstFloat(disguiseType!, "TauntBounceTakeoffEndT");
+            float landingStart = GetConstFloat(disguiseType!, "TauntBounceLandingStartT");
+            Assert.Equal(0.42f, (takeoffEnd + landingStart) * 0.5f, 3);
+            Assert.Equal(1.22f, GetConstFloat(disguiseType!, "TauntBounceSquashXZ"), 3);
+            Assert.Equal(0.78f, GetConstFloat(disguiseType!, "TauntBounceSquashY"), 3);
+            Assert.Equal(0.86f, GetConstFloat(disguiseType!, "TauntBounceStretchXZ"), 3);
+            Assert.Equal(1.24f, GetConstFloat(disguiseType!, "TauntBounceStretchY"), 3);
+            Assert.Equal(360f, GetConstFloat(disguiseType!, "TauntBounceSpinDegrees"), 3);
+
+            MethodDefinition? applyPrepared = disguiseType!.Methods.FirstOrDefault(m => m.Name == "ApplyPreparedDisguise" && m.HasBody);
+            MethodDefinition? applyDisguise = disguiseType.Methods.FirstOrDefault(m => m.Name == "ApplyDisguise" && m.HasBody);
+            MethodDefinition? triggerTaunt = disguiseType.Methods.FirstOrDefault(m => m.Name == "TriggerTauntBounce" && m.HasBody);
+            MethodDefinition? spawnMorphPuff = disguiseType.Methods.FirstOrDefault(m => m.Name == "SpawnMorphPuffVfx" && m.HasBody);
+            Assert.NotNull(applyPrepared);
+            Assert.NotNull(applyDisguise);
+            Assert.NotNull(triggerTaunt);
+            Assert.NotNull(spawnMorphPuff);
+
+            Assert.True(CallsMethod(applyPrepared!, "DisguiseVisualController", "SpawnMorphPuffVfx"));
+            Assert.True(CallsMethod(applyPrepared!, "DisguiseVisualController", "EnsureDisguiseHolderRenderersEnabled"));
+            Assert.True(CallsMethod(applyPrepared!, "DisguiseVisualController", "EnsureDisguiseHolderGrounded"));
+            Assert.True(CallsMethod(applyDisguise!, "DisguiseVisualController", "SpawnMorphPuffVfx"));
+            Assert.True(CallsMethod(applyDisguise!, "DisguiseVisualController", "EnsureDisguiseHolderRenderersEnabled"));
+            Assert.True(CallsMethod(applyDisguise!, "DisguiseVisualController", "EnsureDisguiseHolderGrounded"));
+            Assert.True(CallsMethod(triggerTaunt!, "DisguiseVisualController", "EnsureDisguiseHolderRenderersEnabled"));
+            Assert.True(CallsMethod(spawnMorphPuff!, "ParticleSystem", "Stop"), "SpawnMorphPuffVfx must stop/clear playOnAwake bursts before clamping.");
+            Assert.True(CallsMethod(spawnMorphPuff!, "ParticleSystemRenderer", "set_maxParticleSize"), "SpawnMorphPuffVfx must cap maxParticleSize to prevent camera occlusion.");
+
+            // 2. GuessWhoNpcController: subtle translucent Nordic gold runic beacon ring & marker (never garish/opaque)
+            TypeDefinition? gwType = modAssembly.MainModule.GetType("ValheimPropHunt.Match.GuessWhoNpcController");
+            Assert.NotNull(gwType);
+            Assert.InRange(GetConstFloat(gwType!, "BeaconRingWidthMeters"), 0.02f, 0.055f);
+            Assert.InRange(GetConstFloat(gwType!, "BeaconRingAlpha"), 0.20f, 0.50f);
+            Assert.InRange(GetConstFloat(gwType!, "BeaconIdleLightIntensity"), 0.35f, 1.0f);
+
+            MethodDefinition? ensureMats = gwType!.Methods.FirstOrDefault(m => m.Name == "EnsureMaterials" && m.HasBody);
+            MethodDefinition? createBeacon = gwType.Methods.FirstOrDefault(m => m.Name == "CreateTaskBeaconVisual" && m.HasBody);
+            Assert.NotNull(ensureMats);
+            Assert.NotNull(createBeacon);
+            Assert.True(ReferencesField(ensureMats!, "GuessWhoNpcController", "NordicGoldBeaconCoreColor"));
+            Assert.True(ReferencesField(ensureMats!, "GuessWhoNpcController", "NordicGoldBeaconRingMaterialColor"));
+            Assert.True(ReferencesField(createBeacon!, "GuessWhoNpcController", "NordicGoldBeaconRingVertexColor"));
+            Assert.True(ReferencesField(createBeacon!, "GuessWhoNpcController", "NordicGoldBeaconLightColor"));
+            Assert.True(CallsMethod(createBeacon!, "LineRenderer", "set_startColor"));
+
+            // 3. PropHuntHud: lower-dock canvas-anchored [G] Body-Swap Villager prompt + mutually exclusive top banners
+            TypeDefinition? hudType = modAssembly.MainModule.GetType("ValheimPropHunt.UI.PropHuntHud");
+            Assert.NotNull(hudType);
+            float lowerDockY = GetConstFloat(hudType!, "LowerDockPromptBottomOffsetY");
+            Assert.InRange(lowerDockY, 126f, 150f);
+
+            MethodDefinition? updateWorldPrompt = hudType!.Methods.FirstOrDefault(m => m.Name == "UpdateWorldProximityPrompt" && m.HasBody);
+            Assert.NotNull(updateWorldPrompt);
+            Assert.True(CallsMethod(updateWorldPrompt!, "RectTransform", "set_anchoredPosition"),
+                "UpdateWorldProximityPrompt must anchor [G] Body-Swap Villager in canvas space in the lower dock.");
+
+            MethodDefinition? updateRoleCue = hudType.Methods.FirstOrDefault(m => m.Name == "UpdateRoleObjectiveCueBanner" && m.HasBody);
+            Assert.NotNull(updateRoleCue);
+            Assert.False(CallsMethod(updateRoleCue!, "RectTransform", "set_offsetMin"),
+                "UpdateRoleObjectiveCueBanner must stay mutually exclusive with _statusPillObj (never stack a second top banner).");
+        }
+
+        private static float GetConstFloat(TypeDefinition type, string fieldName)
+        {
+            FieldDefinition? field = type.Fields.FirstOrDefault(f =>
+                string.Equals(f.Name, fieldName, StringComparison.Ordinal) && f.HasConstant);
+            Assert.NotNull(field);
+            return Convert.ToSingle(field!.Constant);
+        }
+
+        private static bool ReferencesField(MethodDefinition method, string declaringTypeName, string fieldName)
+        {
+            if (!method.HasBody) return false;
+            foreach (Instruction instr in method.Body.Instructions)
+            {
+                if (instr.Operand is FieldReference fr &&
+                    string.Equals(fr.DeclaringType?.Name, declaringTypeName, StringComparison.Ordinal) &&
+                    string.Equals(fr.Name, fieldName, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         private static void AssertRoofSlopes(string fileName, string roofPrefab, Func<BlueprintPiece, float> ridgeZForPiece)
         {
             BlueprintDefinition def = BlueprintParser.ParseFile(GetArenaBlueprintPath(fileName));
