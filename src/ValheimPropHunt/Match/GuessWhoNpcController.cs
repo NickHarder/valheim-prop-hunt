@@ -2779,6 +2779,13 @@ namespace ValheimPropHunt.Match
                         nav.UnwedgeAttemptCount++;
                         nav.UnwedgeYawDeg = unwedgeYaw;
                         nav.UnwedgeUntilTime = nowTime + GroundedBotNavMath.UnwedgeDurationSeconds;
+                        if (nav.UnwedgeAttemptCount % 2 == 0 && ServerSim.Waypoints.Count > 1)
+                        {
+                            npc.TargetAmbientPoiIndex = -1;
+                            int wpCount = ServerSim.Waypoints.Count;
+                            int stepOffset = 1 + (npc.Id % (wpCount - 1));
+                            npc.TargetWaypointIndex = (npc.TargetWaypointIndex + stepOffset) % wpCount;
+                        }
                     }
 
                     if (resetWindow)

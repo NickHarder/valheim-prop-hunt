@@ -221,11 +221,669 @@ namespace ValheimPropHunt.Core
         public const float WhiskerForwardRangeMeters = 1.5f;
         public const float WhiskerAngleDegrees = 35.0f;
         public const float AllBlockedTurnDegrees = 105.0f;
+        public const float AllBlockedImmediateEscapeDistMeters = 0.48f;
         public const float StuckWindowSeconds = 1.1f;
         public const float StuckMinDisplacementMeters = 0.35f;
         public const float UnwedgeDurationSeconds = 0.85f;
         public const float WaterSubmergeThresholdY = 29.8f;
         public const float SwimSurfaceClampY = 29.6f;
+
+        public const float ClosePropInspectionRangeMeters = 2.1f;
+        public const float SameFloorVerticalToleranceMeters = 2.4f;
+        public const float TauntVerticalToleranceMeters = 3.8f;
+        public const float MeleeVerticalToleranceMeters = 2.8f;
+        public const float WitnessedMotionMemorySeconds = 5.0f;
+        public const float WitnessedMorphMemorySeconds = 4.0f;
+        public const float WitnessedTauntMemorySeconds = 8.0f;
+        public const float WitnessedTauntRadiusMeters = 4.5f;
+
+        public const float GreatHallHiderHalfX = 13.5f;
+        public const float GreatHallHiderHalfZ = 9.2f;
+        public const float GreatHallGroundCeilingThresholdY = 1.8f;
+        public const float GreatHallMezzanineThresholdY = 2.2f;
+
+        /// <summary>
+        /// Non-X-ray AI Hunter detection rule for prop Hiders:
+        /// rejects targets without clear line-of-sight, restricts close 2.1m physical inspection
+        /// strictly to same-floor vertical proximity (&lt;= 2.4m), and detects disguised props at
+        /// range only via witnessed movement, witnessed morph, undisguised form, or recent nearby
+        /// same-floor taunt noise.
+        /// </summary>
+        public static bool CanHunterDetectPropHiderNonXray(
+            float horizontalDistSq,
+            float verticalDeltaAbs,
+            bool hasClearLineOfSight,
+            bool isDisguised,
+            float secondsSinceLastMove,
+            float secondsSinceLastMorph,
+            bool hasRecentNearbySameFloorTaunt)
+        {
+            if (!hasClearLineOfSight ||
+                !IsFinite(horizontalDistSq) ||
+                horizontalDistSq < 0f ||
+                !IsFinite(verticalDeltaAbs) ||
+                verticalDeltaAbs < 0f)
+            {
+                return false;
+            }
+
+            if (horizontalDistSq <= ClosePropInspectionRangeMeters * ClosePropInspectionRangeMeters &&
+                verticalDeltaAbs <= SameFloorVerticalToleranceMeters)
+            {
+                return true;
+            }
+
+            if (!isDisguised)
+            {
+                return true;
+            }
+
+            if (IsFinite(secondsSinceLastMove) &&
+                secondsSinceLastMove >= 0f &&
+                secondsSinceLastMove <= WitnessedMotionMemorySeconds)
+            {
+                return true;
+            }
+
+            if (IsFinite(secondsSinceLastMorph) &&
+                secondsSinceLastMorph >= 0f &&
+                secondsSinceLastMorph <= WitnessedMorphMemorySeconds)
+            {
+                return true;
+            }
+
+            return hasRecentNearbySameFloorTaunt;
+        }
+
+        /// <summary>
+        /// Prevents AI Hunters from swinging blindly through floors/ceilings (e.g., ground floor
+        /// hitting mezzanine targets or decoys at Y=+3.0m) by enforcing both planar melee reach
+        /// and vertical elevation tolerance (&lt;= 2.8m).
+        /// </summary>
+        public static bool CanHunterMeleeTargetAtElevation(
+            float horizontalDistSq,
+            float verticalDeltaAbs,
+            float meleeRangeMeters = 2.6f)
+        {
+            if (!IsFinite(horizontalDistSq) ||
+                !IsFinite(verticalDeltaAbs) ||
+                !IsFinite(meleeRangeMeters) ||
+                horizontalDistSq < 0f ||
+                verticalDeltaAbs < 0f ||
+                meleeRangeMeters <= 0f)
+            {
+                return false;
+            }
+
+            const float boundaryEpsilon = 1e-4f;
+            return horizontalDistSq <= meleeRangeMeters * meleeRangeMeters + boundaryEpsilon &&
+                   verticalDeltaAbs <= MeleeVerticalToleranceMeters + boundaryEpsilon;
+        }
+
+        private readonly struct NavRect2D
+        {
+            public readonly float MinX;
+            public readonly float MaxX;
+            public readonly float MinZ;
+            public readonly float MaxZ;
+
+            public NavRect2D(float minX, float maxX, float minZ, float maxZ)
+            {
+                MinX = minX;
+                MaxX = maxX;
+                MinZ = minZ;
+                MaxZ = maxZ;
+            }
+
+            public bool Contains(float x, float z)
+            {
+                return x >= MinX && x <= MaxX && z >= MinZ && z <= MaxZ;
+            }
+        }
+
+        private readonly struct NavNode2D
+        {
+            public readonly float X;
+            public readonly float Z;
+
+            public NavNode2D(float x, float z)
+            {
+                X = x;
+                Z = z;
+            }
+        }
+
+        // Exact VikingGreatHall ground-floor solid footprints (central hearth aisle, 6 feast tables, 4 side tables).
+        private static readonly NavRect2D[] GreatHallObstacleRects =
+        {
+            new NavRect2D(-6.5f,  8.0f, -2.4f,  2.4f),
+            new NavRect2D(-9.25f, -4.75f, -4.95f, -2.65f),
+            new NavRect2D(-2.25f,  2.25f, -4.95f, -2.65f),
+            new NavRect2D( 4.75f,  9.25f, -4.95f, -2.65f),
+            new NavRect2D(-9.25f, -4.75f,  2.65f,  4.95f),
+            new NavRect2D(-2.25f,  2.25f,  2.65f,  4.95f),
+            new NavRect2D( 4.75f,  9.25f,  2.65f,  4.95f),
+            new NavRect2D(-5.25f, -1.75f,  5.45f,  7.75f),
+            new NavRect2D( 1.75f,  5.25f,  5.45f,  7.75f),
+            new NavRect2D(-5.25f, -1.75f, -7.75f, -5.45f),
+            new NavRect2D( 1.75f,  5.25f, -7.75f, -5.45f)
+        };
+
+        // Upper/mid stair ramp footprints avoided during ground-to-ground travel so bots do not accidentally
+        // step partway up a staircase and trigger mezzanine descent oscillation.
+        private static readonly NavRect2D[] GreatHallStairAvoidRects =
+        {
+            new NavRect2D(-11.6f, -8.4f,  2.0f,  7.6f),
+            new NavRect2D(-11.6f, -8.4f, -7.6f, -2.0f),
+            new NavRect2D(  8.4f, 11.6f,  2.0f,  7.6f)
+        };
+
+        // 29 unobstructed VikingGreatHall ground-floor corridor junctions (strictly clear of hearth, tables & stairs).
+        private static readonly NavNode2D[] GreatHallCorridorNodes =
+        {
+            // West outer spine (X = -12.4)
+            new NavNode2D(-12.4f,  8.15f), // 0
+            new NavNode2D(-12.4f,  5.20f), // 1
+            new NavNode2D(-12.4f,  0.00f), // 2
+            new NavNode2D(-12.4f, -5.20f), // 3
+            new NavNode2D(-12.4f, -8.15f), // 4
+            // East outer spine (X = +12.4)
+            new NavNode2D( 12.4f,  8.15f), // 5
+            new NavNode2D( 12.4f,  5.20f), // 6
+            new NavNode2D( 12.4f,  0.00f), // 7
+            new NavNode2D( 12.4f, -5.20f), // 8
+            new NavNode2D( 12.4f, -8.15f), // 9
+            // North main banquet aisle (Z = +5.20)
+            new NavNode2D( -6.4f,  5.20f), // 10
+            new NavNode2D( -3.5f,  5.20f), // 11
+            new NavNode2D(  0.0f,  5.20f), // 12
+            new NavNode2D(  3.5f,  5.20f), // 13
+            new NavNode2D(  6.4f,  5.20f), // 14
+            // South main banquet aisle (Z = -5.20)
+            new NavNode2D( -6.4f, -5.20f), // 15
+            new NavNode2D( -3.5f, -5.20f), // 16
+            new NavNode2D(  0.0f, -5.20f), // 17
+            new NavNode2D(  3.5f, -5.20f), // 18
+            new NavNode2D(  6.4f, -5.20f), // 19
+            // North & South outer stone ambulatories (Z = +/-8.15)
+            new NavNode2D( -6.4f,  8.15f), // 20
+            new NavNode2D(  0.0f,  8.15f), // 21
+            new NavNode2D(  6.4f,  8.15f), // 22
+            new NavNode2D( -6.4f, -8.15f), // 23
+            new NavNode2D(  0.0f, -8.15f), // 24
+            new NavNode2D(  6.4f, -8.15f), // 25
+            // West & East nave stair-entry approaches + South-East open lane
+            new NavNode2D(-10.0f,  0.00f), // 26
+            new NavNode2D( 10.0f,  0.00f), // 27
+            new NavNode2D( 10.4f, -5.20f)  // 28
+        };
+
+        private static readonly float[,] GreatHallCorridorDist;
+        private static readonly sbyte[,] GreatHallCorridorNext;
+
+        static GroundedBotNavMath()
+        {
+            int n = GreatHallCorridorNodes.Length;
+            GreatHallCorridorDist = new float[n, n];
+            GreatHallCorridorNext = new sbyte[n, n];
+
+            for (int i = 0; i < n; i++)
+            {
+                for (int j = 0; j < n; j++)
+                {
+                    GreatHallCorridorDist[i, j] = i == j ? 0f : 1e9f;
+                    GreatHallCorridorNext[i, j] = i == j ? (sbyte)i : (sbyte)-1;
+                }
+            }
+
+            int[,] edges =
+            {
+                // West & East outer spines
+                { 0, 1 }, { 1, 2 }, { 2, 3 }, { 3, 4 },
+                { 5, 6 }, { 6, 7 }, { 7, 8 }, { 8, 9 },
+                // North & South main aisles
+                { 10, 11 }, { 11, 12 }, { 12, 13 }, { 13, 14 },
+                { 15, 16 }, { 16, 17 }, { 17, 18 }, { 18, 19 }, { 19, 28 }, { 28, 8 },
+                // North & South outer aisles (clear of staircase landings)
+                { 0, 20 }, { 20, 21 }, { 21, 22 }, { 22, 5 },
+                { 4, 23 }, { 23, 24 }, { 24, 25 }, { 25, 9 },
+                // North & South cross-aisle connectors
+                { 10, 20 }, { 12, 21 }, { 14, 22 },
+                { 15, 23 }, { 17, 24 }, { 19, 25 },
+                // Nave stair-entry & SE connectors
+                { 2, 26 }, { 7, 27 }, { 27, 28 }
+            };
+
+            int edgeCount = edges.GetLength(0);
+            for (int e = 0; e < edgeCount; e++)
+            {
+                int a = edges[e, 0];
+                int b = edges[e, 1];
+                float dx = GreatHallCorridorNodes[a].X - GreatHallCorridorNodes[b].X;
+                float dz = GreatHallCorridorNodes[a].Z - GreatHallCorridorNodes[b].Z;
+                float d = (float)Math.Sqrt(dx * dx + dz * dz);
+                GreatHallCorridorDist[a, b] = d;
+                GreatHallCorridorDist[b, a] = d;
+                GreatHallCorridorNext[a, b] = (sbyte)b;
+                GreatHallCorridorNext[b, a] = (sbyte)a;
+            }
+
+            for (int k = 0; k < n; k++)
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    float dik = GreatHallCorridorDist[i, k];
+                    if (dik >= 1e8f)
+                    {
+                        continue;
+                    }
+
+                    for (int j = 0; j < n; j++)
+                    {
+                        float nd = dik + GreatHallCorridorDist[k, j];
+                        if (nd < GreatHallCorridorDist[i, j])
+                        {
+                            GreatHallCorridorDist[i, j] = nd;
+                            GreatHallCorridorNext[i, j] = GreatHallCorridorNext[i, k];
+                        }
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Zero-allocation ground-floor corridor router for VikingGreatHall. Passes straight when
+        /// line-of-sight is clear; otherwise routes cleanly around the central hearth, feast tables,
+        /// side tables, and stair footprints along open Great Hall aisles.
+        /// </summary>
+        public static bool ResolveGreatHallGroundCorridorGoal(
+            float botLocalX,
+            float botLocalZ,
+            float goalLocalX,
+            float goalLocalZ,
+            out float navLocalX,
+            out float navLocalZ)
+        {
+            float bx = IsFinite(botLocalX) ? botLocalX : 0f;
+            float bz = IsFinite(botLocalZ) ? botLocalZ : 0f;
+            float gx = IsFinite(goalLocalX) ? goalLocalX : 0f;
+            float gz = IsFinite(goalLocalZ) ? goalLocalZ : 0f;
+
+            bool avoidStairs = !IsInsideGreatHallStairAvoid(bx, bz) && !IsInsideGreatHallStairAvoid(gx, gz);
+            if (IsGreatHallSegmentClear(bx, bz, gx, gz, avoidStairs, 0.12f))
+            {
+                navLocalX = gx;
+                navLocalZ = gz;
+                return false;
+            }
+
+            int n = GreatHallCorridorNodes.Length;
+            uint startMask = CollectVisibleGreatHallNodes(bx, bz, avoidStairs);
+            uint endMask = CollectVisibleGreatHallNodes(gx, gz, avoidStairs);
+
+            if (startMask == 0u && avoidStairs)
+            {
+                startMask = CollectVisibleGreatHallNodes(bx, bz, avoidStairs: false);
+            }
+
+            if (endMask == 0u && avoidStairs)
+            {
+                endMask = CollectVisibleGreatHallNodes(gx, gz, avoidStairs: false);
+            }
+
+            if (startMask == 0u)
+            {
+                startMask = 1u << FindNearestGreatHallCorridorNode(bx, bz);
+            }
+
+            if (endMask == 0u)
+            {
+                endMask = 1u << FindNearestGreatHallCorridorNode(gx, gz);
+            }
+
+            float bestCost = float.MaxValue;
+            int bestStart = 0;
+            int bestEnd = 0;
+
+            for (int si = 0; si < n; si++)
+            {
+                if ((startMask & (1u << si)) == 0u)
+                {
+                    continue;
+                }
+
+                float sdx = GreatHallCorridorNodes[si].X - bx;
+                float sdz = GreatHallCorridorNodes[si].Z - bz;
+                float sd = (float)Math.Sqrt(sdx * sdx + sdz * sdz);
+
+                for (int ei = 0; ei < n; ei++)
+                {
+                    if ((endMask & (1u << ei)) == 0u)
+                    {
+                        continue;
+                    }
+
+                    float edx = GreatHallCorridorNodes[ei].X - gx;
+                    float edz = GreatHallCorridorNodes[ei].Z - gz;
+                    float ed = (float)Math.Sqrt(edx * edx + edz * edz);
+                    float cost = sd + GreatHallCorridorDist[si, ei] + ed;
+                    if (cost < bestCost)
+                    {
+                        bestCost = cost;
+                        bestStart = si;
+                        bestEnd = ei;
+                    }
+                }
+            }
+
+            int targetNode = bestStart;
+            int cur = bestStart;
+            for (int hops = 0; hops < n && cur != bestEnd; hops++)
+            {
+                int nxt = GreatHallCorridorNext[cur, bestEnd];
+                if (nxt < 0)
+                {
+                    break;
+                }
+
+                float cdx = GreatHallCorridorNodes[cur].X - bx;
+                float cdz = GreatHallCorridorNodes[cur].Z - bz;
+                bool closeToCur = (cdx * cdx + cdz * cdz) <= 0.45f * 0.45f;
+                if (closeToCur || IsGreatHallSegmentClear(
+                        bx,
+                        bz,
+                        GreatHallCorridorNodes[nxt].X,
+                        GreatHallCorridorNodes[nxt].Z,
+                        avoidStairs,
+                        0.14f))
+                {
+                    targetNode = nxt;
+                    cur = nxt;
+                }
+                else
+                {
+                    break;
+                }
+            }
+
+            if (targetNode == bestEnd)
+            {
+                float bdx = GreatHallCorridorNodes[bestEnd].X - bx;
+                float bdz = GreatHallCorridorNodes[bestEnd].Z - bz;
+                if (bdx * bdx + bdz * bdz <= 0.45f * 0.45f)
+                {
+                    navLocalX = gx;
+                    navLocalZ = gz;
+                    return false;
+                }
+            }
+
+            navLocalX = GreatHallCorridorNodes[targetNode].X;
+            navLocalZ = GreatHallCorridorNodes[targetNode].Z;
+            return true;
+        }
+
+        private static bool IsInsideGreatHallStairAvoid(float x, float z)
+        {
+            for (int i = 0; i < GreatHallStairAvoidRects.Length; i++)
+            {
+                if (GreatHallStairAvoidRects[i].Contains(x, z))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static uint CollectVisibleGreatHallNodes(float x, float z, bool avoidStairs)
+        {
+            uint mask = 0u;
+            int n = GreatHallCorridorNodes.Length;
+            for (int i = 0; i < n; i++)
+            {
+                if (IsGreatHallSegmentClear(x, z, GreatHallCorridorNodes[i].X, GreatHallCorridorNodes[i].Z, avoidStairs, 0.04f))
+                {
+                    mask |= 1u << i;
+                }
+            }
+
+            return mask;
+        }
+
+        private static int FindNearestGreatHallCorridorNode(float x, float z)
+        {
+            int bestIdx = 0;
+            float bestDistSq = float.MaxValue;
+            int n = GreatHallCorridorNodes.Length;
+            for (int i = 0; i < n; i++)
+            {
+                float dx = GreatHallCorridorNodes[i].X - x;
+                float dz = GreatHallCorridorNodes[i].Z - z;
+                float dSq = dx * dx + dz * dz;
+                if (dSq < bestDistSq)
+                {
+                    bestDistSq = dSq;
+                    bestIdx = i;
+                }
+            }
+
+            return bestIdx;
+        }
+
+        private static bool IsGreatHallSegmentClear(
+            float x0,
+            float z0,
+            float x1,
+            float z1,
+            bool avoidStairs,
+            float pad)
+        {
+            for (int i = 0; i < GreatHallObstacleRects.Length; i++)
+            {
+                if (SegmentIntersectsRect(x0, z0, x1, z1, GreatHallObstacleRects[i], pad))
+                {
+                    return false;
+                }
+            }
+
+            if (avoidStairs)
+            {
+                for (int i = 0; i < GreatHallStairAvoidRects.Length; i++)
+                {
+                    if (SegmentIntersectsRect(x0, z0, x1, z1, GreatHallStairAvoidRects[i], pad))
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            return true;
+        }
+
+        private static bool SegmentIntersectsRect(
+            float x0,
+            float z0,
+            float x1,
+            float z1,
+            NavRect2D rect,
+            float pad)
+        {
+            float minX = rect.MinX - pad;
+            float maxX = rect.MaxX + pad;
+            float minZ = rect.MinZ - pad;
+            float maxZ = rect.MaxZ + pad;
+
+            float dx = x1 - x0;
+            float dz = z1 - z0;
+            float tMin = 0f;
+            float tMax = 1f;
+
+            if (Math.Abs(dx) < 1e-6f)
+            {
+                if (x0 < minX || x0 > maxX)
+                {
+                    return false;
+                }
+            }
+            else
+            {
+                float inv = 1f / dx;
+                float t1 = (minX - x0) * inv;
+                float t2 = (maxX - x0) * inv;
+                if (t1 > t2)
+                {
+                    float tmp = t1;
+                    t1 = t2;
+                    t2 = tmp;
+                }
+
+                if (t1 > tMin) tMin = t1;
+                if (t2 < tMax) tMax = t2;
+                if (tMin > tMax)
+                {
+                    return false;
+                }
+            }
+
+            if (Math.Abs(dz) < 1e-6f)
+            {
+                if (z0 < minZ || z0 > maxZ)
+                {
+                    return false;
+                }
+            }
+            else
+            {
+                float inv = 1f / dz;
+                float t1 = (minZ - z0) * inv;
+                float t2 = (maxZ - z0) * inv;
+                if (t1 > t2)
+                {
+                    float tmp = t1;
+                    t1 = t2;
+                    t2 = tmp;
+                }
+
+                if (t1 > tMin) tMin = t1;
+                if (t2 < tMax) tMax = t2;
+                if (tMin > tMax)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// Multi-story stair routing for VikingGreatHall (North &amp; South 2nd-story mezzanines at
+        /// Y=3.0m, Z=+/-8..10m; three 3-step staircases at West-North X=-10 Z=+2..+6,
+        /// West-South X=-10 Z=-2..-6, and East-North X=+10 Z=+2..+6). Routes cross-story goals
+        /// cleanly up/down the matching staircase instead of walking blindly underneath a balcony.
+        /// </summary>
+        public static bool ResolveGreatHallMezzanineNavGoal(
+            float botLocalX,
+            float botLocalY,
+            float botLocalZ,
+            float goalLocalX,
+            float goalLocalY,
+            float goalLocalZ,
+            out float navLocalX,
+            out float navLocalY,
+            out float navLocalZ)
+        {
+            float bx = IsFinite(botLocalX) ? botLocalX : 0f;
+            float by = IsFinite(botLocalY) ? botLocalY : 0f;
+            float bz = IsFinite(botLocalZ) ? botLocalZ : 0f;
+            float gx = IsFinite(goalLocalX) ? goalLocalX : 0f;
+            float gy = IsFinite(goalLocalY) ? goalLocalY : 0f;
+            float gz = IsFinite(goalLocalZ) ? goalLocalZ : 0f;
+
+            bool botAtMezzTop = by >= 2.75f;
+            bool botAtGroundBottom = by <= 0.65f;
+            bool goalOnMezzanine = gy >= GreatHallMezzanineThresholdY;
+            bool goalOnGround = gy < GreatHallGroundCeilingThresholdY;
+            bool oppositeMezzanineSide = botAtMezzTop && goalOnMezzanine && ((bz >= 0f) != (gz >= 0f));
+
+            // Ground (or mid-climb) -> Mezzanine: approach nearest matching stair base, then climb
+            // centered on the staircase all the way until safely on the upper landing (Y >= 2.75m).
+            if (!botAtMezzTop && goalOnMezzanine)
+            {
+                bool northGoal = gz >= 0f;
+                float stairX = northGoal
+                    ? (Math.Abs(bx - 10.0f) < Math.Abs(bx + 10.0f) ? 10.0f : -10.0f)
+                    : -10.0f;
+                float entryZ = northGoal ? 1.2f : -1.2f;
+                float landingZ = northGoal ? 8.6f : -8.6f;
+
+                bool alignedX = Math.Abs(bx - stairX) <= 1.35f;
+                // A ground-floor bot standing underneath the mezzanine (|bz| > 3.2m at Y < 0.75m)
+                // cannot climb up through the overhead balcony; route it back to the stair base first.
+                bool onStairRampOrEntry = northGoal
+                    ? (bz >= 0.8f && (bz <= 3.2f || by >= 0.75f))
+                    : (bz <= -0.8f && (bz >= -3.2f || by >= 0.75f));
+                if (!alignedX || !onStairRampOrEntry)
+                {
+                    navLocalX = stairX;
+                    navLocalY = 0.2f;
+                    navLocalZ = entryZ;
+                    return true;
+                }
+
+                navLocalX = stairX;
+                navLocalY = 3.1f;
+                navLocalZ = landingZ;
+                return true;
+            }
+
+            // Mezzanine (or mid-descent) -> Ground (or opposite North/South mezzanine):
+            // walk along upper balcony to stair landing, then descend stair centerline until Y <= 0.65m.
+            if ((!botAtGroundBottom && goalOnGround) || oppositeMezzanineSide)
+            {
+                bool onNorthMezz = bz >= 0f;
+                float stairX = onNorthMezz
+                    ? (Math.Abs(bx - 10.0f) < Math.Abs(bx + 10.0f) ? 10.0f : -10.0f)
+                    : -10.0f;
+                float landingZ = onNorthMezz ? 8.2f : -8.2f;
+                float entryZ = onNorthMezz ? 1.2f : -1.2f;
+
+                bool alignedX = Math.Abs(bx - stairX) <= 1.5f;
+                if (!alignedX && by >= GreatHallMezzanineThresholdY)
+                {
+                    navLocalX = stairX;
+                    navLocalY = 3.1f;
+                    navLocalZ = landingZ;
+                    return true;
+                }
+
+                navLocalX = stairX;
+                navLocalY = 0.2f;
+                navLocalZ = entryZ;
+                return true;
+            }
+
+            navLocalX = gx;
+            navLocalY = gy;
+            navLocalZ = gz;
+            return false;
+        }
+
+        /// <summary>
+        /// Clamps a VikingGreatHall local XZ coordinate strictly inside the hall's interior bounds
+        /// (+/-13.5m X, +/-9.2m Z) so Hider or Hunter bots never drift out of bounds.
+        /// </summary>
+        public static void ClampInsideGreatHallInterior(
+            float localX,
+            float localZ,
+            out float clampedX,
+            out float clampedZ)
+        {
+            float sx = IsFinite(localX) ? localX : 0f;
+            float sz = IsFinite(localZ) ? localZ : 0f;
+            clampedX = sx < -GreatHallHiderHalfX ? -GreatHallHiderHalfX : (sx > GreatHallHiderHalfX ? GreatHallHiderHalfX : sx);
+            clampedZ = sz < -GreatHallHiderHalfZ ? -GreatHallHiderHalfZ : (sz > GreatHallHiderHalfZ ? GreatHallHiderHalfZ : sz);
+        }
 
         /// <summary>
         /// Combines downward structure/piece floor raycast hits (porch steps, WoodVillage1
@@ -313,7 +971,6 @@ namespace ValheimPropHunt.Core
             out float steerDirX,
             out float steerDirZ)
         {
-            _ = forwardClearDist;
             NormalizeHorizontal(desiredDirX, desiredDirZ, out float nx, out float nz);
 
             if (!forwardBlocked)
@@ -324,6 +981,7 @@ namespace ValheimPropHunt.Core
             }
 
             int defaultSign = preferTurnSign < 0 ? -1 : 1;
+            float safeForward = IsFinite(forwardClearDist) ? Math.Max(0f, forwardClearDist) : 0f;
             float safeLeft = IsFinite(leftClearDist) ? Math.Max(0f, leftClearDist) : 0f;
             float safeRight = IsFinite(rightClearDist) ? Math.Max(0f, rightClearDist) : 0f;
 
@@ -359,7 +1017,17 @@ namespace ValheimPropHunt.Core
                 return;
             }
 
-            // All 3 rays blocked: rotate cleanly away (+/-105 deg) toward the slightly clearer side.
+            // All 3 rays blocked: if there is still > 0.48m of clear space ahead (e.g. entering a
+            // narrow corridor/T-junction whose far wall lies beyond the junction), keep advancing
+            // rather than oscillating backward prematurely; once <= 0.48m, rotate cleanly away (+/-105 deg).
+            if (safeForward > AllBlockedImmediateEscapeDistMeters)
+            {
+                steerDirX = nx;
+                steerDirZ = nz;
+                return;
+            }
+
+            // All 3 rays blocked at close range: rotate cleanly away (+/-105 deg) toward the slightly clearer side.
             int escapeSign;
             if (safeLeft > safeRight + 0.05f)
             {

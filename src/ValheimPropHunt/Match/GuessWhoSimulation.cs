@@ -362,7 +362,9 @@ namespace ValheimPropHunt.Match
 
         public void Tick(float dt, float nowTime, IReadOnlyList<GuessWhoVec3> seekerPositions)
         {
-            if (!IsInitialized || dt <= 0f || float.IsNaN(dt) || float.IsInfinity(dt))
+            if (!IsInitialized ||
+                dt <= 0f || float.IsNaN(dt) || float.IsInfinity(dt) ||
+                float.IsNaN(nowTime) || float.IsInfinity(nowTime))
             {
                 return;
             }
@@ -539,10 +541,12 @@ namespace ValheimPropHunt.Match
                         {
                             npc.AnimState = GuessWhoNpcAnimState.JogBurst;
                             npc.JogBurstUntil = nowTime + NextRange(JogBurstMinSec, JogBurstMaxSec);
+                            npc.CurrentSpeed = JogBurstSpeed * 0.55f;
                         }
                         else
                         {
                             npc.AnimState = GuessWhoNpcAnimState.Walk;
+                            npc.CurrentSpeed = NormalStrollSpeed * 0.55f;
                         }
                     }
                     else if (absTurnDelta < 75.0f)
@@ -956,7 +960,14 @@ namespace ValheimPropHunt.Match
             newVariantId = GetHiderVariant(hiderPlayerId);
             cooldownRemaining = 0f;
 
-            if (!IsInitialized || hiderPlayerId == 0L || maxRange <= 0f)
+            if (!IsInitialized ||
+                hiderPlayerId == 0L ||
+                maxRange <= 0f ||
+                float.IsNaN(maxRange) || float.IsInfinity(maxRange) ||
+                float.IsNaN(nowTime) || float.IsInfinity(nowTime) ||
+                float.IsNaN(hiderPos.X) || float.IsInfinity(hiderPos.X) ||
+                float.IsNaN(hiderPos.Y) || float.IsInfinity(hiderPos.Y) ||
+                float.IsNaN(hiderPos.Z) || float.IsInfinity(hiderPos.Z))
             {
                 return false;
             }
@@ -1001,11 +1012,13 @@ namespace ValheimPropHunt.Match
             nearest.VariantId = oldHiderVariant;
             nearest.IsTurning = false;
             nearest.HasScatterDir = false;
+            nearest.SocialPartnerId = 0;
             nearest.TargetAmbientPoiIndex = -1;
             if (nowTime >= nearest.ScatterUntil)
             {
                 nearest.TargetWaypointIndex = PickDifferentWaypointIndex(nearest.TargetWaypointIndex);
                 nearest.AnimState = GuessWhoNpcAnimState.Walk;
+                nearest.CurrentSpeed = NormalStrollSpeed;
                 nearest.StateTimer = 0f;
             }
 
@@ -1238,6 +1251,11 @@ namespace ValheimPropHunt.Match
             bool found = false;
             for (int i = 0; i < _taskPoiPositions.Count; i++)
             {
+                if (Math.Abs(_taskPoiPositions[i].Y - pos.Y) > VerticalToleranceMeters)
+                {
+                    continue;
+                }
+
                 float dSq = _taskPoiPositions[i].HorizontalDistanceSq(pos);
                 if (dSq <= maxSq && dSq < bestSq)
                 {
@@ -1385,6 +1403,11 @@ namespace ValheimPropHunt.Match
             {
                 GuessWhoNpcState other = _npcs[i];
                 if (excludeNpcId != 0 && other.Id == excludeNpcId)
+                {
+                    continue;
+                }
+
+                if (Math.Abs(other.Position.Y - candidatePos.Y) > VerticalToleranceMeters)
                 {
                     continue;
                 }

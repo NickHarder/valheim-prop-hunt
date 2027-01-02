@@ -1037,6 +1037,12 @@ namespace ValheimPropHunt.Match
                         {
                             _rouletteMorphTimer = PropHuntConfig.EffectivePropRouletteIntervalSeconds;
                             PropHuntState.PropRouletteNextMorphSec = _rouletteMorphTimer;
+                            if (PropHuntBotController.HasAliveHiderBots &&
+                                PropHuntBotController.TriggerRouletteMorphForHiderBotsServer() > 0)
+                            {
+                                BroadcastHiderBotSyncServer();
+                            }
+
                             BroadcastModeEventRouletteMorph();
                             BroadcastMatchState();
                         }
@@ -1679,7 +1685,7 @@ namespace ValheimPropHunt.Match
                 PropHuntBotController.ApplyFreezeSlowToHiderBotServer(botId, SeekerWeaponCatalog.UtilitySlowDurationSeconds);
             }
 
-            if (!PropHuntBotController.TryDamageHiderBotServer(botId, safeDamage, attacker.PeerUid, out bool eliminated, out string propName, out _))
+            if (!PropHuntBotController.TryDamageHiderBotServer(botId, safeDamage, attacker.PeerUid, out bool eliminated, out string propName, out Vector3 botPos))
             {
                 return;
             }
@@ -1722,6 +1728,36 @@ namespace ValheimPropHunt.Match
                 }
 
                 SessionEngine.RecordBotElimination(attacker.PlayerId);
+                if (PropHuntState.IsActiveHunt &&
+                    (PropHuntState.CurrentMode == MatchMode.Infected || PropHuntConfig.EffectiveInfectedMode))
+                {
+                    if (PropHuntBotController.ActiveBotCount < 8)
+                    {
+                        PropHuntBotController.SpawnReplacementSeekerBotServer(
+                            botPos.sqrMagnitude > 1f ? botPos : PropHuntState.SeekerSpawnPos,
+                            PropHuntState.ArenaOrigin,
+                            _activeArenaBotRadius);
+                    }
+
+                    PropHuntState.PhaseRemainingSec = Mathf.Min(
+                        PropHuntConfig.EffectiveActiveHuntSeconds,
+                        PropHuntState.PhaseRemainingSec + 15f);
+                    BroadcastBotSyncServer();
+                    BroadcastHiderBotSyncServer();
+                    UpdateAliveCountsFromServerParticipants();
+                    BroadcastKillFeed(
+                        $"{attacker.PlayerName} infected AI Hider ({propName})! They joined the Seekers! (+15s)",
+                        showCenterBanner: false);
+                    BroadcastScoreboard();
+                    EvaluateWinConditionsServer();
+                    if (PropHuntState.CurrentPhase == PropHuntPhase.ActiveHunt)
+                    {
+                        BroadcastMatchState();
+                    }
+
+                    return;
+                }
+
                 UpdateAliveCountsFromServerParticipants();
                 BroadcastKillFeed(
                     $"{attacker.PlayerName} smashed AI Hider ({propName})! ({PropHuntState.HidersAlive} Hider(s) left)",
@@ -4137,7 +4173,7 @@ namespace ValheimPropHunt.Match
                 return;
             }
 
-            if (!PropHuntBotController.TryDamageHiderBotServer(hiderBotId, damage, 0L, out bool eliminated, out string propName, out _))
+            if (!PropHuntBotController.TryDamageHiderBotServer(hiderBotId, damage, 0L, out bool eliminated, out string propName, out Vector3 botPos))
             {
                 return;
             }
@@ -4160,7 +4196,29 @@ namespace ValheimPropHunt.Match
                         _activeArenaBotRadius);
                     BroadcastBotSyncServer();
                     BroadcastHiderBotSyncServer();
+                    UpdateAliveCountsFromServerParticipants();
                     BroadcastKillFeed($"{bot.DisplayName} tagged AI Hider ({propName})! Roles SWAPPED!", showCenterBanner: false);
+                }
+                else if (PropHuntState.IsActiveHunt &&
+                         (PropHuntState.CurrentMode == MatchMode.Infected || PropHuntConfig.EffectiveInfectedMode))
+                {
+                    if (PropHuntBotController.ActiveBotCount < 8)
+                    {
+                        PropHuntBotController.SpawnReplacementSeekerBotServer(
+                            botPos.sqrMagnitude > 1f ? botPos : PropHuntState.SeekerSpawnPos,
+                            PropHuntState.ArenaOrigin,
+                            _activeArenaBotRadius);
+                    }
+
+                    PropHuntState.PhaseRemainingSec = Mathf.Min(
+                        PropHuntConfig.EffectiveActiveHuntSeconds,
+                        PropHuntState.PhaseRemainingSec + 15f);
+                    BroadcastBotSyncServer();
+                    BroadcastHiderBotSyncServer();
+                    UpdateAliveCountsFromServerParticipants();
+                    BroadcastKillFeed(
+                        $"{bot.DisplayName} infected AI Hider ({propName})! They joined the Seekers! (+15s)",
+                        showCenterBanner: false);
                 }
                 else
                 {
