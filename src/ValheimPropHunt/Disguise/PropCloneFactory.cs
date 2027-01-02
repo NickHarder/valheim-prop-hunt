@@ -78,7 +78,7 @@ namespace ValheimPropHunt.Disguise
             ApplyVisualSubStateBeforeStrip(clone, propFlags);
             StripInDependencyOrder(clone);
             EnsureRenderersEnabled(clone);
-            AlignBottomToGround(clone, holder.transform);
+            AlignBottomToGround(clone, holder.transform, prefab.name);
 
             holder.SetActive(true);
             return holder;
@@ -384,7 +384,60 @@ namespace ValheimPropHunt.Disguise
             }
         }
 
-        private static void AlignBottomToGround(GameObject clone, Transform holderTransform)
+        /// <summary>
+        /// Natural subterranean root-skirt sink (0.14m–0.24m) for Valheim nature rocks, stumps, saplings,
+        /// and bushes so disguised Hiders sit flush in soil instead of floating on buried root skirts.
+        /// </summary>
+        public static float GetSubterraneanRootSinkMeters(string prefabName)
+        {
+            if (string.IsNullOrWhiteSpace(prefabName))
+            {
+                return 0f;
+            }
+
+            string normalized = prefabName.Trim();
+            if (normalized.EndsWith("(Clone)", StringComparison.OrdinalIgnoreCase))
+            {
+                normalized = normalized.Substring(0, normalized.Length - "(Clone)".Length).Trim();
+            }
+
+            if (string.Equals(normalized, "Rock_4", StringComparison.OrdinalIgnoreCase))
+            {
+                return 0.24f;
+            }
+
+            if (string.Equals(normalized, "stubbe", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(normalized, "FirTree_small", StringComparison.OrdinalIgnoreCase))
+            {
+                return 0.20f;
+            }
+
+            if (string.Equals(normalized, "Rock_3", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(normalized, "Beech_small1", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(normalized, "Beech_small2", StringComparison.OrdinalIgnoreCase))
+            {
+                return 0.18f;
+            }
+
+            if (string.Equals(normalized, "Beech_Sapling", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(normalized, "RaspberryBush", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(normalized, "BlueberryBush", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(normalized, "Bush02_en", StringComparison.OrdinalIgnoreCase))
+            {
+                return 0.16f;
+            }
+
+            if (string.Equals(normalized, "shrub_2", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(normalized, "Bush01", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(normalized, "CloudberryBush", StringComparison.OrdinalIgnoreCase))
+            {
+                return 0.14f;
+            }
+
+            return 0f;
+        }
+
+        private static void AlignBottomToGround(GameObject clone, Transform holderTransform, string prefabName = null)
         {
             Bounds combinedBounds = default;
             bool hasBounds = false;
@@ -435,7 +488,8 @@ namespace ValheimPropHunt.Disguise
             if (hasBounds)
             {
                 float minY = combinedBounds.min.y;
-                clone.transform.localPosition += new Vector3(0f, -minY, 0f);
+                float rootSink = GetSubterraneanRootSinkMeters(prefabName);
+                clone.transform.localPosition += new Vector3(0f, -minY - rootSink, 0f);
             }
         }
 

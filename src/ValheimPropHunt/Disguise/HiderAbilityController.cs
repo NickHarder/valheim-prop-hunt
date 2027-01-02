@@ -270,7 +270,28 @@ namespace ValheimPropHunt.Disguise
                     : KeyCode.G;
                 if (disguiseKey != KeyCode.None && Input.GetKeyDown(disguiseKey))
                 {
-                    GuessWhoNpcController.RequestLocalBodySwap();
+                    if (PropHuntState.LocalGuessWhoSwapCooldownRemaining > 0.05f)
+                    {
+                        local.Message(
+                            MessageHud.MessageType.TopLeft,
+                            $"Body-Swap recharging ({PropHuntState.LocalGuessWhoSwapCooldownRemaining:0.0}s)...",
+                            0,
+                            null,
+                            false);
+                    }
+                    else if (!GuessWhoNpcController.TryGetLocalClosestSwapVillager(out _, out _))
+                    {
+                        local.Message(
+                            MessageHud.MessageType.TopLeft,
+                            "No villager within 5.0m to Body-Swap!",
+                            0,
+                            null,
+                            false);
+                    }
+                    else
+                    {
+                        GuessWhoNpcController.RequestLocalBodySwap();
+                    }
                 }
 
                 if (Input.GetKeyDown(KeyCode.E) &&

@@ -1403,6 +1403,69 @@ namespace ValheimPropHunt.Arena
             "piece_beehive"
         };
 
+        public static readonly string[] MeadowsHomesteadOpenWorldPropPrefabs =
+        {
+            "Cart",
+            "piece_chest_wood",
+            "piece_chest_barrel",
+            "piece_table",
+            "piece_chair",
+            "fermenter",
+            "wood_stack",
+            "stone_pile",
+            "piece_cookingstation",
+            "piece_beehive",
+            "Rock_3",
+            "stubbe",
+            "Beech_small1"
+        };
+
+        public static readonly string[] BlackForestOpenWorldPropPrefabs =
+        {
+            "FirTree_small",
+            "PineTree_log",
+            "BlueberryBush",
+            "Pickable_Thistle",
+            "smelter",
+            "charcoal_kiln",
+            "Cart",
+            "Rock_3",
+            "wood_stack"
+        };
+
+        public static readonly string[] PlainsOpenWorldPropPrefabs =
+        {
+            "goblin_totemholder",
+            "CloudberryBush",
+            "wood_stack",
+            "stone_pile",
+            "Rock_4",
+            "fire_pit"
+        };
+
+        public static string[] GetOpenWorldCampPropPrefabsForArena(string arenaName, GroundedBiomeKind detectedBiome)
+        {
+            string normalized = NormalizeArenaToken(arenaName);
+            if (normalized == "openworldblackforest" ||
+                (normalized != "openworldmeadows" && normalized != "openworldplains" && detectedBiome == GroundedBiomeKind.BlackForest))
+            {
+                return BlackForestOpenWorldPropPrefabs;
+            }
+
+            if (normalized == "openworldplains" ||
+                (normalized != "openworldmeadows" && normalized != "openworldblackforest" && detectedBiome == GroundedBiomeKind.Plains))
+            {
+                return PlainsOpenWorldPropPrefabs;
+            }
+
+            if (normalized == "openworldrealvillage")
+            {
+                return OpenWorldCampPropPrefabs;
+            }
+
+            return MeadowsHomesteadOpenWorldPropPrefabs;
+        }
+
         private static readonly HashSet<string> WildernessAllowedPropNameSet =
             new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {
@@ -1411,6 +1474,12 @@ namespace ValheimPropHunt.Arena
                 "stubbe",
                 "shrub_2",
                 "Beech_small1",
+                "Beech_small2",
+                "Beech_log",
+                "Birch1",
+                "Birch_log",
+                "Bush01",
+                "Bush02_en",
                 "wood_stack",
                 "fire_pit",
                 "piece_beehive",
@@ -1425,10 +1494,12 @@ namespace ValheimPropHunt.Arena
                 "PineTree_log",
                 "Pickable_Branch",
                 "Pickable_Stone",
+                "Pickable_Flint",
                 "Pickable_Mushroom",
                 "Pickable_Mushroom_yellow",
                 "Pickable_Dandelion",
-                "Pickable_Thistle"
+                "Pickable_Thistle",
+                "goblin_totemholder"
             };
 
         public const float NeScanMinCoord = 1500f;
@@ -1514,9 +1585,12 @@ namespace ValheimPropHunt.Arena
                 "stubbe",
                 "shrub_2",
                 "shrub_2_heath",
+                "Bush01",
+                "Bush02_en",
                 "Beech_small1",
                 "Beech_small2",
                 "Beech_Sapling",
+                "Beech_log",
                 "Beech1",
                 "FirTree_small",
                 "FirTree_small_dead",
@@ -1529,6 +1603,7 @@ namespace ValheimPropHunt.Arena
                 "Birch2",
                 "Birch1_aut",
                 "Birch2_aut",
+                "Birch_log",
                 "Oak1",
                 "RaspberryBush",
                 "BlueberryBush",

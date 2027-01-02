@@ -5,6 +5,7 @@ using HarmonyLib;
 using Jotunn.Managers;
 using UnityEngine;
 using UnityEngine.UI;
+using ValheimPropHunt.Arena;
 using ValheimPropHunt.Audio;
 using ValheimPropHunt.Camera;
 using ValheimPropHunt.Combat;
@@ -64,7 +65,7 @@ namespace ValheimPropHunt.UI
         private const float RadarLegendMaxExpandedWidthPx = 256f;
         private const float DisguisePillBottomOffsetY = 128f;
         private const float DisguisePillHeightPx = 26f;
-        private const float RoleCueDisplayDurationSec = 9.0f;
+        private const float RoleCueDisplayDurationSec = 14.0f;
         private const float AbilityPillWidth = 104f;
         private const float AbilityPillHeight = 46f;
         private const float AbilityPillSpacing = 8f;
@@ -101,7 +102,13 @@ namespace ValheimPropHunt.UI
         private static GameObject _statusPillObj;
         private static Text _statusPillText;
         private static GameObject _roleCueBannerObj;
+        private static RectTransform _roleCueBannerRect;
         private static Text _roleCueBannerText;
+        private static GameObject _worldPromptObj;
+        private static RectTransform _worldPromptRect;
+        private static Text _worldPromptText;
+        private static string _lastWorldPromptText = string.Empty;
+        private static readonly StringBuilder WorldPromptSb = new StringBuilder(96);
         private static GameObject _abilityStripObj;
         private static RectTransform _abilityStripRect;
         private static int _lastAbilityStripSlotCount = -1;
@@ -739,6 +746,9 @@ namespace ValheimPropHunt.UI
 
             // 2c. Concise 1-Line Newcomer Role & Objective Cue Banner on round start / role swap
             UpdateRoleObjectiveCueBanner(phase, mode, local, localRole, showBlindfold);
+
+            // 2d. Diegetic World-to-Screen Proximity Prompts (Rune Beacons, Body-Swap Villager, Ward Bell, Portals, Fermenters)
+            UpdateWorldProximityPrompt(phase, mode, local, localRole, showBlindfold);
 
             // 3. Bottom Controls Hint (hidden during active gameplay for Hider/Seeker; only shown for Spectator)
             KeyCode scoreboardKey = PropHuntConfig.ScoreboardKey != null ? PropHuntConfig.ScoreboardKey.Value : KeyCode.F3;
@@ -1715,12 +1725,24 @@ namespace ValheimPropHunt.UI
 
             bool beehiveActive = _beehiveVignetteObj != null && _beehiveVignetteObj.activeSelf;
             bool statusPillVisible = _statusPillObj != null && _statusPillObj.activeSelf;
-            // Deduplicate top strip: never stack a second wide banner below the compact status pill
-            // (keeps total top HUD height <= 82px with clean headroom for vaulted rafters & chandeliers).
+            // Never allow _statusPillObj ("Tasks: 0/8" / "Forsaken Surge") to suppress RoleObjectiveCueBanner
+            // during PreHide or the first 14s of ActiveHunt! When both are visible, offset RoleObjectiveCueBanner cleanly below.
+            bool inPriorityWindow = phase == PropHuntPhase.PreHide || Time.unscaledTime < _roleCueVisibleUntil;
             bool visible = !showBlindfold &&
                            !beehiveActive &&
-                           !statusPillVisible &&
-                           Time.unscaledTime < _roleCueVisibleUntil;
+                           inPriorityWindow;
+
+            if (visible && _roleCueBannerRect != null)
+            {
+                float topY = statusPillVisible ? -84f : -56f;
+                float bottomY = statusPillVisible ? -108f : -80f;
+                if (Mathf.Abs(_roleCueBannerRect.offsetMax.y - topY) > 0.5f)
+                {
+                    _roleCueBannerRect.offsetMin = new Vector2(-440f, bottomY);
+                    _roleCueBannerRect.offsetMax = new Vector2(440f, topY);
+                }
+            }
+
             SetActiveSafe(_roleCueBannerObj, visible);
         }
 
@@ -2324,6 +2346,7 @@ namespace ValheimPropHunt.UI
             SetActiveSafe(_topBarObj, false);
             SetActiveSafe(_statusPillObj, false);
             SetActiveSafe(_roleCueBannerObj, false);
+            SetActiveSafe(_worldPromptObj, false);
             SetActiveSafe(_abilityStripObj, false);
             SetActiveSafe(_disguiseStatePillObj, false);
             SetActiveSafe(_radarLegendObj, false);
@@ -2602,6 +2625,7 @@ namespace ValheimPropHunt.UI
                 new Vector2(-440f, -80f),
                 new Vector2(440f, -56f),
                 WeatheredDarkOakBgColor);
+            _roleCueBannerRect = _roleCueBannerObj.GetComponent<RectTransform>();
             AddHammeredGoldOutline(_roleCueBannerObj, new Color(0.784f, 0.608f, 0.235f, 0.76f), new Vector2(1.2f, -1.2f));
             _roleCueBannerText = CreateTextElement(
                 "RoleObjectiveCueText",
@@ -2728,6 +2752,7 @@ namespace ValheimPropHunt.UI
             // Visual uGUI Ability Pill Strip & Hider "Disguised As" Pill anchored cleanly at bottom-center
             BuildAbilityPillStrip(font);
             BuildDisguiseStatePill(font);
+            BuildWorldProximityPrompt(font);
 
             // Compact Radar Legend Strip anchored directly under the top-right tactical minimap
             BuildRadarLegendStrip(font);
@@ -2810,7 +2835,12 @@ namespace ValheimPropHunt.UI
             _statusPillObj = null;
             _statusPillText = null;
             _roleCueBannerObj = null;
+            _roleCueBannerRect = null;
             _roleCueBannerText = null;
+            _worldPromptObj = null;
+            _worldPromptRect = null;
+            _worldPromptText = null;
+            _lastWorldPromptText = string.Empty;
             _abilityStripObj = null;
             _abilityStripRect = null;
             _lastAbilityStripSlotCount = -1;
@@ -2976,6 +3006,227 @@ namespace ValheimPropHunt.UI
             _disguiseStatePillText.resizeTextMaxSize = 13;
 
             _disguiseStatePillObj.SetActive(false);
+        }
+
+        private static void BuildWorldProximityPrompt(Font font)
+        {
+            _worldPromptObj = CreatePanel(
+                "PropHuntWorldProximityPrompt",
+                _rootObj.transform,
+                Vector2.zero,
+                Vector2.zero,
+                Vector2.zero,
+                Vector2.zero,
+                WeatheredDarkOakBgColor);
+
+            _worldPromptRect = _worldPromptObj.GetComponent<RectTransform>();
+            _worldPromptRect.pivot = new Vector2(0.5f, 0.5f);
+            _worldPromptRect.sizeDelta = new Vector2(290f, 30f);
+            AddHammeredGoldOutline(_worldPromptObj, HammeredGoldActiveBorderColor, new Vector2(1.3f, -1.3f));
+
+            _worldPromptText = CreateTextElement(
+                "WorldProximityPromptText",
+                _worldPromptObj.transform,
+                font,
+                14,
+                DefaultTopBarColor,
+                TextAnchor.MiddleCenter,
+                Vector2.zero,
+                Vector2.one,
+                new Vector2(10f, 2f),
+                new Vector2(-10f, -2f));
+            _worldPromptText.resizeTextForBestFit = true;
+            _worldPromptText.resizeTextMinSize = 11;
+            _worldPromptText.resizeTextMaxSize = 14;
+
+            _worldPromptObj.SetActive(false);
+        }
+
+        private static void UpdateWorldProximityPrompt(
+            PropHuntPhase phase,
+            MatchMode mode,
+            Player local,
+            PlayerRole localRole,
+            bool showBlindfold)
+        {
+            if (_worldPromptObj == null || _worldPromptRect == null || _worldPromptText == null)
+            {
+                return;
+            }
+
+            bool isRound = phase == PropHuntPhase.PreHide || phase == PropHuntPhase.ActiveHunt;
+            if (!isRound || showBlindfold || local == null || local.IsDead() || !PropHuntState.IsAlive(local))
+            {
+                SetActiveSafe(_worldPromptObj, false);
+                return;
+            }
+
+            UnityEngine.Camera cam = UnityEngine.Camera.main;
+            if (cam == null)
+            {
+                SetActiveSafe(_worldPromptObj, false);
+                return;
+            }
+
+            bool hasPrompt = false;
+            Vector3 targetWorldPos = Vector3.zero;
+            Color textColor = DefaultTopBarColor;
+            WorldPromptSb.Clear();
+
+            Vector3 localPos = local.transform.position;
+
+            // 1. Guess Who Rune Beacon within 3.0m (local Hider ONLY)
+            if (mode == MatchMode.GuessWho &&
+                localRole == PlayerRole.Hider &&
+                phase == PropHuntPhase.ActiveHunt &&
+                GuessWhoNpcController.TryGetLocalProximityTaskBeacon(out Vector3 beaconPos))
+            {
+                int total = PropHuntState.LocalGuessWhoTasksTotal > 0 ? PropHuntState.LocalGuessWhoTasksTotal : 3;
+                int done = Mathf.Clamp(PropHuntState.LocalGuessWhoTasksCompleted, 0, total);
+                WorldPromptSb.Append("[E] Touch Rune (Tasks ");
+                WorldPromptSb.Append(done);
+                WorldPromptSb.Append('/');
+                WorldPromptSb.Append(total);
+                WorldPromptSb.Append(')');
+                targetWorldPos = beaconPos + Vector3.up * 1.95f;
+                textColor = StatusPillCyanColor;
+                hasPrompt = true;
+            }
+            // 2. Guess Who closest Body-Swap villager within 5.0m (local Hider ONLY)
+            else if (mode == MatchMode.GuessWho &&
+                     localRole == PlayerRole.Hider &&
+                     PropHuntState.LocalGuessWhoSwapCooldownRemaining <= 0.05f &&
+                     GuessWhoNpcController.TryGetLocalClosestSwapVillager(out Vector3 villagerPos, out _))
+            {
+                KeyCode swapKey = PropHuntConfig.DisguiseKey != null ? PropHuntConfig.DisguiseKey.Value : KeyCode.G;
+                string swapKeyStr = GetCachedKeyLabel(ref _cachedDisguiseKey, ref _cachedDisguiseKeyLabel, swapKey);
+                WorldPromptSb.Append('[');
+                WorldPromptSb.Append(swapKeyStr);
+                WorldPromptSb.Append("] Body-Swap Villager");
+                targetWorldPos = villagerPos + Vector3.up * 2.15f;
+                textColor = DefaultTopBarColor;
+                hasPrompt = true;
+            }
+            // 3. Dvergr Ward Bell within 3.8m (local Seeker in ActiveHunt)
+            else if (phase == PropHuntPhase.ActiveHunt &&
+                     localRole == PlayerRole.Seeker &&
+                     PropHuntConfig.EffectiveWardBellEnabled &&
+                     SkyArenaManager.TryGetClientWardBellPosition(out Vector3 bellPos))
+            {
+                Vector3 delta = bellPos - localPos;
+                delta.y *= 0.5f;
+                if (delta.sqrMagnitude <= 3.8f * 3.8f)
+                {
+                    float cd = PropHuntState.LocalWardBellCooldownRemaining;
+                    if (cd > 0.1f)
+                    {
+                        WorldPromptSb.Append("Ward Bell Recharging (");
+                        WorldPromptSb.Append(Mathf.CeilToInt(cd));
+                        WorldPromptSb.Append("s)");
+                        textColor = StatusPillAmberColor;
+                    }
+                    else
+                    {
+                        WorldPromptSb.Append("[E] Ring Ward Bell");
+                        textColor = DefaultTopBarColor;
+                    }
+
+                    targetWorldPos = bellPos + Vector3.up * 1.95f;
+                    hasPrompt = true;
+                }
+            }
+
+            // 4. Diegetic proximity labels for Bifrost Portals & Mead Fermenters (<= 4.5m)
+            if (!hasPrompt &&
+                phase == PropHuntPhase.ActiveHunt &&
+                PropHuntConfig.EffectiveArenaPortalsAndMeadEnabled &&
+                (localRole == PlayerRole.Hider || localRole == PlayerRole.Seeker))
+            {
+                const float gadgetDistSq = 4.5f * 4.5f;
+                if (SkyArenaManager.TryGetClientPortalPositions(out bool hasA, out Vector3 portalA, out bool hasB, out Vector3 portalB))
+                {
+                    Vector3 nearPortal = Vector3.zero;
+                    bool foundPortal = false;
+                    if (hasA && (portalA - localPos).sqrMagnitude <= gadgetDistSq)
+                    {
+                        nearPortal = portalA;
+                        foundPortal = true;
+                    }
+                    else if (hasB && (portalB - localPos).sqrMagnitude <= gadgetDistSq)
+                    {
+                        nearPortal = portalB;
+                        foundPortal = true;
+                    }
+
+                    if (foundPortal)
+                    {
+                        float cd = PropHuntState.LocalPortalCooldownRemaining;
+                        if (cd > 0.5f)
+                        {
+                            WorldPromptSb.Append("Bifrost Portal (CD ");
+                            WorldPromptSb.Append(Mathf.CeilToInt(cd));
+                            WorldPromptSb.Append("s)");
+                        }
+                        else
+                        {
+                            WorldPromptSb.Append("Bifrost Portal — Step in to Warp");
+                        }
+
+                        targetWorldPos = nearPortal + Vector3.up * 2.35f;
+                        textColor = StatusPillCyanColor;
+                        hasPrompt = true;
+                    }
+                }
+
+                if (!hasPrompt)
+                {
+                    IReadOnlyList<Vector3> fermenters = SkyArenaManager.GetClientFermenterPositions();
+                    for (int i = 0; i < fermenters.Count; i++)
+                    {
+                        if ((fermenters[i] - localPos).sqrMagnitude <= gadgetDistSq)
+                        {
+                            WorldPromptSb.Append("Mead Fermenter — Step close for Boost");
+                            targetWorldPos = fermenters[i] + Vector3.up * 1.90f;
+                            textColor = StatusPillAmberColor;
+                            hasPrompt = true;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (!hasPrompt)
+            {
+                SetActiveSafe(_worldPromptObj, false);
+                return;
+            }
+
+            Vector3 screenPt = cam.WorldToScreenPoint(targetWorldPos);
+            if (screenPt.z <= 0.1f)
+            {
+                SetActiveSafe(_worldPromptObj, false);
+                return;
+            }
+
+            float marginX = 160f;
+            float marginY = 42f;
+            float clampedX = Mathf.Clamp(screenPt.x, marginX, Mathf.Max(marginX, Screen.width - marginX));
+            float clampedY = Mathf.Clamp(screenPt.y, marginY, Mathf.Max(marginY, Screen.height - marginY));
+            _worldPromptRect.position = new Vector3(clampedX, clampedY, 0f);
+
+            string promptStr = WorldPromptSb.ToString();
+            if (!string.Equals(promptStr, _lastWorldPromptText, StringComparison.Ordinal))
+            {
+                _lastWorldPromptText = promptStr;
+                _worldPromptText.text = promptStr;
+            }
+
+            if (_worldPromptText.color != textColor)
+            {
+                _worldPromptText.color = textColor;
+            }
+
+            SetActiveSafe(_worldPromptObj, true);
         }
 
         private static void BuildRadarLegendStrip(Font font)
@@ -3145,13 +3396,30 @@ namespace ValheimPropHunt.UI
                     int gwCdSec = PropHuntState.LocalGuessWhoSwapCooldownRemaining > 0.05f
                         ? Mathf.CeilToInt(PropHuntState.LocalGuessWhoSwapCooldownRemaining)
                         : 0;
+                    bool hasSwapTarget = GuessWhoNpcController.TryGetLocalClosestSwapVillager(out _, out _);
                     SetAbilityPill(
                         slot++,
                         PropHuntIconAtlas.KeyAbilityDisguise,
                         disguiseKeyStr,
                         "Swap",
-                        gwCdSec > 0 ? FormatSecondsShort(gwCdSec) : "Ready",
-                        gwCdSec > 0 ? 1 : 0);
+                        gwCdSec > 0 ? FormatSecondsShort(gwCdSec) : (hasSwapTarget ? "Ready" : "Find NPC"),
+                        gwCdSec > 0 ? 1 : (hasSwapTarget ? 2 : 0));
+
+                    // [E] Rune Task pill in Guess Who (replaces disabled [F] Lock & [X] Decoy)
+                    int gwTotal = PropHuntState.LocalGuessWhoTasksTotal > 0 ? PropHuntState.LocalGuessWhoTasksTotal : 3;
+                    int gwDone = Mathf.Clamp(PropHuntState.LocalGuessWhoTasksCompleted, 0, gwTotal);
+                    bool nearBeacon = GuessWhoNpcController.TryGetLocalProximityTaskBeacon(out _);
+                    AbilityPillSb.Clear();
+                    AbilityPillSb.Append(gwDone);
+                    AbilityPillSb.Append('/');
+                    AbilityPillSb.Append(gwTotal);
+                    SetAbilityPill(
+                        slot++,
+                        PropHuntIconAtlas.KeyAbilityEchoRecon,
+                        "E",
+                        "Rune",
+                        nearBeacon ? "TOUCH!" : AbilityPillSb.ToString(),
+                        nearBeacon ? 2 : 0);
                 }
                 else if (mode == MatchMode.PropRoulette && phase == PropHuntPhase.ActiveHunt)
                 {
@@ -3179,19 +3447,37 @@ namespace ValheimPropHunt.UI
                         exhausted ? 1 : 0);
                 }
 
-                // [F] Lock
-                KeyCode lockKey = PropHuntConfig.LockPositionKey != null ? PropHuntConfig.LockPositionKey.Value : KeyCode.F;
-                string lockKeyStr = GetCachedKeyLabel(ref _cachedLockKey, ref _cachedLockKeyLabel, lockKey);
-                bool isLocked = PropHuntState.IsPositionLocked(local);
-                SetAbilityPill(
-                    slot++,
-                    PropHuntIconAtlas.KeyAbilityFreezeLock,
-                    lockKeyStr,
-                    "Lock",
-                    isLocked ? "LOCKED" : "Free",
-                    isLocked ? 2 : 0);
+                // [F] Lock & [Q]/[E] Turn (normal prop modes only — omitted in Guess Who!)
+                if (mode != MatchMode.GuessWho)
+                {
+                    KeyCode lockKey = PropHuntConfig.LockPositionKey != null ? PropHuntConfig.LockPositionKey.Value : KeyCode.F;
+                    string lockKeyStr = GetCachedKeyLabel(ref _cachedLockKey, ref _cachedLockKeyLabel, lockKey);
+                    bool isLocked = PropHuntState.IsPositionLocked(local);
+                    SetAbilityPill(
+                        slot++,
+                        PropHuntIconAtlas.KeyAbilityFreezeLock,
+                        lockKeyStr,
+                        "Lock",
+                        isLocked ? "LOCKED" : "Free",
+                        isLocked ? 2 : 0);
 
-                // [T] Taunt
+                    if (PropHuntState.IsDisguised(local) && slot < MaxAbilityPillSlots)
+                    {
+                        KeyCode rotL = PropHuntConfig.RotateLeftKey != null ? PropHuntConfig.RotateLeftKey.Value : KeyCode.Q;
+                        KeyCode rotR = PropHuntConfig.RotateRightKey != null ? PropHuntConfig.RotateRightKey.Value : KeyCode.E;
+                        string rotLStr = GetCachedKeyLabel(ref _cachedRotLeftKey, ref _cachedRotLeftKeyLabel, rotL);
+                        string rotRStr = GetCachedKeyLabel(ref _cachedRotRightKey, ref _cachedRotRightKeyLabel, rotR);
+                        SetAbilityPill(
+                            slot++,
+                            PropHuntIconAtlas.KeyAbilityDisguise,
+                            rotLStr + "/" + rotRStr,
+                            "Turn",
+                            "Rotate",
+                            0);
+                    }
+                }
+
+                // [T] Taunt (or Emote in GuessWho)
                 KeyCode tauntKey = PropHuntConfig.TauntKey != null ? PropHuntConfig.TauntKey.Value : KeyCode.T;
                 string tauntKeyStr = GetCachedKeyLabel(ref _cachedTauntKey, ref _cachedTauntKeyLabel, tauntKey);
                 float tauntCd = TauntAudioManager.CooldownRemaining;
@@ -3200,39 +3486,45 @@ namespace ValheimPropHunt.UI
                     slot++,
                     PropHuntIconAtlas.KeyAbilityTaunt,
                     tauntKeyStr,
-                    "Taunt",
+                    mode == MatchMode.GuessWho ? "Emote" : "Taunt",
                     tauntSec > 0 ? FormatSecondsShort(tauntSec) : "Ready",
                     tauntSec > 0 ? 1 : 0);
 
-                // [X] Decoy
-                KeyCode decoyKey = PropHuntConfig.DecoyDropKey != null ? PropHuntConfig.DecoyDropKey.Value : KeyCode.X;
-                string decoyKeyStr = GetCachedKeyLabel(ref _cachedDecoyKey, ref _cachedDecoyKeyLabel, decoyKey);
-                int decoyCharges = Math.Max(0, PropHuntState.LocalDecoyCharges);
-                bool decoyReady = phase == PropHuntPhase.ActiveHunt && decoyCharges > 0;
-                SetAbilityPill(
-                    slot++,
-                    PropHuntIconAtlas.KeyAbilityDecoyClone,
-                    decoyKeyStr,
-                    "Decoy",
-                    FormatChargesShort(decoyCharges),
-                    decoyReady ? 0 : 1);
-
-                // [Alt+X] Mirage Swap (shown when enabled & active decoy exists)
-                if (phase == PropHuntPhase.ActiveHunt &&
-                    PropHuntConfig.EffectiveMirageDecoySwapEnabled &&
-                    _localDecoyCloneActive &&
-                    slot < MaxAbilityPillSlots)
+                // [X] Decoy & [Alt+X] Mirage Swap (omitted in Guess Who where decoys are disabled!)
+                if (mode != MatchMode.GuessWho)
                 {
-                    int mirageSec = PropHuntState.LocalMirageSwapCooldownRemaining > 0.05f
-                        ? Mathf.CeilToInt(PropHuntState.LocalMirageSwapCooldownRemaining)
-                        : 0;
-                    SetAbilityPill(
-                        slot++,
-                        PropHuntIconAtlas.KeyAbilityMirageSwap,
-                        "Alt+" + decoyKeyStr,
-                        "Mirage",
-                        mirageSec > 0 ? FormatSecondsShort(mirageSec) : "Ready",
-                        mirageSec > 0 ? 1 : 2);
+                    KeyCode decoyKey = PropHuntConfig.DecoyDropKey != null ? PropHuntConfig.DecoyDropKey.Value : KeyCode.X;
+                    string decoyKeyStr = GetCachedKeyLabel(ref _cachedDecoyKey, ref _cachedDecoyKeyLabel, decoyKey);
+                    int decoyCharges = Math.Max(0, PropHuntState.LocalDecoyCharges);
+                    bool decoyReady = phase == PropHuntPhase.ActiveHunt && decoyCharges > 0;
+                    if (slot < MaxAbilityPillSlots)
+                    {
+                        SetAbilityPill(
+                            slot++,
+                            PropHuntIconAtlas.KeyAbilityDecoyClone,
+                            decoyKeyStr,
+                            "Decoy",
+                            FormatChargesShort(decoyCharges),
+                            decoyReady ? 0 : 1);
+                    }
+
+                    // [Alt+X] Mirage Swap (shown when enabled & active decoy exists)
+                    if (phase == PropHuntPhase.ActiveHunt &&
+                        PropHuntConfig.EffectiveMirageDecoySwapEnabled &&
+                        _localDecoyCloneActive &&
+                        slot < MaxAbilityPillSlots)
+                    {
+                        int mirageSec = PropHuntState.LocalMirageSwapCooldownRemaining > 0.05f
+                            ? Mathf.CeilToInt(PropHuntState.LocalMirageSwapCooldownRemaining)
+                            : 0;
+                        SetAbilityPill(
+                            slot++,
+                            PropHuntIconAtlas.KeyAbilityMirageSwap,
+                            "Alt+" + decoyKeyStr,
+                            "Mirage",
+                            mirageSec > 0 ? FormatSecondsShort(mirageSec) : "Ready",
+                            mirageSec > 0 ? 1 : 2);
+                    }
                 }
 
                 // [C] Smoke

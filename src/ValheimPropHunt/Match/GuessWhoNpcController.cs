@@ -39,10 +39,14 @@ namespace ValheimPropHunt.Match
             public VikingVisualCloneFactory.ClonedVikingVisual VikingVisual;
             public VillagerVisualRig Rig;
             public Vector3 TargetPos;
+            public Vector3 PredictedPos;
+            public Vector3 Velocity;
+            public float LastSyncTime;
             public float TargetYaw;
             public GuessWhoNpcAnimState AnimState;
             public GuessWhoNpcAnimState LastAnimState;
             public float AnimPhase;
+            public float HopElapsed;
             public float NextEmoteTime;
             public float NextHammerSwingTime;
             public bool HasHammerEquipped;
@@ -60,6 +64,7 @@ namespace ValheimPropHunt.Match
             public bool Completed;
             public GameObject Root;
             public Transform CrystalTransform;
+            public Light AuraLight;
         }
 
         private sealed class GroundedNpcNavState
@@ -285,6 +290,46 @@ namespace ValheimPropHunt.Match
         private static readonly HashSet<byte> ScratchSeenNpcIds = new HashSet<byte>();
         private static readonly List<byte> ScratchRemoveNpcIds = new List<byte>(GuessWhoSimulation.MaxNpcCount);
         private static readonly List<ClientTaskBeacon> ClientTaskBeacons = new List<ClientTaskBeacon>(8);
+
+        // Local-Hider-only warm-gold MaterialPropertyBlock highlight for closest [G] Body-Swap villager (<= 5.0m)
+        private static readonly Color BodySwapHighlightEmission = new Color(0.36f, 0.28f, 0.08f, 1.0f);
+        private static MaterialPropertyBlock _bodySwapHighlightBlock;
+        private static byte _highlightedSwapNpcId;
+        private static readonly List<Renderer> _highlightedSwapRenderers = new List<Renderer>(16);
+        private static bool _hasClosestSwapVillager;
+        private static Vector3 _closestSwapVillagerPos;
+        private static float _closestSwapVillagerDist;
+        private static bool _hasProximityTaskBeacon;
+        private static Vector3 _proximityTaskBeaconPos;
+        private const float TaskBeaconProximityGlowRadius = 3.0f;
+        private const float HopArcDurationSec = 0.45f;
+        private const float HopArcPeakHeightMeters = 0.36f;
+
+        public static bool TryGetLocalClosestSwapVillager(out Vector3 worldPos, out float distMeters)
+        {
+            if (_hasClosestSwapVillager)
+            {
+                worldPos = _closestSwapVillagerPos;
+                distMeters = _closestSwapVillagerDist;
+                return true;
+            }
+
+            worldPos = Vector3.zero;
+            distMeters = 0f;
+            return false;
+        }
+
+        public static bool TryGetLocalProximityTaskBeacon(out Vector3 worldPos)
+        {
+            if (_hasProximityTaskBeacon)
+            {
+                worldPos = _proximityTaskBeaconPos;
+                return true;
+            }
+
+            worldPos = Vector3.zero;
+            return false;
+        }
 
         private static readonly List<Vector3> CachedClientBenches = new List<Vector3>(24);
         private static readonly List<Vector3> CachedClientWorkbenches = new List<Vector3>(24);
@@ -856,6 +901,7 @@ namespace ValheimPropHunt.Match
             }
 
             ScratchSeenNpcIds.Clear();
+            float nowSync = Time.unscaledTime;
             for (int i = 0; i < count; i++)
             {
                 if (pkg.GetPos() + 15 > pkg.Size())
@@ -900,6 +946,9 @@ namespace ValheimPropHunt.Match
                         VikingVisual = vikingVisual,
                         Rig = fallbackRig,
                         TargetPos = pos,
+                        PredictedPos = pos,
+                        Velocity = Vector3.zero,
+                        LastSyncTime = nowSync,
                         TargetYaw = yawDeg,
                         AnimState = animState,
                         LastAnimState = animState,
@@ -925,12 +974,43 @@ namespace ValheimPropHunt.Match
                         }
                     }
 
+                    float syncDt = Mathf.Clamp(nowSync - vis.LastSyncTime, 0.04f, 0.35f);
+                    Vector3 syncDelta = pos - vis.TargetPos;
+                    syncDelta.y = 0f;
+
                     // Snap immediately on Body-Swap teleports instead of interpolating across the arena.
                     if ((vis.Root.transform.position - pos).sqrMagnitude >= TeleportSnapDistSq)
                     {
                         vis.Root.transform.SetPositionAndRotation(pos, Quaternion.Euler(0f, yawDeg, 0f));
+                        vis.PredictedPos = pos;
+                        vis.Velocity = Vector3.zero;
+                    }
+                    else
+                    {
+                        bool isMovingState = animState == GuessWhoNpcAnimState.Walk ||
+                                             animState == GuessWhoNpcAnimState.JogBurst ||
+                                             animState == GuessWhoNpcAnimState.Hop ||
+                                             animState == GuessWhoNpcAnimState.Scatter;
+                        if (isMovingState && syncDelta.sqrMagnitude > 0.0004f)
+                        {
+                            Vector3 estVel = syncDelta / syncDt;
+                            float maxSpeed = GuessWhoSimulation.ScatterSpeed * 1.25f;
+                            if (estVel.sqrMagnitude > maxSpeed * maxSpeed)
+                            {
+                                estVel = estVel.normalized * maxSpeed;
+                            }
+
+                            vis.Velocity = Vector3.Lerp(vis.Velocity, estVel, 0.65f);
+                        }
+                        else
+                        {
+                            vis.Velocity = Vector3.zero;
+                        }
+
+                        vis.PredictedPos = pos;
                     }
 
+                    vis.LastSyncTime = nowSync;
                     vis.TargetPos = pos;
                     vis.TargetYaw = yawDeg;
                     vis.AnimState = animState;
@@ -1029,9 +1109,10 @@ namespace ValheimPropHunt.Match
                     Vector3 worldPos = ToUnityVec(node.Position);
                     GameObject root = null;
                     Transform crystal = null;
+                    Light auraLight = null;
                     if (canRenderBeacons)
                     {
-                        root = CreateTaskBeaconVisual(node.TaskIndex, worldPos, out crystal);
+                        root = CreateTaskBeaconVisual(node.TaskIndex, worldPos, out crystal, out auraLight);
                     }
 
                     ClientTaskBeacons.Add(new ClientTaskBeacon
@@ -1040,7 +1121,8 @@ namespace ValheimPropHunt.Match
                         Position = worldPos,
                         Completed = node.Completed,
                         Root = root,
-                        CrystalTransform = crystal
+                        CrystalTransform = crystal,
+                        AuraLight = auraLight
                     });
                 }
             }
@@ -1100,9 +1182,21 @@ namespace ValheimPropHunt.Match
 
             if (ClientNpcs.Count > 0)
             {
-                float posLerp = Mathf.Clamp01(safeDt * 13f);
                 float yawLerp = Mathf.Clamp01(safeDt * 15f);
                 float nowUnscaled = Time.unscaledTime;
+
+                Player localPlayer = Player.m_localPlayer;
+                bool canHighlightSwapVillager =
+                    localPlayer != null &&
+                    !localPlayer.IsDead() &&
+                    PropHuntState.IsRoundActive &&
+                    PropHuntState.CurrentMode == MatchMode.GuessWho &&
+                    PropHuntState.IsLocalHider &&
+                    PropHuntState.IsAlive(localPlayer);
+                Vector3 localPos = canHighlightSwapVillager ? localPlayer.transform.position : Vector3.zero;
+                float swapRangeSq = GuessWhoSimulation.DefaultBodySwapRangeMeters * GuessWhoSimulation.DefaultBodySwapRangeMeters;
+                ClientNpcVisual closestSwapVis = null;
+                float closestSwapDistSq = swapRangeSq;
 
                 foreach (ClientNpcVisual vis in ClientNpcs.Values)
                 {
@@ -1116,8 +1210,51 @@ namespace ValheimPropHunt.Match
                     Vector3 prevPos = rootTf.position;
                     float prevYaw = rootTf.eulerAngles.y;
 
-                    Vector3 nextPos = Vector3.Lerp(prevPos, vis.TargetPos, posLerp);
+                    bool stateEntered = vis.AnimState != vis.LastAnimState;
+                    GuessWhoNpcAnimState previousState = vis.LastAnimState;
+                    vis.LastAnimState = vis.AnimState;
+
+                    // Constant-velocity dead-reckoning smoothing (eliminates 10 Hz exponential Lerp speed pulsing)
+                    float extrapAge = Mathf.Clamp(nowUnscaled - vis.LastSyncTime, 0f, 0.14f);
+                    Vector3 deadReckoned = vis.TargetPos + vis.Velocity * extrapAge;
+                    Vector3 planarErr = new Vector3(deadReckoned.x - prevPos.x, 0f, deadReckoned.z - prevPos.z);
+                    float errDist = planarErr.magnitude;
+                    float baseSpeed = vis.Velocity.magnitude;
+                    float maxStep = Mathf.Max(baseSpeed + errDist * 6.5f, GuessWhoSimulation.NormalStrollSpeed * 1.1f) * safeDt;
+                    Vector3 nextPos;
+                    if (errDist <= maxStep || errDist < 0.002f)
+                    {
+                        nextPos = new Vector3(deadReckoned.x, prevPos.y, deadReckoned.z);
+                    }
+                    else
+                    {
+                        Vector3 stepVec = planarErr * (maxStep / errDist);
+                        nextPos = new Vector3(prevPos.x + stepVec.x, prevPos.y, prevPos.z + stepVec.z);
+                    }
+
                     nextPos = SnapClientNpcPositionToFloor(nextPos);
+
+                    // Real parabolic vertical Hop jump arc (0.36m peak over 0.45s)
+                    if (vis.AnimState == GuessWhoNpcAnimState.Hop)
+                    {
+                        if (stateEntered)
+                        {
+                            vis.HopElapsed = 0f;
+                        }
+                        else
+                        {
+                            vis.HopElapsed += safeDt;
+                        }
+
+                        float u = Mathf.Clamp01(vis.HopElapsed / HopArcDurationSec);
+                        float hopArcY = 4f * u * (1f - u) * HopArcPeakHeightMeters;
+                        nextPos.y += hopArcY;
+                    }
+                    else
+                    {
+                        vis.HopElapsed = 0f;
+                    }
+
                     rootTf.position = nextPos;
 
                     float nextYaw = Mathf.LerpAngle(prevYaw, vis.TargetYaw, yawLerp);
@@ -1126,9 +1263,15 @@ namespace ValheimPropHunt.Match
                     float horizSpeed = new Vector3(nextPos.x - prevPos.x, 0f, nextPos.z - prevPos.z).magnitude / Mathf.Max(0.001f, safeDt);
                     float turnSpeed = Mathf.DeltaAngle(prevYaw, nextYaw) * Mathf.Deg2Rad / Mathf.Max(0.001f, safeDt);
 
-                    bool stateEntered = vis.AnimState != vis.LastAnimState;
-                    GuessWhoNpcAnimState previousState = vis.LastAnimState;
-                    vis.LastAnimState = vis.AnimState;
+                    if (canHighlightSwapVillager && Mathf.Abs(nextPos.y - localPos.y) <= 3.2f)
+                    {
+                        float dSq = HorizontalDistSq(nextPos, localPos);
+                        if (dSq <= closestSwapDistSq)
+                        {
+                            closestSwapDistSq = dSq;
+                            closestSwapVis = vis;
+                        }
+                    }
 
                     // Clear any looping seated/hearth emote cleanly when transitioning out of an ambient posture.
                     if (stateEntered &&
@@ -1245,11 +1388,25 @@ namespace ValheimPropHunt.Match
                         AnimateVillagerRig(vis.Rig, vis.AnimState, horizSpeed, safeDt, ref vis.AnimPhase);
                     }
                 }
+
+                UpdateLocalBodySwapVillagerHighlight(closestSwapVis, closestSwapDistSq);
+            }
+            else
+            {
+                ClearLocalBodySwapVillagerHighlight();
             }
 
+            _hasProximityTaskBeacon = false;
+            _proximityTaskBeaconPos = Vector3.zero;
             if (ClientTaskBeacons.Count > 0)
             {
                 bool showBeacons = ShouldShowLocalTaskBeacons();
+                Player localHider = Player.m_localPlayer;
+                bool checkProx = showBeacons && localHider != null && !localHider.IsDead();
+                Vector3 hiderPos = checkProx ? localHider.transform.position : Vector3.zero;
+                float proxRadiusSq = TaskBeaconProximityGlowRadius * TaskBeaconProximityGlowRadius;
+                float bestBeaconDistSq = proxRadiusSq;
+
                 _beaconAnimPhase += safeDt * 2.6f;
                 if (_beaconAnimPhase > Mathf.PI * 200f)
                 {
@@ -1270,17 +1427,103 @@ namespace ValheimPropHunt.Match
                         beacon.Root.SetActive(active);
                     }
 
+                    bool isNearBeacon = false;
+                    if (active && checkProx && Mathf.Abs(beacon.Position.y - hiderPos.y) <= 3.2f)
+                    {
+                        float dSq = HorizontalDistSq(beacon.Position, hiderPos);
+                        if (dSq <= proxRadiusSq)
+                        {
+                            isNearBeacon = true;
+                            if (dSq <= bestBeaconDistSq)
+                            {
+                                bestBeaconDistSq = dSq;
+                                _hasProximityTaskBeacon = true;
+                                _proximityTaskBeaconPos = beacon.Position;
+                            }
+                        }
+                    }
+
                     if (active && beacon.CrystalTransform != null)
                     {
                         float phase = _beaconAnimPhase + i * 1.4f;
-                        float bobY = 1.18f + Mathf.Sin(phase) * 0.16f;
+                        float bobY = 1.18f + Mathf.Sin(phase) * (isNearBeacon ? 0.22f : 0.16f);
                         beacon.CrystalTransform.localPosition = new Vector3(0f, bobY, 0f);
-                        beacon.CrystalTransform.localRotation = Quaternion.Euler(0f, phase * 42f, 0f);
-                        float pulse = 1f + Mathf.Sin(phase * 1.8f) * 0.10f;
-                        beacon.CrystalTransform.localScale = new Vector3(0.75f * pulse, 0.75f * pulse, 0.75f * pulse);
+                        beacon.CrystalTransform.localRotation = Quaternion.Euler(0f, phase * (isNearBeacon ? 72f : 42f), 0f);
+                        float baseScale = isNearBeacon ? 0.92f : 0.75f;
+                        float pulse = 1f + Mathf.Sin(phase * 2.2f) * (isNearBeacon ? 0.16f : 0.10f);
+                        beacon.CrystalTransform.localScale = new Vector3(baseScale * pulse, baseScale * pulse, baseScale * pulse);
+                    }
+
+                    if (active && beacon.AuraLight != null)
+                    {
+                        float glowPulse = 0.5f + 0.5f * Mathf.Sin(_beaconAnimPhase * 2.0f + i);
+                        beacon.AuraLight.intensity = isNearBeacon ? (2.4f + glowPulse * 0.75f) : 1.4f;
+                        beacon.AuraLight.range = isNearBeacon ? 4.8f : 3.2f;
                     }
                 }
             }
+        }
+
+        private static void UpdateLocalBodySwapVillagerHighlight(ClientNpcVisual closestVis, float distSq)
+        {
+            if (closestVis == null || closestVis.Root == null)
+            {
+                ClearLocalBodySwapVillagerHighlight();
+                return;
+            }
+
+            _hasClosestSwapVillager = true;
+            _closestSwapVillagerPos = closestVis.Root.transform.position;
+            _closestSwapVillagerDist = Mathf.Sqrt(Mathf.Max(0f, distSq));
+
+            if (_highlightedSwapNpcId == closestVis.Id && _highlightedSwapRenderers.Count > 0)
+            {
+                return;
+            }
+
+            ClearLocalBodySwapVillagerHighlightVisualsOnly();
+
+            if (_bodySwapHighlightBlock == null)
+            {
+                _bodySwapHighlightBlock = new MaterialPropertyBlock();
+                _bodySwapHighlightBlock.SetColor(ShaderPropEmissionColor, BodySwapHighlightEmission);
+            }
+
+            _highlightedSwapNpcId = closestVis.Id;
+            closestVis.Root.GetComponentsInChildren(false, _highlightedSwapRenderers);
+            for (int i = 0; i < _highlightedSwapRenderers.Count; i++)
+            {
+                Renderer r = _highlightedSwapRenderers[i];
+                if (r == null || !r.enabled || r is ParticleSystemRenderer || r is TrailRenderer || r is LineRenderer)
+                {
+                    continue;
+                }
+
+                r.SetPropertyBlock(_bodySwapHighlightBlock);
+            }
+        }
+
+        private static void ClearLocalBodySwapVillagerHighlightVisualsOnly()
+        {
+            for (int i = 0; i < _highlightedSwapRenderers.Count; i++)
+            {
+                Renderer r = _highlightedSwapRenderers[i];
+                if (r != null)
+                {
+                    r.SetPropertyBlock(null);
+                }
+            }
+
+            _highlightedSwapRenderers.Clear();
+            _highlightedSwapNpcId = 0;
+        }
+
+        private static void ClearLocalBodySwapVillagerHighlight()
+        {
+            ClearLocalBodySwapVillagerHighlightVisualsOnly();
+            _hasClosestSwapVillager = false;
+            _closestSwapVillagerPos = Vector3.zero;
+            _closestSwapVillagerDist = 0f;
         }
 
         public static bool TryFindClientNpcHitAt(Vector3 hitPos, float radius, out byte npcId)
@@ -1919,9 +2162,10 @@ namespace ValheimPropHunt.Match
             }
         }
 
-        private static GameObject CreateTaskBeaconVisual(int taskIndex, Vector3 worldPos, out Transform crystalTransform)
+        private static GameObject CreateTaskBeaconVisual(int taskIndex, Vector3 worldPos, out Transform crystalTransform, out Light auraLight)
         {
             EnsureMaterials();
+            auraLight = null;
 
             var root = new GameObject($"PH_GuessWhoTaskBeacon_{taskIndex}");
             root.transform.position = worldPos;
@@ -1970,7 +2214,7 @@ namespace ValheimPropHunt.Match
                 DisableShadowsRecursive(crystalVisual);
             }
 
-            CreateGlowParticleMarker(
+            auraLight = CreateGlowParticleMarker(
                 "RuneCrystalAura",
                 crystal.transform,
                 Vector3.zero,
@@ -2029,7 +2273,7 @@ namespace ValheimPropHunt.Match
             }
         }
 
-        private static void CreateGlowParticleMarker(
+        private static Light CreateGlowParticleMarker(
             string name,
             Transform parent,
             Vector3 localPos,
@@ -2082,6 +2326,7 @@ namespace ValheimPropHunt.Match
             }
 
             ps.Play();
+            return pointLight;
         }
 
         private static void DisableShadowsRecursive(GameObject go)
@@ -2104,6 +2349,7 @@ namespace ValheimPropHunt.Match
 
         private static void ClearClientNpcVisualsOnly()
         {
+            ClearLocalBodySwapVillagerHighlight();
             foreach (ClientNpcVisual vis in ClientNpcs.Values)
             {
                 if (vis?.Root != null)
@@ -2117,6 +2363,8 @@ namespace ValheimPropHunt.Match
 
         private static void ClearClientTaskBeaconsOnly()
         {
+            _hasProximityTaskBeacon = false;
+            _proximityTaskBeaconPos = Vector3.zero;
             for (int i = 0; i < ClientTaskBeacons.Count; i++)
             {
                 if (ClientTaskBeacons[i]?.Root != null)
@@ -2209,7 +2457,26 @@ namespace ValheimPropHunt.Match
                     }
 
                     Transform facingTf = chair.m_attachPoint != null ? chair.m_attachPoint : chair.transform;
-                    Vector3 snapped = SnapToArenaFloor(pos, arenaCenter.y);
+                    Vector3 frontOffset = facingTf.forward;
+                    frontOffset.y = 0f;
+                    if (frontOffset.sqrMagnitude > 1e-4f)
+                    {
+                        frontOffset.Normalize();
+                    }
+                    else
+                    {
+                        frontOffset = Vector3.forward;
+                    }
+
+                    // Snap 0.48m in front of chair/bench clamped to arenaFloorY + 0.12m (never on top of chair backs)
+                    Vector3 sitCandidate = pos + frontOffset * 0.48f;
+                    Vector3 snapped = SnapToArenaFloor(sitCandidate, arenaCenter.y);
+                    float maxFloorY = arenaCenter.y + 0.12f;
+                    if (snapped.y > maxFloorY && Mathf.Abs(pos.y - arenaCenter.y) <= 1.8f)
+                    {
+                        snapped.y = maxFloorY;
+                    }
+
                     AddAmbientPoiUnique(GuessWhoPoiKind.Bench, snapped, facingTf.eulerAngles.y);
                 }
             }
@@ -2240,7 +2507,16 @@ namespace ValheimPropHunt.Match
 
                     if (IsBenchPrefabName(objName))
                     {
-                        Vector3 snapped = SnapToArenaFloor(pos, arenaCenter.y);
+                        Vector3 benchFront = piece.transform.forward;
+                        benchFront.y = 0f;
+                        benchFront = benchFront.sqrMagnitude > 1e-4f ? benchFront.normalized : Vector3.forward;
+                        Vector3 snapped = SnapToArenaFloor(pos + benchFront * 0.48f, arenaCenter.y);
+                        float maxFloorY = arenaCenter.y + 0.12f;
+                        if (snapped.y > maxFloorY && Mathf.Abs(pos.y - arenaCenter.y) <= 1.8f)
+                        {
+                            snapped.y = maxFloorY;
+                        }
+
                         AddAmbientPoiUnique(GuessWhoPoiKind.Bench, snapped, piece.transform.eulerAngles.y);
                     }
                     else if (IsWorkbenchOrFencePrefabName(objName))
@@ -2840,7 +3116,7 @@ namespace ValheimPropHunt.Match
             return new Vector3(pos.x, Mathf.Max(fallbackY, pos.y), pos.z);
         }
 
-        private static void ApplyGuessWhoNpcCapeOverride(
+        internal static void ApplyGuessWhoNpcCapeOverride(
             VikingVisualCloneFactory.ClonedVikingVisual visual,
             byte variantId)
         {

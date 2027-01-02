@@ -360,6 +360,93 @@ namespace ValheimPropHunt.Arena
             OnLocalRingWardBell?.Invoke();
         }
 
+        public sealed class CustomArenaPropProxy : MonoBehaviour, Hoverable
+        {
+            public string MappedVanillaPrefabName = string.Empty;
+            public string DisplayName = string.Empty;
+
+            public string GetHoverText()
+            {
+                return string.IsNullOrEmpty(DisplayName) ? "Arena Prop" : DisplayName;
+            }
+
+            public string GetHoverName()
+            {
+                return GetHoverText();
+            }
+
+            public float GetHoverOffset() => 0.45f;
+        }
+
+        private sealed class WardBellProximityGlow : MonoBehaviour
+        {
+            public Light GlowLight;
+            public float BaseIntensity = 1.9f;
+            public float BaseRange = 7.0f;
+            public float ProximityRadius = 3.8f;
+
+            private void Update()
+            {
+                if (GlowLight == null)
+                {
+                    return;
+                }
+
+                Player local = Player.m_localPlayer;
+                bool isNear = false;
+                if (local != null && !local.IsDead() && PropHuntState.IsActiveHunt)
+                {
+                    Vector3 delta = local.transform.position - transform.position;
+                    delta.y *= 0.5f;
+                    isNear = delta.sqrMagnitude <= (ProximityRadius * ProximityRadius);
+                }
+
+                if (isNear)
+                {
+                    float pulse = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 5.2f);
+                    GlowLight.intensity = BaseIntensity + 1.15f + pulse * 0.55f;
+                    GlowLight.range = BaseRange + 1.8f;
+                }
+                else
+                {
+                    GlowLight.intensity = BaseIntensity;
+                    GlowLight.range = BaseRange;
+                }
+            }
+        }
+
+        private static bool _hasClientPortalA;
+        private static bool _hasClientPortalB;
+        private static Vector3 _clientPortalAPos;
+        private static Vector3 _clientPortalBPos;
+        private static readonly List<Vector3> ClientFermenterPositions = new List<Vector3>(4);
+
+        public static bool TryGetClientWardBellPosition(out Vector3 pos)
+        {
+            if (_wardBellVisualRoot != null && _wardBellVisualRoot.activeInHierarchy)
+            {
+                pos = _wardBellVisualRoot.transform.position;
+                return true;
+            }
+
+            pos = Vector3.zero;
+            return false;
+        }
+
+        public static bool TryGetClientPortalPositions(out bool hasA, out Vector3 portalA, out bool hasB, out Vector3 portalB)
+        {
+            hasA = _hasClientPortalA && _gadgetVisualsRoot != null;
+            hasB = _hasClientPortalB && _gadgetVisualsRoot != null;
+            portalA = _clientPortalAPos;
+            portalB = _clientPortalBPos;
+            return hasA || hasB;
+        }
+
+        public static IReadOnlyList<Vector3> GetClientFermenterPositions()
+        {
+            return _gadgetVisualsRoot != null ? ClientFermenterPositions : (IReadOnlyList<Vector3>)Array.Empty<Vector3>();
+        }
+
         public sealed class DvergrWardBellInteractable : MonoBehaviour, Hoverable, Interactable
         {
             public string GetHoverText()
@@ -1085,9 +1172,10 @@ namespace ValheimPropHunt.Arena
 
             float openRadius = PropHuntConfig.EffectiveOpenWorldRadius;
             var rng = new System.Random(Environment.TickCount ^ (_activeArenaInstanceId * 733));
-            string[] campPrefabs = GroundedArenaLocator.IsWildernessOpenWorldArenaName(arenaName)
-                ? GroundedArenaLocator.WildernessOpenWorldPropPrefabs
-                : GroundedArenaLocator.OpenWorldCampPropPrefabs;
+            GroundedBiomeKind detectedBiome = WorldGenerator.instance != null
+                ? GroundedArenaLocator.MapValheimBiome(WorldGenerator.instance.GetBiome(origin.x, origin.z))
+                : GroundedBiomeKind.Meadows;
+            string[] campPrefabs = GroundedArenaLocator.GetOpenWorldCampPropPrefabsForArena(arenaName, detectedBiome);
 
             const int targetCampProps = 14;
             int spawnedCount = 0;
@@ -1127,7 +1215,8 @@ namespace ValheimPropHunt.Arena
                     continue;
                 }
 
-                Quaternion rot = Quaternion.Euler(0f, (float)(rng.NextDouble() * 360.0), 0f);
+                Quaternion yawRot = Quaternion.Euler(0f, (float)(rng.NextDouble() * 360.0), 0f);
+                Quaternion rot = ApplyOpenWorldTerrainSlopeTilt(candidate, yawRot, maxTiltDegrees: 12f);
                 GameObject inst = InstantiateNonPersistentArenaPiece(prefab, candidate, rot);
                 if (inst != null)
                 {
@@ -2679,12 +2768,16 @@ namespace ValheimPropHunt.Arena
 
             if (hasPortalA)
             {
+                _hasClientPortalA = true;
+                _clientPortalAPos = portalA;
                 Quaternion rotA = hasPortalB ? HorizontalLookRotation(portalA, portalB) : Quaternion.identity;
                 SpawnArenaGadgetVisual(portalPrefab, "PH_BifrostPortal_A", portalA, rotA, isPortal: true);
             }
 
             if (hasPortalB)
             {
+                _hasClientPortalB = true;
+                _clientPortalBPos = portalB;
                 Quaternion rotB = hasPortalA ? HorizontalLookRotation(portalB, portalA) : Quaternion.identity;
                 SpawnArenaGadgetVisual(portalPrefab, "PH_BifrostPortal_B", portalB, rotB, isPortal: true);
             }
@@ -2703,6 +2796,7 @@ namespace ValheimPropHunt.Arena
                         continue;
                     }
 
+                    ClientFermenterPositions.Add(pos);
                     Quaternion rot = Quaternion.Euler(0f, (i * 135f) % 360f, 0f);
                     SpawnArenaGadgetVisual(fermenterPrefab, $"PH_MeadFermenter_{i}", pos, rot, isPortal: false);
                 }
@@ -2723,8 +2817,15 @@ namespace ValheimPropHunt.Arena
                 : ArenaOrigin;
             bellPos = SnapWardBellToFloor(bellPos);
 
+            int pieceLayer = LayerMask.NameToLayer("piece");
+            if (pieceLayer < 0)
+            {
+                pieceLayer = 10;
+            }
+
             var root = new GameObject("PH_DvergrWardBell");
             root.hideFlags = HideFlags.HideAndDontSave;
+            root.layer = pieceLayer;
             root.SetActive(false);
             root.transform.position = bellPos;
             root.transform.rotation = Quaternion.identity;
@@ -2753,11 +2854,19 @@ namespace ValheimPropHunt.Arena
             glow.intensity = 1.9f;
             glow.shadows = LightShadows.None;
 
-            // Lightweight interact collider so Valheim crosshair raycast hits DvergrWardBellInteractable.
+            // Non-trigger raycastable interact collider on "piece" layer (10) so Valheim crosshair raycast hits DvergrWardBellInteractable.
             SphereCollider interactCol = root.AddComponent<SphereCollider>();
             interactCol.center = new Vector3(0f, 0.85f, 0f);
             interactCol.radius = 0.85f;
-            interactCol.isTrigger = true;
+            interactCol.isTrigger = false;
+
+            SetLayerRecursive(root.transform, pieceLayer);
+
+            WardBellProximityGlow proxGlow = root.AddComponent<WardBellProximityGlow>();
+            proxGlow.GlowLight = glow;
+            proxGlow.BaseIntensity = 1.9f;
+            proxGlow.BaseRange = 7.0f;
+            proxGlow.ProximityRadius = 3.8f;
 
             root.AddComponent<DvergrWardBellInteractable>();
             root.SetActive(true);
@@ -3010,8 +3119,9 @@ namespace ValheimPropHunt.Arena
                 return _mirageGhostMaterial;
             }
 
-            Shader shader = Shader.Find("Sprites/Default")
+            Shader shader = Shader.Find("Particles/Standard Unlit")
                             ?? Shader.Find("Standard")
+                            ?? Shader.Find("Sprites/Default")
                             ?? Shader.Find("Hidden/Internal-Colored");
             if (shader == null)
             {
@@ -3022,7 +3132,8 @@ namespace ValheimPropHunt.Arena
             mat.hideFlags = HideFlags.HideAndDontSave;
             mat.color = MirageGhostColors[0];
 
-            if (string.Equals(shader.name, "Standard", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(shader.name, "Standard", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(shader.name, "Particles/Standard Unlit", StringComparison.OrdinalIgnoreCase))
             {
                 mat.SetFloat("_Mode", 2f);
                 mat.SetInt("_SrcBlend", (int)BlendMode.SrcAlpha);
@@ -3266,6 +3377,12 @@ namespace ValheimPropHunt.Arena
                 _gadgetVisualsRoot = null;
             }
 
+            _hasClientPortalA = false;
+            _hasClientPortalB = false;
+            _clientPortalAPos = Vector3.zero;
+            _clientPortalBPos = Vector3.zero;
+            ClientFermenterPositions.Clear();
+
             ClearWardBellVisualOnly();
             ClearOpenWorldRunicBoundaryVisual();
         }
@@ -3480,7 +3597,14 @@ namespace ValheimPropHunt.Arena
                 bounceLight.shadows = LightShadows.None;
             }
 
+            int pieceLayer = LayerMask.NameToLayer("piece");
+            if (pieceLayer < 0)
+            {
+                pieceLayer = 10;
+            }
+
             // 2. Six laden oak feast tables symmetrically flanking the central Z=0 hearth aisle (oriented along X)
+            //    Grounded onto stone_floor_2x2 via raycast, on "piece" layer (10), with CustomArenaPropProxy -> piece_table_oak
             Quaternion feastTableRot = Quaternion.Euler(0f, 90f, 0f);
             int tableIdx = 0;
             for (int zi = 0; zi < GreatHallFeastTableLocalZs.Length; zi++)
@@ -3488,18 +3612,26 @@ namespace ValheimPropHunt.Arena
                 float lz = GreatHallFeastTableLocalZs[zi];
                 for (int xi = 0; xi < GreatHallFeastTableLocalXs.Length; xi++)
                 {
-                    Vector3 worldPos = origin + new Vector3(GreatHallFeastTableLocalXs[xi], 0f, lz);
-                    PropHuntCustomModelBuilder.CreateModelInstance(
+                    Vector3 worldPos = GroundGreatHallDecorOnFloor(origin + new Vector3(GreatHallFeastTableLocalXs[xi], 0f, lz), origin.y);
+                    GameObject table = PropHuntCustomModelBuilder.CreateModelInstance(
                         PropHuntCustomModelBuilder.FeastTableSetModelId,
                         $"PH_GreatHall_FeastTable_{tableIdx++}",
                         worldPos,
                         feastTableRot,
                         root.transform,
                         addBoxCollider: true);
+                    if (table != null)
+                    {
+                        SetLayerRecursive(table.transform, pieceLayer);
+                        CustomArenaPropProxy proxy = table.AddComponent<CustomArenaPropProxy>();
+                        proxy.MappedVanillaPrefabName = "piece_table_oak";
+                        proxy.DisplayName = "Oak Feast Table";
+                    }
                 }
             }
 
             // 3. Eight stacked oak mead barrel racks flush against North & South walls, facing inward toward the nave
+            //    Grounded onto stone_floor_2x2 via raycast, on "piece" layer (10), with CustomArenaPropProxy -> piece_chest_barrel
             int rackIdx = 0;
             for (int zi = 0; zi < GreatHallBarrelRackLocalZs.Length; zi++)
             {
@@ -3507,14 +3639,21 @@ namespace ValheimPropHunt.Arena
                 Quaternion rackRot = lz > 0f ? Quaternion.Euler(0f, 180f, 0f) : Quaternion.identity;
                 for (int xi = 0; xi < GreatHallBarrelRackLocalXs.Length; xi++)
                 {
-                    Vector3 worldPos = origin + new Vector3(GreatHallBarrelRackLocalXs[xi], 0f, lz);
-                    PropHuntCustomModelBuilder.CreateModelInstance(
+                    Vector3 worldPos = GroundGreatHallDecorOnFloor(origin + new Vector3(GreatHallBarrelRackLocalXs[xi], 0f, lz), origin.y);
+                    GameObject rack = PropHuntCustomModelBuilder.CreateModelInstance(
                         PropHuntCustomModelBuilder.MeadBarrelRackModelId,
                         $"PH_GreatHall_MeadBarrelRack_{rackIdx++}",
                         worldPos,
                         rackRot,
                         root.transform,
                         addBoxCollider: true);
+                    if (rack != null)
+                    {
+                        SetLayerRecursive(rack.transform, pieceLayer);
+                        CustomArenaPropProxy proxy = rack.AddComponent<CustomArenaPropProxy>();
+                        proxy.MappedVanillaPrefabName = "piece_chest_barrel";
+                        proxy.DisplayName = "Mead Barrel Rack";
+                    }
                 }
             }
 
@@ -3533,6 +3672,60 @@ namespace ValheimPropHunt.Arena
             _greatHallDecorRoot = root;
             _greatHallDecorOrigin = origin;
             _greatHallDecorActive = true;
+        }
+
+        private static Vector3 GroundGreatHallDecorOnFloor(Vector3 candidate, float fallbackY)
+        {
+            int floorMask = (1 << 10) | (1 << 15) | (1 << 20);
+            if (Physics.Raycast(
+                    new Vector3(candidate.x, fallbackY + 1.6f, candidate.z),
+                    Vector3.down,
+                    out RaycastHit hit,
+                    3.2f,
+                    floorMask,
+                    QueryTriggerInteraction.Ignore))
+            {
+                if (hit.point.y >= fallbackY - 0.8f && hit.point.y <= fallbackY + 0.8f)
+                {
+                    return new Vector3(candidate.x, hit.point.y, candidate.z);
+                }
+            }
+
+            return new Vector3(candidate.x, fallbackY, candidate.z);
+        }
+
+        private static Quaternion ApplyOpenWorldTerrainSlopeTilt(Vector3 worldPos, Quaternion baseYawRot, float maxTiltDegrees)
+        {
+            int terrainMask = 1 << 11;
+            if (Physics.Raycast(
+                    worldPos + Vector3.up * 2.5f,
+                    Vector3.down,
+                    out RaycastHit hit,
+                    6.0f,
+                    terrainMask,
+                    QueryTriggerInteraction.Ignore) &&
+                hit.normal.y > 0.5f)
+            {
+                Quaternion fullTilt = Quaternion.FromToRotation(Vector3.up, hit.normal);
+                Quaternion clampedTilt = Quaternion.RotateTowards(Quaternion.identity, fullTilt, Mathf.Max(0f, maxTiltDegrees));
+                return clampedTilt * baseYawRot;
+            }
+
+            return baseYawRot;
+        }
+
+        private static void SetLayerRecursive(Transform root, int layer)
+        {
+            if (root == null)
+            {
+                return;
+            }
+
+            root.gameObject.layer = layer;
+            for (int i = 0; i < root.childCount; i++)
+            {
+                SetLayerRecursive(root.GetChild(i), layer);
+            }
         }
 
         private static void MountGreatHallWallShield(

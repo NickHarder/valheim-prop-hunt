@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using HarmonyLib;
 using UnityEngine;
+using ValheimPropHunt.Arena;
 using ValheimPropHunt.Config;
 using ValheimPropHunt.Core;
 using ValheimPropHunt.Disguise;
@@ -16,6 +17,8 @@ namespace ValheimPropHunt.Stealth
     public sealed class SpoofedPropHoverable : MonoBehaviour, Hoverable
     {
         private WeakReference<Player> _targetRef;
+
+        public string StaticSpoofText { get; set; }
 
         public Player TargetPlayer
         {
@@ -39,7 +42,12 @@ namespace ValheimPropHunt.Stealth
         public string GetHoverText()
         {
             Player target = TargetPlayer;
-            if (target == null || !PropHuntState.IsDisguised(target))
+            if (target == null)
+            {
+                return SanitizeSpoofedHoverText(StaticSpoofText);
+            }
+
+            if (!PropHuntState.IsDisguised(target))
             {
                 return string.Empty;
             }
@@ -113,8 +121,8 @@ namespace ValheimPropHunt.Stealth
         private static readonly List<SpoofedPropHoverable> s_trackedProxies =
             new List<SpoofedPropHoverable>();
 
-        private static readonly Dictionary<(int, KeyCode), string> s_promptLineCache =
-            new Dictionary<(int, KeyCode), string>(64);
+        private static readonly Dictionary<(int, KeyCode, bool), string> s_promptLineCache =
+            new Dictionary<(int, KeyCode, bool), string>(64);
         private static int s_promptCacheWhitelistGen = -1;
 
         // Zero-alloc steady-state cache for Hud.UpdateCrosshair_Postfix
@@ -126,6 +134,7 @@ namespace ValheimPropHunt.Stealth
         private static int s_lastPromptPrefabHash;
         private static string s_lastPromptDisplayName = string.Empty;
         private static KeyCode s_lastKey;
+        private static bool s_lastPossessMode;
         private static string s_lastFinalText = string.Empty;
 
         private static SpoofedPropHoverable GetOrCreateSpoofProxy(Player target)
@@ -213,6 +222,7 @@ namespace ValheimPropHunt.Stealth
             }
 
             s_trackedProxies.Clear();
+            PropSampler.ClearReticlePropHighlight();
             ResetCrosshairCache();
         }
 
@@ -226,6 +236,7 @@ namespace ValheimPropHunt.Stealth
             s_lastPromptPrefabHash = 0;
             s_lastPromptDisplayName = string.Empty;
             s_lastKey = KeyCode.None;
+            s_lastPossessMode = false;
             s_lastFinalText = string.Empty;
             s_promptLineCache.Clear();
             s_promptCacheWhitelistGen = -1;
@@ -322,8 +333,9 @@ namespace ValheimPropHunt.Stealth
                         s_lastHoverInSkyArena = true;
 
                         bool isDoor = hoverObj.GetComponentInParent<Door>() != null;
-                        bool isSpoof = !isDoor && hoverObj.GetComponent<SpoofedPropHoverable>() != null;
-                        s_lastHoverPassthrough = isDoor || isSpoof;
+                        bool isWardBell = !isDoor && hoverObj.GetComponentInParent<SkyArenaManager.DvergrWardBellInteractable>() != null;
+                        bool isSpoof = !isDoor && !isWardBell && hoverObj.GetComponentInParent<SpoofedPropHoverable>() != null;
+                        s_lastHoverPassthrough = isDoor || isWardBell || isSpoof;
 
                         if (!s_lastHoverPassthrough)
                         {
@@ -349,14 +361,24 @@ namespace ValheimPropHunt.Stealth
 
             PropWhitelistEntry entry = null;
             string displayName = null;
-            bool hasPrompt = PropHuntState.IsRoundActive &&
-                             PropHuntState.IsLocalHider &&
-                             PropHuntState.IsAlive(player) &&
-                             PropSampler.TryGetLookedAtWhitelistedProp(player, out entry, out displayName);
+            GameObject highlightTargetRoot = null;
+            bool canSampleNow = PropSampler.CanLocalHiderSamplePropNow(player);
+            bool hasPrompt = canSampleNow &&
+                             PropSampler.TryGetLookedAtWhitelistedProp(player, out entry, out displayName, out highlightTargetRoot);
+
+            if (hasPrompt && highlightTargetRoot != null)
+            {
+                PropSampler.UpdateReticlePropHighlight(highlightTargetRoot);
+            }
+            else
+            {
+                PropSampler.ClearReticlePropHighlight();
+            }
 
             int promptPrefabHash = 0;
             string promptDisplayName = string.Empty;
             KeyCode disguiseKey = PropHuntConfig.DisguiseKey != null ? PropHuntConfig.DisguiseKey.Value : KeyCode.G;
+            bool possessMode = PropHuntConfig.EffectivePossessPropMode;
 
             if (hasPrompt)
             {
@@ -366,6 +388,7 @@ namespace ValheimPropHunt.Stealth
 
             bool changed = promptPrefabHash != s_lastPromptPrefabHash ||
                            disguiseKey != s_lastKey ||
+                           possessMode != s_lastPossessMode ||
                            !string.Equals(baseText, s_lastBaseText, StringComparison.Ordinal) ||
                            !string.Equals(promptDisplayName, s_lastPromptDisplayName, StringComparison.Ordinal);
 
@@ -375,6 +398,7 @@ namespace ValheimPropHunt.Stealth
                 s_lastPromptPrefabHash = promptPrefabHash;
                 s_lastPromptDisplayName = promptDisplayName;
                 s_lastKey = disguiseKey;
+                s_lastPossessMode = possessMode;
 
                 if (hasPrompt && entry != null)
                 {
@@ -385,12 +409,13 @@ namespace ValheimPropHunt.Stealth
                         s_promptCacheWhitelistGen = whitelistGen;
                     }
 
-                    var cacheKey = (promptPrefabHash, disguiseKey);
+                    var cacheKey = (promptPrefabHash, disguiseKey, possessMode);
                     if (!s_promptLineCache.TryGetValue(cacheKey, out string promptLine))
                     {
                         string keyName = disguiseKey.ToString();
+                        string verb = possessMode ? "Possess" : "Copy";
                         promptLine =
-                            $"<color=#7CFC00>[{keyName}] Copy {promptDisplayName} ({entry.Tier} • {PropWhitelist.GetMaxHp(entry.Tier):0} HP)</color>";
+                            $"<color=#7CFC00>[{keyName}] {verb} {promptDisplayName} ({entry.Tier} • {PropWhitelist.GetMaxHp(entry.Tier):0} HP)</color>";
                         s_promptLineCache[cacheKey] = promptLine;
                     }
 

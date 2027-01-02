@@ -709,7 +709,8 @@ namespace ValheimPropHunt.Disguise
             float turnSpeed,
             bool isGrounded,
             bool isAttacking,
-            string emoteTrigger = null)
+            string emoteTrigger = null,
+            float sidewaySpeed = 0f)
         {
             if (rig == null || rig.Root == null || GUIManager.IsHeadless())
             {
@@ -719,9 +720,13 @@ namespace ValheimPropHunt.Disguise
             float safeForward = float.IsNaN(forwardSpeed) || float.IsInfinity(forwardSpeed)
                 ? 0f
                 : Mathf.Clamp(forwardSpeed, -10f, 10f);
+            float safeSideway = float.IsNaN(sidewaySpeed) || float.IsInfinity(sidewaySpeed)
+                ? 0f
+                : Mathf.Clamp(sidewaySpeed, -10f, 10f);
             float safeTurn = float.IsNaN(turnSpeed) || float.IsInfinity(turnSpeed)
                 ? 0f
                 : Mathf.Clamp(turnSpeed, -6f, 6f);
+            float planarSpeed = Mathf.Sqrt(safeForward * safeForward + safeSideway * safeSideway);
 
             if (!rig.IsRealPlayerMesh || rig.Animator == null)
             {
@@ -729,11 +734,11 @@ namespace ValheimPropHunt.Disguise
                 {
                     GuessWhoNpcAnimState fallbackState = !string.IsNullOrEmpty(emoteTrigger)
                         ? GuessWhoNpcAnimState.Emote
-                        : (Mathf.Abs(safeForward) > 0.25f ? GuessWhoNpcAnimState.Walk : GuessWhoNpcAnimState.Idle);
+                        : (planarSpeed > 0.25f ? GuessWhoNpcAnimState.Walk : GuessWhoNpcAnimState.Idle);
                     GuessWhoNpcController.AnimateVillagerRig(
                         rig.FallbackRig,
                         fallbackState,
-                        Mathf.Abs(safeForward),
+                        planarSpeed,
                         Mathf.Clamp(Time.deltaTime, 0.001f, 0.1f),
                         ref rig.FallbackAnimPhase);
                 }
@@ -771,12 +776,12 @@ namespace ValheimPropHunt.Disguise
 
             if (validParams.Contains(HashSidewaySpeed))
             {
-                animator.SetFloat(HashSidewaySpeed, 0f);
+                animator.SetFloat(HashSidewaySpeed, safeSideway);
             }
 
             ApplyWeaponStanceToAnimator(rig, validParams, snapFloat: false);
 
-            bool isMoving = Mathf.Abs(safeForward) > 0.35f;
+            bool isMoving = planarSpeed > 0.35f;
             if ((isMoving || isAttacking) && !string.IsNullOrEmpty(rig.ActiveLoopEmote))
             {
                 ClearActiveLoopEmote(rig, validParams);

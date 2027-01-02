@@ -290,7 +290,14 @@ namespace ValheimPropHunt.Audio
             float pitch = Mathf.Clamp(pkg.ReadSingle(), 0.75f, 1.35f);
 
             PlaySpatialTauntAt(worldPos, tauntIndex, pitch);
-            TriggerTauntBounceForSenderClient(senderPlayerId, tauntIndex);
+            if (senderPlayerId == 0L)
+            {
+                PropHuntBotController.TriggerClientHiderBotTauntBounceNear(worldPos, tauntIndex);
+            }
+            else
+            {
+                TriggerTauntBounceForSenderClient(senderPlayerId, tauntIndex);
+            }
         }
 
         private static void TriggerTauntBounceForSenderClient(long senderPlayerId, int tauntIndex)

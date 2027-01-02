@@ -64,8 +64,12 @@ namespace ValheimPropHunt.Stealth
                     return true;
                 }
 
+                bool isGuessWhoHider = PropHuntState.CurrentMode == MatchMode.GuessWho &&
+                                       (PropHuntState.IsRoundActive || PropHuntState.TryGetGuessWhoVariant(player, out _));
                 if (role == PlayerRole.Hider &&
-                    (PropHuntState.IsDisguised(player) || PropHuntState.CurrentPhase == PropHuntPhase.PreHide))
+                    (PropHuntState.IsDisguised(player) ||
+                     isGuessWhoHider ||
+                     PropHuntState.CurrentPhase == PropHuntPhase.PreHide))
                 {
                     return true;
                 }

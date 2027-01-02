@@ -156,7 +156,16 @@ namespace ValheimPropHunt.Match
                         if (role == PlayerRole.Hider)
                         {
                             float hiderMult = 1f;
-                            if (PropHuntState.IsDisguised(p))
+                            if (PropHuntState.CurrentMode == MatchMode.GuessWho && PropHuntState.IsRoundActive)
+                            {
+                                // Match Guess Who villager stroll (~2.45 m/s base W) & jog burst (~4.4 m/s Shift)
+                                float targetBaseSpeed = p.IsRunning() ? 4.4f : 2.45f;
+                                if (speed > 0.05f)
+                                {
+                                    speed = targetBaseSpeed;
+                                }
+                            }
+                            else if (PropHuntState.IsDisguised(p))
                             {
                                 int disguiseHash = PropHuntState.GetDisguiseHash(p);
                                 if (disguiseHash != 0 && PropWhitelist.TryGetEntry(disguiseHash, out PropWhitelistEntry entry))

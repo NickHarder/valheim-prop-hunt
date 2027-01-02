@@ -7582,7 +7582,7 @@ namespace ValheimPropHunt.Match
                     PropOrbitCameraPatches.ForceUnlockPositionForPull(local);
                     CharacterSnapshotService.WarpPlayerImmediate(local, newPos + Vector3.up * 0.1f, local.transform.rotation);
                     DisguiseVisualController.ApplyGuessWhoVariantVisual(local, newVariantId);
-                    HiderAbilityController.PlaySmokePuffAt(newPos);
+                    DisguiseVisualController.PlayLocalGuessWhoSwapShimmer(newPos);
                     local.Message(
                         MessageHud.MessageType.TopLeft,
                         $"Body-Swapped into villager! ({cooldownSec:0.#}s cooldown)",

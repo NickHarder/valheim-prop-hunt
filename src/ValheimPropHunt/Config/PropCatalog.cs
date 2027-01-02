@@ -197,6 +197,55 @@ namespace ValheimPropHunt.Config
             new PropSeedDefinition("stone_pile", PropSizeTier.Medium, 100f, 0.50f, 0.90f),
         });
 
+        /// <summary>
+        /// Authentic Valheim 1.0 in-game assets across Feast Hall / Homestead, Meadows / Black Forest,
+        /// Mistlands / Dvergr, and Plains / Mountain / Ashlands biomes. Merged into <see cref="PropWhitelist"/>
+        /// at runtime only when the prefab exists in <c>ZNetScene.instance</c>.
+        /// </summary>
+        public static readonly IReadOnlyList<PropSeedDefinition> BiomeAndFeastHallVanillaProps = Array.AsReadOnly(new[]
+        {
+            // Feast Hall / Homestead (11)
+            new PropSeedDefinition("piece_throne01", PropSizeTier.Medium, 100f, 0.45f, 1.35f),
+            new PropSeedDefinition("piece_throne02", PropSizeTier.Medium, 100f, 0.45f, 1.40f),
+            new PropSeedDefinition("armor_stand", PropSizeTier.Medium, 100f, 0.40f, 1.65f),
+            new PropSeedDefinition("piece_cauldron", PropSizeTier.Small, 60f, 0.35f, 0.70f),
+            new PropSeedDefinition("piece_cookingstation", PropSizeTier.Small, 60f, 0.36f, 0.75f),
+            new PropSeedDefinition("piece_cookingstation_iron", PropSizeTier.Medium, 100f, 0.42f, 0.85f),
+            new PropSeedDefinition("rug_deer", PropSizeTier.Small, 60f, 0.40f, 0.50f),
+            new PropSeedDefinition("rug_wolf", PropSizeTier.Small, 60f, 0.42f, 0.50f),
+            new PropSeedDefinition("rug_lox", PropSizeTier.Medium, 100f, 0.48f, 0.52f),
+            new PropSeedDefinition("treasure_chest_stone", PropSizeTier.Medium, 100f, 0.45f, 0.85f),
+            new PropSeedDefinition("piece_jackoturnip", PropSizeTier.Small, 60f, 0.30f, 0.55f),
+
+            // Meadows / Black Forest (7)
+            new PropSeedDefinition("Beech_small2", PropSizeTier.Large, 150f, 0.46f, 1.65f),
+            new PropSeedDefinition("Birch1", PropSizeTier.Large, 150f, 0.50f, 1.80f),
+            new PropSeedDefinition("Bush01", PropSizeTier.Small, 60f, 0.38f, 0.75f),
+            new PropSeedDefinition("Bush02_en", PropSizeTier.Medium, 100f, 0.42f, 0.95f),
+            new PropSeedDefinition("Pickable_Flint", PropSizeTier.Small, 60f, 0.30f, 0.45f),
+            new PropSeedDefinition("Beech_log", PropSizeTier.Large, 150f, 0.52f, 1.10f),
+            new PropSeedDefinition("Birch_log", PropSizeTier.Large, 150f, 0.52f, 1.10f),
+
+            // Mistlands / Dvergr (10)
+            new PropSeedDefinition("dvergrprops_crate", PropSizeTier.Small, 60f, 0.38f, 0.75f),
+            new PropSeedDefinition("dvergrprops_barrel", PropSizeTier.Small, 60f, 0.36f, 0.85f),
+            new PropSeedDefinition("dvergrprops_stool", PropSizeTier.Small, 60f, 0.30f, 0.55f),
+            new PropSeedDefinition("dvergrprops_chair", PropSizeTier.Small, 60f, 0.32f, 0.80f),
+            new PropSeedDefinition("dvergrprops_table", PropSizeTier.Medium, 100f, 0.48f, 0.95f),
+            new PropSeedDefinition("dvergrprops_lantern_standing", PropSizeTier.Small, 60f, 0.30f, 1.15f),
+            new PropSeedDefinition("piece_blackmarble_bench", PropSizeTier.Medium, 100f, 0.42f, 0.85f),
+            new PropSeedDefinition("piece_blackmarble_throne", PropSizeTier.Large, 150f, 0.50f, 1.45f),
+            new PropSeedDefinition("piece_wisplight", PropSizeTier.Small, 60f, 0.30f, 0.85f),
+            new PropSeedDefinition("piece_magetable", PropSizeTier.Large, 150f, 0.52f, 1.20f),
+
+            // Plains / Mountain / Ashlands (5)
+            new PropSeedDefinition("goblin_totemholder", PropSizeTier.Medium, 100f, 0.38f, 1.30f),
+            new PropSeedDefinition("goblin_bed", PropSizeTier.Medium, 100f, 0.48f, 0.75f),
+            new PropSeedDefinition("piece_pot1", PropSizeTier.Small, 60f, 0.30f, 0.55f),
+            new PropSeedDefinition("piece_pot2", PropSizeTier.Small, 60f, 0.30f, 0.60f),
+            new PropSeedDefinition("piece_pot3", PropSizeTier.Small, 60f, 0.32f, 0.65f),
+        });
+
         public static List<PropSeedDefinition> GetEffectivePropSeeds(bool includeNaturalOpenWorld)
         {
             var merged = new List<PropSeedDefinition>(
@@ -283,6 +332,17 @@ namespace ValheimPropHunt.Config
                 lower.StartsWith("player_", StringComparison.Ordinal) ||
                 lower.Contains("character") ||
                 lower.Contains("spawner"))
+            {
+                return false;
+            }
+
+            // Wall-mounted & ceiling-hung prefabs (never disguise as a hanging banner/torch/brazier/sign upright on dirt)
+            if (lower.Contains("piece_banner") ||
+                lower.Contains("piece_walltorch") ||
+                lower.Contains("piece_brazierceiling") ||
+                lower == "sign" ||
+                lower.StartsWith("sign_", StringComparison.Ordinal) ||
+                lower.EndsWith("_sign", StringComparison.Ordinal))
             {
                 return false;
             }

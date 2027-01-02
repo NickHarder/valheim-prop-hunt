@@ -1244,14 +1244,17 @@ namespace ValheimPropHunt.Camera
                     return false;
                 }
 
+                // Allow doors AND the Dvergr Ward Bell BEFORE blocking disguised Hiders or active-hunt participants.
+                if (go != null &&
+                    (go.GetComponentInParent<Door>() != null ||
+                     go.GetComponentInParent<ValheimPropHunt.Arena.SkyArenaManager.DvergrWardBellInteractable>() != null))
+                {
+                    return true;
+                }
+
                 if (role == PlayerRole.Hider && PropHuntState.IsDisguised(__instance))
                 {
                     return false;
-                }
-
-                if (go != null && go.GetComponentInParent<Door>() != null)
-                {
-                    return true;
                 }
 
                 return false;

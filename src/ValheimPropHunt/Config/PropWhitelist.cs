@@ -56,6 +56,11 @@ namespace ValheimPropHunt.Config
             }
         }
 
+        public static void Rebuild()
+        {
+            Initialize();
+        }
+
         public static void Initialize()
         {
             lock (SyncLock)
@@ -104,6 +109,44 @@ namespace ValheimPropHunt.Config
                     RegisterWildernessOutdoorSeedIfMissing(allEntries, exclusions, "shrub_2", PropSizeTier.Small, 60f, 0.36f, 0.70f, scene);
                     RegisterWildernessOutdoorSeedIfMissing(allEntries, exclusions, "Beech_small1", PropSizeTier.Large, 150f, 0.45f, 1.50f, scene);
                     RegisterWildernessOutdoorSeedIfMissing(allEntries, exclusions, "fire_pit", PropSizeTier.Small, 60f, 0.42f, 0.55f, scene);
+                }
+
+                // Merge authentic Valheim 1.0 biome & feast-hall vanilla props only when present in ZNetScene at runtime.
+                if (scene != null)
+                {
+                    IReadOnlyList<PropSeedDefinition> biomeVanilla = PropCatalog.BiomeAndFeastHallVanillaProps;
+                    for (int i = 0; i < biomeVanilla.Count; i++)
+                    {
+                        PropSeedDefinition seed = biomeVanilla[i];
+                        if (exclusions.Contains(seed.PrefabName))
+                        {
+                            continue;
+                        }
+
+                        if (wildernessOnly && !GroundedArenaLocator.IsWildernessNaturalPropName(seed.PrefabName))
+                        {
+                            continue;
+                        }
+
+                        if (excludeOutdoorNature && GroundedArenaLocator.IsOutdoorNaturePropName(seed.PrefabName))
+                        {
+                            continue;
+                        }
+
+                        int hash = StringExtensionMethods.GetStableHashCode(seed.PrefabName);
+                        if (allEntries.ContainsKey(hash) || scene.GetPrefab(hash) == null)
+                        {
+                            continue;
+                        }
+
+                        allEntries[hash] = new PropWhitelistEntry(
+                            seed.PrefabName,
+                            hash,
+                            seed.Tier,
+                            seed.DefaultMaxHp,
+                            seed.RadiusHint,
+                            seed.HeightHint);
+                    }
                 }
 
                 string additionsRaw = PropHuntConfig.EffectiveCustomWhitelistAdditions;

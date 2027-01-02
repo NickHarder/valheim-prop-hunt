@@ -19,7 +19,10 @@ namespace ValheimPropHunt.Disguise
         private const float SuppressSweepIntervalSeconds = 0.25f;
         private const float LandingSquashDuration = 0.14f;
         private const float TauntBounceDuration = 0.65f;
+        private const float MorphPopDuration = 0.24f;
         private const float MirageArrivalPopDuration = 0.28f;
+        private const float OpenWorldPropMaxSlopeTiltDeg = 12f;
+        private const int TerrainLayerMask = 1 << 11;
         private const float GuessWhoHammerSwingIntervalSec = 1.1f;
         private const float GuessWhoHiderHammerDurationSec = 2.6f;
         private const float GuessWhoStationaryAutoEmoteDelaySec = 2.0f;
@@ -34,6 +37,7 @@ namespace ValheimPropHunt.Disguise
 
         private static readonly int HashVfxIceHit = "vfx_ice_hit".GetStableHashCode();
         private static readonly int HashSfxIceHit = "sfx_ice_hit".GetStableHashCode();
+        private static readonly int HashVfxSawDust = "vfx_SawDust".GetStableHashCode();
         private static readonly int ShaderPropColor = Shader.PropertyToID("_Color");
         private static readonly int ShaderPropEmissionColor = Shader.PropertyToID("_EmissionColor");
         private static readonly Color PetrifiedTintColor = new Color(0.55f, 0.88f, 1.0f, 1.0f);
@@ -65,6 +69,7 @@ namespace ValheimPropHunt.Disguise
             public float LandingSquashTimer;
             public float TauntBounceTimer;
             public float TauntSpinDirection = 1f;
+            public float MorphPopTimer;
             public float MiragePopTimer;
             public float GuessWhoStationaryTimer;
             public float GuessWhoHammerTimer;
@@ -177,6 +182,9 @@ namespace ValheimPropHunt.Disguise
         private static readonly Dictionary<long, FootprintPlayerTrack> FootprintTracksByPlayerId = new Dictionary<long, FootprintPlayerTrack>(16);
         private static readonly List<Fireplace> CachedFireplaces = new List<Fireplace>(32);
         private static float _nextFireplaceCacheRefreshTime;
+        private static readonly List<(Collider A, Collider B)> IgnoredGuessWhoCollisionPairs = new List<(Collider, Collider)>(32);
+        private static readonly HashSet<(int, int)> IgnoredGuessWhoCollisionKeys = new HashSet<(int, int)>();
+        private static float _nextGuessWhoCollisionSyncTime;
 
         internal static bool HasActiveDisguises => _trackedDisguiseCount > 0;
 
@@ -254,7 +262,13 @@ namespace ValheimPropHunt.Disguise
             state.MovePhase = 0f;
             state.LandingSquashTimer = 0f;
             state.TauntBounceTimer = 0f;
+            state.MorphPopTimer = MorphPopDuration;
             state.MiragePopTimer = 0f;
+
+            if (!GUIManager.IsHeadless())
+            {
+                SpawnGuardedPrefab(HashVfxSawDust, player.transform.position + Vector3.up * 0.25f, 1.4f, playAudio: false);
+            }
 
             ApplyPetrifiedVisualOnNewHolder(player, state);
 
@@ -321,7 +335,13 @@ namespace ValheimPropHunt.Disguise
             state.MovePhase = 0f;
             state.LandingSquashTimer = 0f;
             state.TauntBounceTimer = 0f;
+            state.MorphPopTimer = MorphPopDuration;
             state.MiragePopTimer = 0f;
+
+            if (!GUIManager.IsHeadless())
+            {
+                SpawnGuardedPrefab(HashVfxSawDust, player.transform.position + Vector3.up * 0.25f, 1.4f, playAudio: false);
+            }
 
             ApplyPetrifiedVisualOnNewHolder(player, state);
 
@@ -371,6 +391,7 @@ namespace ValheimPropHunt.Disguise
                     if (hasActiveVikingVisual)
                     {
                         VikingVisualCloneFactory.ApplyVillagerVariant(state.GuessWhoVikingVisual, clampedVariant);
+                        GuessWhoNpcController.ApplyGuessWhoNpcCapeOverride(state.GuessWhoVikingVisual, clampedVariant);
                     }
                     else if (hasActiveFallbackRig)
                     {
@@ -399,6 +420,7 @@ namespace ValheimPropHunt.Disguise
 
             if (vikingVisual != null && vikingVisual.Root != null)
             {
+                GuessWhoNpcController.ApplyGuessWhoNpcCapeOverride(vikingVisual, clampedVariant);
                 state.GuessWhoVikingVisual = vikingVisual;
                 state.GuessWhoRig = null;
                 state.VisualHolder = vikingVisual.Root;
@@ -483,6 +505,7 @@ namespace ValheimPropHunt.Disguise
             state.LandingSquashTimer = 0f;
             state.TauntBounceTimer = 0f;
             state.TauntSpinDirection = 1f;
+            state.MorphPopTimer = 0f;
             state.MiragePopTimer = 0f;
             state.GuessWhoStationaryTimer = 0f;
             state.GuessWhoHammerTimer = 0f;
@@ -618,6 +641,142 @@ namespace ValheimPropHunt.Disguise
 
             HoverSpoofPatches.ClearAllSpoofProxies();
             ClearAllFootprints();
+            RestoreGuessWhoPlayerCollisions();
+        }
+
+        public static void PlayLocalGuessWhoSwapShimmer(Vector3 worldPos)
+        {
+            if (GUIManager.IsHeadless())
+            {
+                return;
+            }
+
+            // Subtle, quiet local-only warm-gold shimmer on Body-Swap (zero loud Odin smoke on destination villager).
+            var shimmer = new GameObject("PH_GuessWhoSwapShimmer");
+            shimmer.hideFlags = HideFlags.HideAndDontSave;
+            shimmer.transform.position = worldPos + Vector3.up * 0.9f;
+
+            ParticleSystem ps = shimmer.AddComponent<ParticleSystem>();
+            ParticleSystem.MainModule main = ps.main;
+            main.duration = 0.32f;
+            main.loop = false;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.20f, 0.36f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(0.15f, 0.55f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.06f, 0.12f);
+            main.startColor = new ParticleSystem.MinMaxGradient(
+                new Color(1.0f, 0.88f, 0.45f, 0.72f),
+                new Color(0.95f, 0.78f, 0.32f, 0.45f));
+            main.gravityModifier = -0.10f;
+            main.maxParticles = 10;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+
+            ParticleSystem.EmissionModule emission = ps.emission;
+            emission.enabled = true;
+            emission.rateOverTime = 0f;
+            emission.SetBursts(new[] { new ParticleSystem.Burst(0f, new ParticleSystem.MinMaxCurve(6f, 10f)) });
+
+            ParticleSystem.ShapeModule shape = ps.shape;
+            shape.enabled = true;
+            shape.shapeType = ParticleSystemShapeType.Sphere;
+            shape.radius = 0.32f;
+
+            ParticleSystemRenderer psRenderer = shimmer.GetComponent<ParticleSystemRenderer>();
+            if (psRenderer != null)
+            {
+                psRenderer.shadowCastingMode = ShadowCastingMode.Off;
+                psRenderer.receiveShadows = false;
+                Material mat = GetOrCreateWispSparkMaterial();
+                if (mat != null)
+                {
+                    psRenderer.sharedMaterial = mat;
+                }
+            }
+
+            ps.Play();
+            UnityEngine.Object.Destroy(shimmer, 0.45f);
+        }
+
+        private static void SyncGuessWhoPlayerCollisionBypass(float now)
+        {
+            bool shouldIgnore = PropHuntState.IsRoundActive &&
+                                PropHuntState.CurrentMode == MatchMode.GuessWho &&
+                                PropHuntState.CurrentPhase == PropHuntPhase.ActiveHunt;
+            if (!shouldIgnore)
+            {
+                if (IgnoredGuessWhoCollisionPairs.Count > 0)
+                {
+                    RestoreGuessWhoPlayerCollisions();
+                }
+
+                return;
+            }
+
+            if (now < _nextGuessWhoCollisionSyncTime)
+            {
+                return;
+            }
+
+            _nextGuessWhoCollisionSyncTime = now + 0.5f;
+            List<Player> players = Player.GetAllPlayers();
+            if (players == null || players.Count < 2)
+            {
+                return;
+            }
+
+            for (int i = 0; i < players.Count; i++)
+            {
+                Player pa = players[i];
+                if (pa == null || pa.IsDead() || !PropHuntState.IsAlive(pa))
+                {
+                    continue;
+                }
+
+                CapsuleCollider colA = pa.m_collider;
+                if (colA == null)
+                {
+                    continue;
+                }
+
+                for (int j = i + 1; j < players.Count; j++)
+                {
+                    Player pb = players[j];
+                    if (pb == null || pb.IsDead() || !PropHuntState.IsAlive(pb))
+                    {
+                        continue;
+                    }
+
+                    CapsuleCollider colB = pb.m_collider;
+                    if (colB == null || colA == colB)
+                    {
+                        continue;
+                    }
+
+                    int idA = colA.GetInstanceID();
+                    int idB = colB.GetInstanceID();
+                    var key = idA < idB ? (idA, idB) : (idB, idA);
+                    if (IgnoredGuessWhoCollisionKeys.Add(key))
+                    {
+                        Physics.IgnoreCollision(colA, colB, true);
+                        IgnoredGuessWhoCollisionPairs.Add((colA, colB));
+                    }
+                }
+            }
+        }
+
+        public static void RestoreGuessWhoPlayerCollisions()
+        {
+            for (int i = 0; i < IgnoredGuessWhoCollisionPairs.Count; i++)
+            {
+                var pair = IgnoredGuessWhoCollisionPairs[i];
+                if (pair.A != null && pair.B != null)
+                {
+                    Physics.IgnoreCollision(pair.A, pair.B, false);
+                }
+            }
+
+            IgnoredGuessWhoCollisionPairs.Clear();
+            IgnoredGuessWhoCollisionKeys.Clear();
+            _nextGuessWhoCollisionSyncTime = 0f;
         }
 
         public static void TriggerLocalTauntBounce(Player player)
@@ -751,6 +910,7 @@ namespace ValheimPropHunt.Disguise
             float now = Time.unscaledTime;
 
             TickWeatherFootprints(now);
+            SyncGuessWhoPlayerCollisionBypass(now);
 
             if (!HasActiveDisguises)
             {
@@ -823,6 +983,7 @@ namespace ValheimPropHunt.Disguise
                     if (state.GuessWhoVikingVisual != null && state.GuessWhoVikingVisual.Root != null)
                     {
                         float forwardSpeed = Vector3.Dot(planarVelGw, p.transform.forward);
+                        float sidewaySpeed = Vector3.Dot(planarVelGw, p.transform.right);
                         bool groundedGw = p.IsOnGround();
                         string autoEmoteTrigger = null;
 
@@ -901,7 +1062,8 @@ namespace ValheimPropHunt.Disguise
                             turnSpeedRad,
                             groundedGw,
                             isAttacking: false,
-                            emoteTrigger: autoEmoteTrigger);
+                            emoteTrigger: autoEmoteTrigger,
+                            sidewaySpeed: sidewaySpeed);
                     }
                     else if (state.GuessWhoRig != null && state.GuessWhoRig.Root != null)
                     {
@@ -968,12 +1130,18 @@ namespace ValheimPropHunt.Disguise
                     state.TauntBounceTimer = Mathf.Max(0f, state.TauntBounceTimer - safeDt);
                 }
 
+                if (state.MorphPopTimer > 0f)
+                {
+                    state.MorphPopTimer = Mathf.Max(0f, state.MorphPopTimer - safeDt);
+                }
+
                 if (state.MiragePopTimer > 0f)
                 {
                     state.MiragePopTimer = Mathf.Max(0f, state.MiragePopTimer - safeDt);
                 }
 
                 bool hasActiveBounce = state.TauntBounceTimer > 0f;
+                bool hasActiveMorphPop = state.MorphPopTimer > 0f;
                 bool hasActiveMiragePop = state.MiragePopTimer > 0f;
 
                 if (isPetrified)
@@ -981,14 +1149,21 @@ namespace ValheimPropHunt.Disguise
                     state.MovePhase = 0f;
                     state.LandingSquashTimer = 0f;
                     state.TauntBounceTimer = 0f;
+                    state.MorphPopTimer = 0f;
                     state.MiragePopTimer = 0f;
                     RestoreVisualHolderLocalTransform(holderTf);
                     continue;
                 }
 
-                if ((isLocked && !hasActiveBounce && !hasActiveMiragePop) ||
+                bool onOpenWorldSlope = (PropHuntState.IsOpenWorldMatch || currentPos.y < PropHuntState.SkyArenaMinAltitudeY) && grounded;
+                Quaternion slopeTiltLocal = onOpenWorldSlope
+                    ? SampleLocalOpenWorldSlopeTilt(p.transform, currentPos, OpenWorldPropMaxSlopeTiltDeg)
+                    : Quaternion.identity;
+                bool hasSlopeTilt = onOpenWorldSlope && Quaternion.Angle(Quaternion.identity, slopeTiltLocal) > 0.35f;
+
+                if ((isLocked && !hasActiveBounce && !hasActiveMorphPop && !hasActiveMiragePop && !hasSlopeTilt) ||
                     (!isLocked && grounded && planarSpeed <= 0.25f &&
-                     state.LandingSquashTimer <= 0f && !hasActiveBounce && !hasActiveMiragePop))
+                     state.LandingSquashTimer <= 0f && !hasActiveBounce && !hasActiveMorphPop && !hasActiveMiragePop && !hasSlopeTilt))
                 {
                     state.MovePhase = 0f;
                     RestoreVisualHolderLocalTransform(holderTf);
@@ -996,7 +1171,7 @@ namespace ValheimPropHunt.Disguise
                 }
 
                 float hopY = 0f;
-                Quaternion targetLocalRot = Quaternion.identity;
+                Quaternion targetLocalRot = slopeTiltLocal;
                 Vector3 targetLocalScale = Vector3.one;
 
                 if (!isLocked && grounded && planarSpeed > 0.25f)
@@ -1013,7 +1188,7 @@ namespace ValheimPropHunt.Disguise
                     Vector3 localVel = p.transform.InverseTransformDirection(planarVel);
                     float pitchDeg = Mathf.Clamp(localVel.z * 1.15f, -8f, 8f);
                     float rollDeg = Mathf.Clamp(-localVel.x * 1.15f + Mathf.Sin(state.MovePhase) * 3.5f * speedFactor, -8f, 8f);
-                    targetLocalRot = Quaternion.Euler(pitchDeg, 0f, rollDeg);
+                    targetLocalRot = slopeTiltLocal * Quaternion.Euler(pitchDeg, 0f, rollDeg);
                 }
                 else
                 {
@@ -1078,6 +1253,27 @@ namespace ValheimPropHunt.Disguise
                     targetLocalScale = Vector3.Scale(targetLocalScale, tauntScale);
                 }
 
+                if (hasActiveMorphPop)
+                {
+                    // Crisp 0.24s elastic morph pop: 0.42 -> 1.12 -> 1.00
+                    float popT = Mathf.Clamp01(1f - (state.MorphPopTimer / MorphPopDuration));
+                    float popScale;
+                    if (popT < 0.58f)
+                    {
+                        float u = popT / 0.58f;
+                        float easeOut = 1f - (1f - u) * (1f - u);
+                        popScale = Mathf.Lerp(0.42f, 1.12f, easeOut);
+                    }
+                    else
+                    {
+                        float u = (popT - 0.58f) / 0.42f;
+                        float ease = u * u * (3f - 2f * u);
+                        popScale = Mathf.Lerp(1.12f, 1.00f, ease);
+                    }
+
+                    targetLocalScale *= popScale;
+                }
+
                 if (hasActiveMiragePop)
                 {
                     // Elastic Mirage arrival pop: 0.40 -> 1.12 -> 1.00 over 0.28s.
@@ -1113,6 +1309,30 @@ namespace ValheimPropHunt.Disguise
             }
 
             SharedTickPlayers.Clear();
+        }
+
+        private static Quaternion SampleLocalOpenWorldSlopeTilt(Transform playerTf, Vector3 worldPos, float maxTiltDeg)
+        {
+            if (playerTf == null)
+            {
+                return Quaternion.identity;
+            }
+
+            if (Physics.Raycast(
+                    worldPos + Vector3.up * 0.8f,
+                    Vector3.down,
+                    out RaycastHit hit,
+                    2.4f,
+                    TerrainLayerMask,
+                    QueryTriggerInteraction.Ignore) &&
+                hit.normal.y > 0.5f)
+            {
+                Vector3 localNormal = playerTf.InverseTransformDirection(hit.normal).normalized;
+                Quaternion fullTilt = Quaternion.FromToRotation(Vector3.up, localNormal);
+                return Quaternion.RotateTowards(Quaternion.identity, fullTilt, maxTiltDeg);
+            }
+
+            return Quaternion.identity;
         }
 
         private static void RestoreVisualHolderLocalTransform(Transform holderTf)

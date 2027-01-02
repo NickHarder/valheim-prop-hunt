@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
+using Jotunn.Managers;
 using UnityEngine;
+using ValheimPropHunt.Arena;
 using ValheimPropHunt.Camera;
 using ValheimPropHunt.Config;
 using ValheimPropHunt.Core;
@@ -33,8 +35,127 @@ namespace ValheimPropHunt.Disguise
         private static PropWhitelistEntry _cachedEntry;
         private static string _cachedDisplayName = string.Empty;
         private static ZNetView _cachedNview;
+        private static SkyArenaManager.CustomArenaPropProxy _cachedCustomProxy;
+
+        // 3D Reticle Prop Highlight (reversible MaterialPropertyBlock warm-emerald tint, zero material leaks)
+        private static readonly int ShaderPropEmissionColor = Shader.PropertyToID("_EmissionColor");
+        private static readonly Color ReticleHighlightEmissionColor = new Color(0.14f, 0.44f, 0.22f, 1.0f);
+        private static MaterialPropertyBlock _reticleHighlightBlock;
+        private static GameObject _highlightedTargetRoot;
+        private static readonly List<Renderer> _highlightedRenderers = new List<Renderer>(16);
 
         public static event Action<ZDOID> OnLocalPossessPropRequested;
+
+        public static bool CanLocalHiderSamplePropNow(Player local)
+        {
+            if (local == null ||
+                !PropHuntState.IsRoundActive ||
+                !PropHuntState.IsLocalHider ||
+                !PropHuntState.IsAlive(local) ||
+                local.IsDead() ||
+                PropHuntState.IsPlayerPetrified(local))
+            {
+                return false;
+            }
+
+            if (ShouldBlockPropSampling(PropHuntState.CurrentMode, PropHuntState.CurrentPhase))
+            {
+                return false;
+            }
+
+            int maxSwaps = PropHuntConfig.EffectiveMaxHuntDisguiseSwaps;
+            if (PropHuntState.CurrentPhase == PropHuntPhase.ActiveHunt &&
+                maxSwaps >= 0 &&
+                PropHuntState.LocalDisguiseSwapsUsed >= maxSwaps)
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        public static void UpdateReticlePropHighlight(GameObject targetRoot)
+        {
+            if (GUIManager.IsHeadless())
+            {
+                return;
+            }
+
+            if (targetRoot == null)
+            {
+                ClearReticlePropHighlight();
+                return;
+            }
+
+            if (_highlightedTargetRoot == targetRoot)
+            {
+                return;
+            }
+
+            ClearReticlePropHighlight();
+
+            if (_reticleHighlightBlock == null)
+            {
+                _reticleHighlightBlock = new MaterialPropertyBlock();
+                _reticleHighlightBlock.SetColor(ShaderPropEmissionColor, ReticleHighlightEmissionColor);
+            }
+
+            _highlightedTargetRoot = targetRoot;
+            _highlightedRenderers.Clear();
+            targetRoot.GetComponentsInChildren(false, _highlightedRenderers);
+            for (int i = 0; i < _highlightedRenderers.Count; i++)
+            {
+                Renderer r = _highlightedRenderers[i];
+                if (r == null || !r.enabled || r is ParticleSystemRenderer || r is TrailRenderer || r is LineRenderer)
+                {
+                    continue;
+                }
+
+                r.SetPropertyBlock(_reticleHighlightBlock);
+            }
+        }
+
+        public static void ClearReticlePropHighlight()
+        {
+            for (int i = 0; i < _highlightedRenderers.Count; i++)
+            {
+                Renderer r = _highlightedRenderers[i];
+                if (r != null)
+                {
+                    r.SetPropertyBlock(null);
+                }
+            }
+
+            _highlightedRenderers.Clear();
+            _highlightedTargetRoot = null;
+        }
+
+        public static string ResolveLocalizedPropNameForHash(int prefabHash)
+        {
+            if (prefabHash == 0)
+            {
+                return string.Empty;
+            }
+
+            string fallbackName = PropWhitelist.TryGetEntry(prefabHash, out PropWhitelistEntry entry) && entry != null
+                ? entry.PrefabName
+                : string.Empty;
+
+            if (ZNetScene.instance != null)
+            {
+                GameObject prefab = ZNetScene.instance.GetPrefab(prefabHash);
+                if (prefab != null)
+                {
+                    string resolved = ResolvePrefabHoverText(prefab, string.IsNullOrEmpty(fallbackName) ? prefab.name : fallbackName);
+                    if (!string.IsNullOrEmpty(resolved))
+                    {
+                        return resolved;
+                    }
+                }
+            }
+
+            return FormatFallbackPrefabName(fallbackName);
+        }
 
         public static bool ShouldBlockPropSampling(MatchMode mode, PropHuntPhase phase)
         {
@@ -124,7 +245,25 @@ namespace ValheimPropHunt.Disguise
             out PropWhitelistEntry entry,
             out string displayName)
         {
+            return TrySamplePropUnderCrosshairInternal(
+                local,
+                out targetNview,
+                out _,
+                out targetCollider,
+                out entry,
+                out displayName);
+        }
+
+        private static bool TrySamplePropUnderCrosshairInternal(
+            Player local,
+            out ZNetView targetNview,
+            out SkyArenaManager.CustomArenaPropProxy customProxy,
+            out Collider targetCollider,
+            out PropWhitelistEntry entry,
+            out string displayName)
+        {
             targetNview = null;
+            customProxy = null;
             targetCollider = null;
             entry = default;
             displayName = string.Empty;
@@ -156,9 +295,8 @@ namespace ValheimPropHunt.Disguise
                     colliderId == _cachedColliderId &&
                     whitelistGen == _cachedWhitelistGen &&
                     isOpenWorld == _cachedOpenWorld &&
-                    _cachedNview != null &&
-                    _cachedNview.IsValid() &&
-                    _cachedNview.GetZDO() != null)
+                    ((_cachedNview != null && _cachedNview.IsValid() && _cachedNview.GetZDO() != null) ||
+                     _cachedCustomProxy != null))
                 {
                     if (!_cachedValid)
                     {
@@ -166,6 +304,7 @@ namespace ValheimPropHunt.Disguise
                     }
 
                     targetNview = _cachedNview;
+                    customProxy = _cachedCustomProxy;
                     targetCollider = col;
                     entry = _cachedEntry;
                     displayName = _cachedDisplayName;
@@ -175,13 +314,43 @@ namespace ValheimPropHunt.Disguise
                 ZNetView nview = col.GetComponentInParent<ZNetView>();
                 if (nview == null || !nview.IsValid() || nview.GetZDO() == null)
                 {
-                    continue;
+                    SkyArenaManager.CustomArenaPropProxy proxy = col.GetComponentInParent<SkyArenaManager.CustomArenaPropProxy>();
+                    if (proxy == null || string.IsNullOrWhiteSpace(proxy.MappedVanillaPrefabName))
+                    {
+                        continue;
+                    }
+
+                    _cachedColliderId = colliderId;
+                    _cachedWhitelistGen = whitelistGen;
+                    _cachedOpenWorld = isOpenWorld;
+                    _cachedNview = null;
+                    _cachedCustomProxy = proxy;
+
+                    int mappedHash = StringExtensionMethods.GetStableHashCode(proxy.MappedVanillaPrefabName);
+                    if (!PropWhitelist.TryGetEntry(mappedHash, out entry) || entry == null)
+                    {
+                        _cachedValid = false;
+                        _cachedEntry = default;
+                        _cachedDisplayName = string.Empty;
+                        return false;
+                    }
+
+                    displayName = !string.IsNullOrWhiteSpace(proxy.DisplayName)
+                        ? proxy.DisplayName
+                        : FormatFallbackPrefabName(entry.PrefabName);
+                    _cachedValid = true;
+                    _cachedEntry = entry;
+                    _cachedDisplayName = displayName;
+                    customProxy = proxy;
+                    targetCollider = col;
+                    return true;
                 }
 
                 _cachedColliderId = colliderId;
                 _cachedWhitelistGen = whitelistGen;
                 _cachedOpenWorld = isOpenWorld;
                 _cachedNview = nview;
+                _cachedCustomProxy = null;
 
                 int prefabHash = nview.GetZDO().GetPrefab();
                 bool resolved = PropWhitelist.TryGetStaticEntry(prefabHash, out entry);
@@ -400,7 +569,37 @@ namespace ValheimPropHunt.Disguise
             out PropWhitelistEntry entry,
             out string displayName)
         {
-            return TrySamplePropUnderCrosshair(local, out _, out _, out entry, out displayName);
+            return TryGetLookedAtWhitelistedProp(local, out entry, out displayName, out _);
+        }
+
+        public static bool TryGetLookedAtWhitelistedProp(
+            Player local,
+            out PropWhitelistEntry entry,
+            out string displayName,
+            out GameObject targetRoot)
+        {
+            targetRoot = null;
+            if (!TrySamplePropUnderCrosshairInternal(
+                    local,
+                    out ZNetView nview,
+                    out SkyArenaManager.CustomArenaPropProxy proxy,
+                    out _,
+                    out entry,
+                    out displayName))
+            {
+                return false;
+            }
+
+            if (nview != null)
+            {
+                targetRoot = nview.gameObject;
+            }
+            else if (proxy != null)
+            {
+                targetRoot = proxy.gameObject;
+            }
+
+            return true;
         }
 
         public static bool TrySampleAndDisguiseLocalPlayer()
@@ -460,12 +659,13 @@ namespace ValheimPropHunt.Disguise
                 return false;
             }
 
-            if (!TrySamplePropUnderCrosshair(
+            if (!TrySamplePropUnderCrosshairInternal(
                     local,
                     out ZNetView targetNview,
+                    out SkyArenaManager.CustomArenaPropProxy customProxy,
                     out Collider targetCollider,
                     out PropWhitelistEntry entry,
-                    out _))
+                    out string sampledDisplayName))
             {
                 if (TryRaycastNearestZNetView(local, out _, out _))
                 {
@@ -475,11 +675,11 @@ namespace ValheimPropHunt.Disguise
                 return false;
             }
 
-            ZDO targetZdo = targetNview.GetZDO();
-            int prefabHash = targetZdo.GetPrefab();
+            ZDO targetZdo = targetNview != null ? targetNview.GetZDO() : null;
+            int prefabHash = targetZdo != null ? targetZdo.GetPrefab() : entry.PrefabHash;
 
             int propFlags = 0;
-            Fireplace fp = targetNview.GetComponentInChildren<Fireplace>(true);
+            Fireplace fp = targetNview != null ? targetNview.GetComponentInChildren<Fireplace>(true) : null;
             if (fp != null && (fp.IsBurning() || fp.m_infiniteFuel))
             {
                 propFlags |= PropHuntState.PropFlagFireplaceBurning;
@@ -487,6 +687,7 @@ namespace ValheimPropHunt.Disguise
 
             bool canPossessTarget =
                 PropHuntConfig.EffectivePossessPropMode &&
+                targetNview != null &&
                 targetZdo != null &&
                 !targetZdo.m_uid.IsNone() &&
                 targetZdo.GetInt(PropHuntState.HashArenaTag, 0) != 0 &&
@@ -494,8 +695,10 @@ namespace ValheimPropHunt.Disguise
                 targetNview.GetComponentInParent<Player>() == null &&
                 targetNview.GetComponentInParent<Character>() == null &&
                 targetNview.GetComponentInParent<Door>() == null;
-            Vector3 targetPropWorldPos = targetNview.transform.position;
-            Transform targetPropTransform = targetNview.transform;
+            Transform targetPropTransform = targetNview != null
+                ? targetNview.transform
+                : (customProxy != null ? customProxy.transform : local.transform);
+            Vector3 targetPropWorldPos = targetPropTransform.position;
             ZDOID targetZdoId = targetZdo != null ? targetZdo.m_uid : ZDOID.None;
 
             GameObject previewHolder = PropCloneFactory.CreateVisualPropClone(prefabHash, local.transform, propFlags);
@@ -525,7 +728,9 @@ namespace ValheimPropHunt.Disguise
             }
 
             Hoverable hoverable = GetHoverable(targetNview, targetCollider);
-            string spoofText = hoverable != null ? SanitizeHoverName(hoverable.GetHoverName()) : string.Empty;
+            string spoofText = hoverable != null
+                ? SanitizeHoverName(hoverable.GetHoverName())
+                : (!string.IsNullOrEmpty(sampledDisplayName) ? sampledDisplayName : string.Empty);
             string toastName = !string.IsNullOrEmpty(spoofText) ? spoofText : FormatFallbackPrefabName(entry.PrefabName);
             float newMaxHp = PropWhitelist.GetMaxHp(entry.Tier);
 
@@ -534,7 +739,7 @@ namespace ValheimPropHunt.Disguise
             PropHuntState.SetHoverText(local, spoofText);
             PropHuntState.SetScaleHint(local, entry.ColliderHeightHint);
 
-            float propYaw = Mathf.Repeat(targetNview.transform.eulerAngles.y, 360f);
+            float propYaw = Mathf.Repeat(targetPropTransform.eulerAngles.y, 360f);
             PropHuntState.SetLockedYaw(local, propYaw);
             PropOrbitCameraPatches.SyncLocalLockedYaw(propYaw);
             local.transform.rotation = Quaternion.Euler(0f, propYaw, 0f);
@@ -542,6 +747,7 @@ namespace ValheimPropHunt.Disguise
             PropHuntState.SetPropFlags(local, propFlags);
             PropHuntState.SetDisguiseHash(local, prefabHash);
 
+            ClearReticlePropHighlight();
             DisguiseVisualController.ApplyPreparedDisguise(local, prefabHash, propFlags, previewHolder);
 
             if (canPossessTarget)
@@ -1060,6 +1266,8 @@ namespace ValheimPropHunt.Disguise
             _cachedEntry = default;
             _cachedDisplayName = string.Empty;
             _cachedNview = null;
+            _cachedCustomProxy = null;
+            ClearReticlePropHighlight();
         }
 
         private static void ApplyDisguiseHealth(Player player, float newMaxHp)

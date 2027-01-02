@@ -521,6 +521,146 @@ namespace ValheimPropHunt.Tests
             }
         }
 
+        [Fact]
+        public void Round11VanillaAssetsInteractionsVillagerParityAndSmartAiTests()
+        {
+            // 1. Catalog pins preserved + BiomeAndFeastHallVanillaProps populated + wall/ceiling prefabs blocked
+            Assert.Equal(45, PropCatalog.DefaultProps.Count);
+            Assert.Equal(14, PropCatalog.NaturalOpenWorldProps.Count);
+            Assert.True(PropCatalog.BiomeAndFeastHallVanillaProps.Count >= 30, "Expected >= 30 authentic Valheim 1.0 biome/feast-hall vanilla props.");
+
+            string[] requiredVanillaAssets =
+            {
+                "piece_throne01", "piece_throne02", "armor_stand", "piece_cauldron", "piece_cookingstation",
+                "rug_deer", "rug_wolf", "rug_lox", "treasure_chest_stone", "piece_jackoturnip",
+                "Beech_small2", "Birch1", "Bush01", "Bush02_en", "Pickable_Flint", "Beech_log", "Birch_log",
+                "dvergrprops_crate", "dvergrprops_barrel", "dvergrprops_stool", "dvergrprops_chair",
+                "dvergrprops_table", "dvergrprops_lantern_standing", "piece_blackmarble_bench",
+                "piece_blackmarble_throne", "piece_wisplight", "piece_magetable",
+                "goblin_totemholder", "goblin_bed", "piece_pot1", "piece_pot2", "piece_pot3"
+            };
+            foreach (string asset in requiredVanillaAssets)
+            {
+                Assert.Contains(PropCatalog.BiomeAndFeastHallVanillaProps, p =>
+                    string.Equals(p.PrefabName, asset, StringComparison.Ordinal));
+            }
+
+            Assert.False(PropCatalog.IsSafeDynamicVillagePropNameAndBounds("piece_banner01", 2.0f, 0.15f, false, false));
+            Assert.False(PropCatalog.IsSafeDynamicVillagePropNameAndBounds("piece_walltorch", 0.9f, 0.25f, false, false));
+            Assert.False(PropCatalog.IsSafeDynamicVillagePropNameAndBounds("piece_brazierceiling01", 1.1f, 0.45f, false, false));
+            Assert.False(PropCatalog.IsSafeDynamicVillagePropNameAndBounds("Sign", 0.8f, 0.15f, false, false));
+
+            // Biome-specific open-world camp prop pools
+            string[] meadowsPool = GroundedArenaLocator.GetOpenWorldCampPropPrefabsForArena("OpenWorldMeadows", GroundedBiomeKind.Meadows);
+            string[] blackForestPool = GroundedArenaLocator.GetOpenWorldCampPropPrefabsForArena("OpenWorldBlackForest", GroundedBiomeKind.BlackForest);
+            string[] plainsPool = GroundedArenaLocator.GetOpenWorldCampPropPrefabsForArena("OpenWorldPlains", GroundedBiomeKind.Plains);
+            Assert.Contains("Cart", meadowsPool);
+            Assert.Contains("fermenter", meadowsPool);
+            Assert.Contains("BlueberryBush", blackForestPool);
+            Assert.Contains("smelter", blackForestPool);
+            Assert.Contains("goblin_totemholder", plainsPool);
+            Assert.Contains("CloudberryBush", plainsPool);
+
+            // 2. Static Mono.Cecil audit of compiled ValheimPropHunt.dll
+            using var modAssembly = LoadModAssembly();
+
+            // 2a. PropWhitelist merges BiomeAndFeastHallVanillaProps
+            TypeDefinition? whitelistType = modAssembly.MainModule.GetType("ValheimPropHunt.Config.PropWhitelist");
+            Assert.NotNull(whitelistType);
+            MethodDefinition? whitelistInit = whitelistType!.Methods.FirstOrDefault(m => m.Name == "Initialize" && m.HasBody);
+            Assert.NotNull(whitelistInit);
+            Assert.True(
+                ReferencesField(whitelistInit!, "PropCatalog", "BiomeAndFeastHallVanillaProps"),
+                "PropWhitelist.Initialize must merge PropCatalog.BiomeAndFeastHallVanillaProps.");
+
+            // 2b. DvergrWardBellInteractable allowed in InteractPatch.Prefix AND preserved in HoverSpoofPatches
+            TypeDefinition? orbitCamType = modAssembly.MainModule.GetType("ValheimPropHunt.Camera.PropOrbitCameraPatches");
+            Assert.NotNull(orbitCamType);
+            TypeDefinition? interactPatchType = orbitCamType!.NestedTypes.FirstOrDefault(t => t.Name == "InteractPatch");
+            Assert.NotNull(interactPatchType);
+            MethodDefinition? interactPrefix = interactPatchType!.Methods.FirstOrDefault(m => m.Name == "Prefix" && m.HasBody);
+            Assert.NotNull(interactPrefix);
+            bool allowsWardBell = interactPrefix!.Body.Instructions.Any(i =>
+                i.Operand is MethodReference mr &&
+                mr.Name == "GetComponentInParent" &&
+                mr is GenericInstanceMethod gim &&
+                gim.GenericArguments.Any(a => a.Name == "DvergrWardBellInteractable"));
+            Assert.True(allowsWardBell, "PropOrbitCameraPatches.InteractPatch.Prefix must allow DvergrWardBellInteractable.");
+
+            // 2c. 3D Reticle Prop Highlight & cleanup in PropSampler + HoverSpoofPatches
+            TypeDefinition? samplerType = modAssembly.MainModule.GetType("ValheimPropHunt.Disguise.PropSampler");
+            Assert.NotNull(samplerType);
+            MethodDefinition? updateHighlight = samplerType!.Methods.FirstOrDefault(m => m.Name == "UpdateReticlePropHighlight" && m.HasBody);
+            MethodDefinition? clearHighlight = samplerType.Methods.FirstOrDefault(m => m.Name == "ClearReticlePropHighlight" && m.HasBody);
+            MethodDefinition? resetCooldown = samplerType.Methods.FirstOrDefault(m => m.Name == "ResetCooldown" && m.HasBody);
+            Assert.NotNull(updateHighlight);
+            Assert.NotNull(clearHighlight);
+            Assert.NotNull(resetCooldown);
+            Assert.True(CallsMethod(updateHighlight!, "GUIManager", "IsHeadless"), "UpdateReticlePropHighlight must gate on GUIManager.IsHeadless().");
+            Assert.True(CallsMethod(resetCooldown!, "PropSampler", "ClearReticlePropHighlight"), "PropSampler.ResetCooldown must clear 3D reticle highlight.");
+
+            TypeDefinition? hoverSpoofType = modAssembly.MainModule.GetType("ValheimPropHunt.Stealth.HoverSpoofPatches");
+            Assert.NotNull(hoverSpoofType);
+            MethodDefinition? crosshairPostfix = hoverSpoofType!.Methods.FirstOrDefault(m => m.Name == "Hud_UpdateCrosshair_Postfix" && m.HasBody);
+            MethodDefinition? clearAllSpoofs = hoverSpoofType.Methods.FirstOrDefault(m => m.Name == "ClearAllSpoofProxies" && m.HasBody);
+            Assert.NotNull(crosshairPostfix);
+            Assert.NotNull(clearAllSpoofs);
+            Assert.True(CallsMethod(crosshairPostfix!, "PropSampler", "UpdateReticlePropHighlight"));
+            Assert.True(CallsMethod(crosshairPostfix!, "PropSampler", "ClearReticlePropHighlight"));
+            Assert.True(CallsMethod(clearAllSpoofs!, "PropSampler", "ClearReticlePropHighlight"));
+
+            // 2d. Guess Who footstep/breath suppression in StealthLeakPatches.ShouldSuppressWorldLeaks
+            TypeDefinition? stealthType = modAssembly.MainModule.GetType("ValheimPropHunt.Stealth.StealthLeakPatches");
+            Assert.NotNull(stealthType);
+            MethodDefinition? suppressLeaks = stealthType!.Methods.FirstOrDefault(m => m.Name == "ShouldSuppressWorldLeaks" && m.HasBody);
+            Assert.NotNull(suppressLeaks);
+            Assert.True(
+                CallsMethod(suppressLeaks!, "PropHuntState", "TryGetGuessWhoVariant"),
+                "StealthLeakPatches.ShouldSuppressWorldLeaks must suppress Guess Who Hider footsteps/breath.");
+
+            // 2e. Cape parity across Human Hiders (DisguiseVisualController), AI Hider Bots (PropHuntBotController), and Crowd NPCs (GuessWhoNpcController)
+            TypeDefinition? disguiseVisType = modAssembly.MainModule.GetType("ValheimPropHunt.Disguise.DisguiseVisualController");
+            TypeDefinition? botCtrlType = modAssembly.MainModule.GetType("ValheimPropHunt.Match.PropHuntBotController");
+            TypeDefinition? gwNpcType = modAssembly.MainModule.GetType("ValheimPropHunt.Match.GuessWhoNpcController");
+            Assert.NotNull(disguiseVisType);
+            Assert.NotNull(botCtrlType);
+            Assert.NotNull(gwNpcType);
+
+            MethodDefinition? applyGwHuman = disguiseVisType!.Methods.FirstOrDefault(m => m.Name == "ApplyGuessWhoVariantVisual" && m.HasBody);
+            MethodDefinition? createBotHider = botCtrlType!.Methods.FirstOrDefault(m => m.Name == "CreateClientHiderBotVisual" && m.HasBody);
+            MethodDefinition? syncGwNpc = gwNpcType!.Methods.FirstOrDefault(m => m.Name == "ApplyNpcSyncClient" && m.HasBody);
+            Assert.NotNull(applyGwHuman);
+            Assert.NotNull(createBotHider);
+            Assert.NotNull(syncGwNpc);
+            Assert.True(CallsMethod(applyGwHuman!, "GuessWhoNpcController", "ApplyGuessWhoNpcCapeOverride"), "Human Guess Who Hiders must use ApplyGuessWhoNpcCapeOverride for cape parity.");
+            Assert.True(CallsMethod(createBotHider!, "GuessWhoNpcController", "ApplyGuessWhoNpcCapeOverride"), "AI Guess Who Hider Bots must use ApplyGuessWhoNpcCapeOverride for cape parity.");
+            Assert.True(CallsMethod(syncGwNpc!, "GuessWhoNpcController", "ApplyGuessWhoNpcCapeOverride"), "Guess Who Crowd NPCs must use ApplyGuessWhoNpcCapeOverride for cape parity.");
+
+            // 2f. SpoofedPropHoverable attached to client AI Hider Bot prop visuals
+            MethodDefinition? attachBotHover = botCtrlType.Methods.FirstOrDefault(m => m.Name == "AttachBotPropHoverCollider" && m.HasBody);
+            Assert.NotNull(attachBotHover);
+            Assert.True(CallsMethod(createBotHider!, "PropHuntBotController", "AttachBotPropHoverCollider"));
+            bool attachesSpoofHover = attachBotHover!.Body.Instructions.Any(i =>
+                i.Operand is MethodReference mr &&
+                mr.Name == "AddComponent" &&
+                mr is GenericInstanceMethod gim &&
+                gim.GenericArguments.Any(a => a.Name == "SpoofedPropHoverable"));
+            Assert.True(attachesSpoofHover, "AI Hider Bot prop visuals must attach SpoofedPropHoverable.");
+
+            // 2g. Great Hall CustomArenaPropProxy implements all 3 Valheim 1.0 Hoverable methods
+            TypeDefinition? skyArenaType = modAssembly.MainModule.GetType("ValheimPropHunt.Arena.SkyArenaManager");
+            Assert.NotNull(skyArenaType);
+            TypeDefinition? customProxyType = skyArenaType!.NestedTypes.FirstOrDefault(t => t.Name == "CustomArenaPropProxy");
+            Assert.NotNull(customProxyType);
+            Assert.Contains(customProxyType!.Methods, m => m.Name == "GetHoverText");
+            Assert.Contains(customProxyType.Methods, m => m.Name == "GetHoverName");
+            Assert.Contains(customProxyType.Methods, m => m.Name == "GetHoverOffset");
+
+            MethodDefinition? mirageMatMethod = skyArenaType.Methods.FirstOrDefault(m => m.Name == "GetOrCreateMirageGhostMaterial" && m.HasBody);
+            Assert.NotNull(mirageMatMethod);
+            Assert.Contains("Particles/Standard Unlit", CollectStringLiterals(mirageMatMethod!));
+        }
+
         private static bool ReferencesField(MethodDefinition method, string declaringTypeName, string fieldName)
         {
             if (!method.HasBody)

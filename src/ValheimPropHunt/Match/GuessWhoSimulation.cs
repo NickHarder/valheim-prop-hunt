@@ -525,11 +525,12 @@ namespace ValheimPropHunt.Match
                     }
                 }
 
-                // 2. Turning phase before resuming Walk
+                // 2. Smooth turning-while-walking phase (>= 55% speed during < 75 deg turns instead of stopping dead)
                 if (npc.IsTurning)
                 {
                     npc.YawDeg = MoveTowardsAngle(npc.YawDeg, npc.DesiredYawDeg, TurnSpeedDegPerSec * safeDt);
-                    if (Math.Abs(DeltaAngle(npc.YawDeg, npc.DesiredYawDeg)) <= 4.0f)
+                    float absTurnDelta = Math.Abs(DeltaAngle(npc.YawDeg, npc.DesiredYawDeg));
+                    if (absTurnDelta <= 4.0f)
                     {
                         npc.YawDeg = npc.DesiredYawDeg;
                         npc.IsTurning = false;
@@ -544,8 +545,23 @@ namespace ValheimPropHunt.Match
                             npc.AnimState = GuessWhoNpcAnimState.Walk;
                         }
                     }
+                    else if (absTurnDelta < 75.0f)
+                    {
+                        float speedRatio = 0.55f + 0.45f * (1f - (absTurnDelta / 75.0f));
+                        float turnWalkSpeed = NormalStrollSpeed * speedRatio;
+                        double yawRad = npc.YawDeg * (Math.PI / 180.0);
+                        float stepX = npc.Position.X + (float)Math.Sin(yawRad) * turnWalkSpeed * safeDt;
+                        float stepZ = npc.Position.Z + (float)Math.Cos(yawRad) * turnWalkSpeed * safeDt;
+                        ClampInsideArenaBounds(ref stepX, ref stepZ);
+                        npc.Position = new GuessWhoVec3(stepX, npc.Position.Y, stepZ);
+                        npc.CurrentSpeed = turnWalkSpeed;
+                        npc.AnimState = GuessWhoNpcAnimState.Walk;
+                    }
+                    else
+                    {
+                        npc.CurrentSpeed = 0f;
+                    }
 
-                    npc.CurrentSpeed = 0f;
                     continue;
                 }
 
