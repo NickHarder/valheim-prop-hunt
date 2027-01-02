@@ -283,6 +283,10 @@ stone_pillar;Building;4;3;-4;0;0;0;1
 stone_pillar;Building;8;1;-4;0;0;0;1
 stone_pillar;Building;8;3;-4;0;0;0;1
 stone_arch;Building;-6;3;-4;0;0;0;1
+stone_pillar;Building;-2;1;-4;0;0;0;1
+stone_pillar;Building;-2;3;-4;0;0;0;1
+stone_pillar;Building;2;1;-4;0;0;0;1
+stone_pillar;Building;2;3;-4;0;0;0;1
 stone_arch;Building;0;3;-4;0;0;0;1
 stone_arch;Building;6;3;-4;0;0;0;1
 // Upper War-Room Gallery (North Wing, Y=3.0) & Symmetrical 3-Step Stone Stairs
@@ -324,6 +328,10 @@ stone_stair;Building;-7;2;5;0;-0.7071068;0;0.7071068
 stone_stair;Building;3;0;5;0;0.7071068;0;0.7071068
 stone_stair;Building;5;1;5;0;0.7071068;0;0.7071068
 stone_stair;Building;7;2;5;0;0.7071068;0;0.7071068
+stone_pillar;Building;-9;2;6.5;0;0;0;1
+stone_pillar;Building;-2;2;6.5;0;0;0;1
+stone_pillar;Building;2;2;6.5;0;0;0;1
+stone_pillar;Building;9;2;6.5;0;0;0;1
 stone_pillar;Building;-9;1;6.5;0;0;0;1
 stone_pillar;Building;-2;1;6.5;0;0;0;1
 stone_pillar;Building;2;1;6.5;0;0;0;1
@@ -377,6 +385,18 @@ bed;Furniture;-9.5;3;7.5;0;0.7071068;0;0.7071068
 piece_bed02;Furniture;9.5;3;7.5;0;-0.7071068;0;0.7071068
 piece_table_round;Furniture;-4.2;3;9.5;0;0;0;1
 piece_chair02;Furniture;-4.2;3;8.2;0;0;0;1
+// Mountain Keep Highland Citadel Vanilla Props
+piece_throne02;Furniture;0;3;10.2;0;1;0;0
+piece_throne01;Furniture;-4.4;3;10.2;0;1;0;0
+armor_stand;Furniture;-6.4;3;10.2;0;1;0;0
+armor_stand;Furniture;6.4;3;10.2;0;1;0;0
+piece_cauldron;Crafting;-2.2;0;1.4;0;0;0;1
+piece_cookingstation;Crafting;2.2;0;1.4;0;0;0;1
+rug_wolf;Furniture;0;3;8.6;0;0;0;1
+rug_deer;Furniture;-4.2;0;2.6;0;0.7071068;0;0.7071068
+treasure_chest_stone;Furniture;4.4;3;10.2;0;1;0;0
+piece_pot2;Furniture;-8.8;0;5.2;0;0;0;1
+piece_pot3;Furniture;8.8;0;5.2;0;0;0;1
 // 18 Randomized Mutually Exclusive Prop Slots (0.5_a .. 0.5_r)
 piece_chest_barrel;Furniture;-3.5;0;-7.8;0;0;0;1;;1;1;1;0.5_a;a
 piece_chest_wood;Furniture;-3.5;0;-7.8;0;0.7071068;0;0.7071068;;1;1;1;0.5_a;a

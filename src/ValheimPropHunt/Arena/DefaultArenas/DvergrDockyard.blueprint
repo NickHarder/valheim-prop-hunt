@@ -374,12 +374,20 @@ blackmarble_column_2;Building;11.5;0;10.5;0;0;0;1
 blackmarble_column_2;Building;11.5;2;10.5;0;0;0;1
 blackmarble_column_2;Building;11.5;4;10.5;0;0;0;1
 blackmarble_column_2;Building;11.5;6;10.5;0;0;0;1
-blackmarble_2x2x1;Building;-6;1;-2;0;0;0;1
-blackmarble_2x2x1;Building;-4;1;-2;0;0;0;1
-blackmarble_2x2x1;Building;-2;1;-2;0;0;0;1
+blackmarble_2x2x1;Building;-6;0.5;-2;0;0;0;1
+blackmarble_2x2x1;Building;-4;0.5;-2;0;0;0;1
+blackmarble_2x2x1;Building;-2;0.5;-2;0;0;0;1
+blackmarble_column_2;Building;-2;0;-2;0;0;0;1
+blackmarble_column_2;Building;-2;2;-2;0;0;0;1
+blackmarble_column_2;Building;2;0;-2;0;0;0;1
+blackmarble_column_2;Building;2;2;-2;0;0;0;1
 blackmarble_arch;Building;0;3;-2;0;0;0;1
 iron_grate;Building;-2;1;0;0;0.7071068;0;0.7071068
-blackmarble_2x2x1;Building;-2;1;2;0;0.7071068;0;0.7071068
+blackmarble_2x2x1;Building;-2;0.5;2;0;0.7071068;0;0.7071068
+blackmarble_column_2;Building;-2;0;3;0;0;0;1
+blackmarble_column_2;Building;-2;2;3;0;0;0;1
+blackmarble_column_2;Building;-2;0;7;0;0;0;1
+blackmarble_column_2;Building;-2;2;7;0;0;0;1
 blackmarble_arch;Building;-2;3;5;0;0.7071068;0;0.7071068
 iron_grate;Building;4;1;-4;0;0;0;1
 // Dual-Stair Catwalks (North & East, Y=3.0) & 3-Step Black Marble Stairs
@@ -425,6 +433,9 @@ blackmarble_stair;Building;-7;2;7;0;-0.7071068;0;0.7071068
 blackmarble_stair;Building;8;0;-6;0;0;0;1
 blackmarble_stair;Building;8;1;-4;0;0;0;1
 blackmarble_stair;Building;8;2;-2;0;0;0;1
+blackmarble_column_2;Building;-10;0;8;0;0;0;1
+blackmarble_column_2;Building;-2;0;8;0;0;0;1
+blackmarble_column_2;Building;6;0;8;0;0;0;1
 blackmarble_column_2;Building;-10;1;8;0;0;0;1
 blackmarble_column_2;Building;-2;1;8;0;0;0;1
 blackmarble_column_2;Building;6;1;8;0;0;0;1
@@ -476,6 +487,20 @@ piece_chest_private;Furniture;11;3;6.2;0;-0.7071068;0;0.7071068
 bed;Furniture;-8.5;3;10.2;0;1;0;0
 piece_bed02;Furniture;6.5;3;10.2;0;1;0;0
 piece_brazierfloor01;Furniture;10.8;3;-2.2;0;0;0;1
+// Dvergr Dockyard Biome Vanilla Props
+dvergrprops_crate;Furniture;-8.6;0;-4.2;0;0;0;1
+dvergrprops_barrel;Furniture;-7.4;0;-4.2;0;0.3826834;0;0.9238795
+dvergrprops_table;Furniture;4.2;0;5.4;0;0;0;1
+dvergrprops_chair;Furniture;2.8;0;5.4;0;0.7071068;0;0.7071068
+dvergrprops_stool;Furniture;5.6;0;5.4;0;0;0;1
+dvergrprops_lantern_standing;Furniture;-0.6;0;4.2;0;0;0;1
+dvergrprops_lantern_standing;Furniture;7.4;3;9.6;0;0;0;1
+piece_blackmarble_bench;Furniture;-6.2;3;10.2;0;1;0;0
+piece_blackmarble_table;Furniture;0.4;3;10.2;0;1;0;0
+piece_wisplight;Furniture;3.8;0;-7.4;0;0;0;1
+piece_pot1;Furniture;-9.4;0;5.2;0;0;0;1
+piece_pot3;Furniture;10.8;3;1.4;0;0;0;1
+rug_deer;Furniture;3.5;0;1.8;0;0;0;1
 // 18 Randomized Mutually Exclusive Prop Slots (0.5_a .. 0.5_r)
 piece_chest_barrel;Furniture;-4.5;0;-9.5;0;0;0;1;;1;1;1;0.5_a;a
 piece_chest_wood;Furniture;-4.5;0;-9.5;0;0.7071068;0;0.7071068;;1;1;1;0.5_a;a

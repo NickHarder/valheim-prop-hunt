@@ -1105,9 +1105,10 @@ namespace ValheimPropHunt.Disguise
             DisguiseVisualController.ApplyPreparedDisguise(local, prefabHash, propFlags, holder);
             _lastDisguiseTime = Time.unscaledTime;
 
+            string disguiseKeyLabel = PropHuntConfig.FormatConfigKey(PropHuntConfig.DisguiseKey, KeyCode.G);
             local.Message(
                 MessageHud.MessageType.TopLeft,
-                "Auto-disguised! Aim at any prop and press [G] to swap.",
+                $"Auto-disguised! Aim at any prop and press [{disguiseKeyLabel}] to swap.",
                 0,
                 null,
                 false);

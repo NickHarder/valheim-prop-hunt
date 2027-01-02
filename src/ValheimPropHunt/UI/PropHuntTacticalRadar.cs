@@ -497,6 +497,7 @@ namespace ValheimPropHunt.UI
                 _radarTex = new Texture2D(RadarTextureSize, RadarTextureSize, TextureFormat.RGBA32, false)
                 {
                     name = "PropHuntTacticalRadarTex",
+                    hideFlags = HideFlags.HideAndDontSave,
                     filterMode = FilterMode.Bilinear,
                     wrapMode = TextureWrapMode.Clamp
                 };
@@ -509,11 +510,16 @@ namespace ValheimPropHunt.UI
                     _originalSmallMapTex = smallMapImage.texture;
                 }
 
-                _originalSmallMapMat = smallMapImage.material;
+                _originalSmallMapMat = smallMapImage.material != smallMapImage.defaultMaterial
+                    ? smallMapImage.material
+                    : null;
                 _originalSmallMapUvRect = smallMapImage.uvRect;
 
                 smallMapImage.texture = _radarTex;
-                smallMapImage.material = null;
+                if (smallMapImage.material != smallMapImage.defaultMaterial)
+                {
+                    smallMapImage.material = null;
+                }
                 smallMapImage.uvRect = FullUvRect;
                 SuppressVanillaMinimapOverlays(Minimap.instance, smallMapImage);
                 _isSwapped = true;
@@ -532,7 +538,7 @@ namespace ValheimPropHunt.UI
                     smallMapImage.texture = _radarTex;
                 }
 
-                if (smallMapImage.material != null)
+                if (smallMapImage.material != smallMapImage.defaultMaterial)
                 {
                     smallMapImage.material = null;
                 }
@@ -1343,7 +1349,10 @@ namespace ValheimPropHunt.UI
                     __instance.m_mapImageSmall != null &&
                     __instance.m_mapImageSmall.texture == _radarTex)
                 {
-                    __instance.m_mapImageSmall.material = null;
+                    if (__instance.m_mapImageSmall.material != __instance.m_mapImageSmall.defaultMaterial)
+                    {
+                        __instance.m_mapImageSmall.material = null;
+                    }
                     __instance.m_mapImageSmall.uvRect = FullUvRect;
                     SuppressVanillaMinimapOverlays(__instance, __instance.m_mapImageSmall);
                 }

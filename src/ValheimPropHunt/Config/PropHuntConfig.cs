@@ -2762,5 +2762,73 @@ namespace ValheimPropHunt.Config
             PropHuntState.AutoChainRounds = EffectiveAutoChainRounds;
             PropHuntBalanceConfig.SetMaxHiderSpeedMultiplierInMemory(EffectiveMaxHiderSpeedMultiplier);
         }
+
+        public static string FormatKeyCode(KeyCode key)
+        {
+            switch (key)
+            {
+                case KeyCode.None: return "None";
+                case KeyCode.Semicolon: return ";";
+                case KeyCode.Quote: return "'";
+                case KeyCode.BackQuote: return "`";
+                case KeyCode.Comma: return ",";
+                case KeyCode.Period: return ".";
+                case KeyCode.Slash: return "/";
+                case KeyCode.Backslash: return "\\";
+                case KeyCode.Minus: return "-";
+                case KeyCode.Equals: return "=";
+                case KeyCode.LeftBracket: return "[";
+                case KeyCode.RightBracket: return "]";
+                case KeyCode.Alpha0: return "0";
+                case KeyCode.Alpha1: return "1";
+                case KeyCode.Alpha2: return "2";
+                case KeyCode.Alpha3: return "3";
+                case KeyCode.Alpha4: return "4";
+                case KeyCode.Alpha5: return "5";
+                case KeyCode.Alpha6: return "6";
+                case KeyCode.Alpha7: return "7";
+                case KeyCode.Alpha8: return "8";
+                case KeyCode.Alpha9: return "9";
+                case KeyCode.Keypad0: return "Num0";
+                case KeyCode.Keypad1: return "Num1";
+                case KeyCode.Keypad2: return "Num2";
+                case KeyCode.Keypad3: return "Num3";
+                case KeyCode.Keypad4: return "Num4";
+                case KeyCode.Keypad5: return "Num5";
+                case KeyCode.Keypad6: return "Num6";
+                case KeyCode.Keypad7: return "Num7";
+                case KeyCode.Keypad8: return "Num8";
+                case KeyCode.Keypad9: return "Num9";
+                case KeyCode.LeftControl: return "LCtrl";
+                case KeyCode.RightControl: return "RCtrl";
+                case KeyCode.LeftShift: return "LShift";
+                case KeyCode.RightShift: return "RShift";
+                case KeyCode.LeftAlt: return "LAlt";
+                case KeyCode.RightAlt: return "RAlt";
+                case KeyCode.LeftCommand: return "LCmd";
+                case KeyCode.RightCommand: return "RCmd";
+                case KeyCode.Return: return "Enter";
+                case KeyCode.Escape: return "Esc";
+                case KeyCode.Backspace: return "Bksp";
+                case KeyCode.Delete: return "Del";
+                case KeyCode.Space: return "Space";
+                case KeyCode.Tab: return "Tab";
+                case KeyCode.UpArrow: return "Up";
+                case KeyCode.DownArrow: return "Down";
+                case KeyCode.LeftArrow: return "Left";
+                case KeyCode.RightArrow: return "Right";
+                case KeyCode.Mouse0: return "LMB";
+                case KeyCode.Mouse1: return "RMB";
+                case KeyCode.Mouse2: return "MMB";
+                case KeyCode.Mouse3: return "MB4";
+                case KeyCode.Mouse4: return "MB5";
+                default: return key.ToString();
+            }
+        }
+
+        public static string FormatConfigKey(ConfigEntry<KeyCode> entry, KeyCode fallback)
+        {
+            return FormatKeyCode(entry != null ? entry.Value : fallback);
+        }
     }
 }

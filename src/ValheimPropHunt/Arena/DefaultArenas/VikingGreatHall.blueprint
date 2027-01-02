@@ -1312,8 +1312,8 @@ piece_chair;Furniture;5.2;3;9;0;1;0;0;;1;1;1;0.5_gh_14;gh_14
 piece_chair02;Furniture;5.2;3;9;0;0.7071068;0;0.7071068;;1;1;1;0.5_gh_14;gh_14
 piece_table;Furniture;-5.2;3;-9;0;0;0;1;;1;1;1;0.5_gh_15;gh_15
 piece_cartographytable;Furniture;-5.2;3;-9;0;0;0;1;;1;1;1;0.5_gh_15;gh_15
-piece_chair03;Furniture;13;3;-2.5;0;-0.7071068;0;0.7071068;;1;1;1;0.5_gh_16;gh_16
-piece_brazierfloor01;Furniture;13;3;-2.5;0;0;0;1;;1;1;1;0.5_gh_16;gh_16
+piece_chair03;Furniture;13;3;-6.5;0;-0.7071068;0;0.7071068;;1;1;1;0.5_gh_16;gh_16
+piece_brazierfloor01;Furniture;13;3;-6.5;0;0;0;1;;1;1;1;0.5_gh_16;gh_16
 bed;Furniture;8.2;3;9.2;0;1;0;0;;1;1;1;0.5_gh_17;gh_17
 piece_bed02;Furniture;8.2;3;9.2;0;1;0;0;;1;1;1;0.5_gh_17;gh_17
 piece_workbench_ext2;Crafting;12.6;0;-2.2;0;-0.7071068;0;0.7071068;;1;1;1;0.5_gh_18;gh_18

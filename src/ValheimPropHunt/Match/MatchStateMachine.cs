@@ -491,6 +491,7 @@ namespace ValheimPropHunt.Match
             GuessWhoNpcController.DestroyMaterials();
             PropHuntBotController.ClearAll();
             PropHuntBotController.DestroyMaterials();
+            DisguiseVisualController.DestroyMaterials();
             SkyArenaManager.ClearOdinStormRingVisual();
             SkyArenaManager.ClearWisplightShroudVisual();
             SkyArenaManager.ClearOdinRavenVisuals();
@@ -2840,7 +2841,8 @@ namespace ValheimPropHunt.Match
 
         private static void ShowNoActiveDecoyMirageToast()
         {
-            PropHuntHud.ShowCenterNotification("Drop a Decoy Clone [X] first to Mirage Swap!");
+            string decoyKeyLabel = PropHuntConfig.FormatConfigKey(PropHuntConfig.DecoyDropKey, KeyCode.X);
+            PropHuntHud.ShowCenterNotification($"Drop a Decoy Clone [{decoyKeyLabel}] first to Mirage Swap!");
         }
 
         private static void HandleLocalRequestMirageSwap()
@@ -4957,9 +4959,10 @@ namespace ValheimPropHunt.Match
 
                 if (_soloBotMatchActive)
                 {
+                    string tauntKeyLabel = PropHuntConfig.FormatConfigKey(PropHuntConfig.TauntKey, KeyCode.T);
                     string soloToast = targetBotCount == 1
-                        ? "Solo Match: 1 AI Seeker Bot unleashed! Press [T] to taunt and bait it."
-                        : $"Solo Match: {targetBotCount} AI Seeker Bots unleashed! Press [T] to taunt and bait them.";
+                        ? $"Solo Match: 1 AI Seeker Bot unleashed! Press [{tauntKeyLabel}] to taunt and bait it."
+                        : $"Solo Match: {targetBotCount} AI Seeker Bots unleashed! Press [{tauntKeyLabel}] to taunt and bait them.";
                     BroadcastKillFeed(soloToast, showCenterBanner: true);
                 }
             }
@@ -8158,9 +8161,10 @@ namespace ValheimPropHunt.Match
                         if (!_notifiedLateJoinThisRound)
                         {
                             _notifiedLateJoinThisRound = true;
+                            string menuKeyLabel = PropHuntConfig.FormatConfigKey(PropHuntConfig.MenuKey, KeyCode.F4);
                             local.Message(
                                 MessageHud.MessageType.TopLeft,
-                                "[PropHunt] Round in progress — press [F4] or type /ph spectate to watch!",
+                                $"[PropHunt] Round in progress — press [{menuKeyLabel}] or type /ph spectate to watch!",
                                 0,
                                 null,
                                 false);
@@ -8214,9 +8218,12 @@ namespace ValheimPropHunt.Match
                             local.SetMaxHealth(hp);
                             local.SetHealth(hp);
                             local.m_stamina = local.GetMaxStamina();
+                            string disguiseKeyLabel = PropHuntConfig.FormatConfigKey(PropHuntConfig.DisguiseKey, KeyCode.G);
+                            string lockKeyLabel = PropHuntConfig.FormatConfigKey(PropHuntConfig.LockPositionKey, KeyCode.F);
+                            string tauntKeyLabel = PropHuntConfig.FormatConfigKey(PropHuntConfig.TauntKey, KeyCode.T);
                             string msg = nextMode == MatchMode.PracticeHider
-                                ? "HIDER PRACTICE! Press [G] on props to disguise, [F] to lock, [T] to taunt!"
-                                : "You are a HIDER! Aim at a prop and press [G] to disguise!";
+                                ? $"HIDER PRACTICE! Press [{disguiseKeyLabel}] on props to disguise, [{lockKeyLabel}] to lock, [{tauntKeyLabel}] to taunt!"
+                                : $"You are a HIDER! Aim at a prop and press [{disguiseKeyLabel}] to disguise!";
                             PropHuntHud.ShowCenterNotification(msg);
                         }
                         else
@@ -8235,9 +8242,10 @@ namespace ValheimPropHunt.Match
                         if (!_notifiedLateJoinThisRound)
                         {
                             _notifiedLateJoinThisRound = true;
+                            string menuKeyLabel = PropHuntConfig.FormatConfigKey(PropHuntConfig.MenuKey, KeyCode.F4);
                             local.Message(
                                 MessageHud.MessageType.TopLeft,
-                                "[PropHunt] Round in progress — press [F4] or type /ph spectate to watch!",
+                                $"[PropHunt] Round in progress — press [{menuKeyLabel}] or type /ph spectate to watch!",
                                 0,
                                 null,
                                 false);
@@ -8300,7 +8308,7 @@ namespace ValheimPropHunt.Match
                                                     : nextMode == MatchMode.WispHunt
                                                         ? "WISPLIGHT HUNT! Hide in the shroud — watch out for approaching Wisplights!"
                                                         : nextMode == MatchMode.GuessWho
-                                                            ? "GUESS WHO! Blend into the crowd — [G] Body-Swap with NPCs, [E] complete glowing tasks!"
+                                                            ? $"GUESS WHO! Blend into the crowd — [{PropHuntConfig.FormatConfigKey(PropHuntConfig.DisguiseKey, KeyCode.G)}] Body-Swap with NPCs, [{PropHuntHud.GetUseKeyLabel()}] complete glowing tasks!"
                                                             : "Seekers released! Stay hidden!";
                             PropHuntHud.ShowCenterNotification(msg);
                         }

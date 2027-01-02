@@ -42,17 +42,28 @@ namespace ValheimPropHunt.Stealth
         public string GetHoverText()
         {
             Player target = TargetPlayer;
+            string raw;
             if (target == null)
             {
-                return SanitizeSpoofedHoverText(StaticSpoofText);
+                raw = SanitizeSpoofedHoverText(StaticSpoofText);
+            }
+            else if (!PropHuntState.IsDisguised(target))
+            {
+                return string.Empty;
+            }
+            else
+            {
+                raw = SanitizeSpoofedHoverText(PropHuntState.GetHoverText(target));
             }
 
-            if (!PropHuntState.IsDisguised(target))
+            if (string.IsNullOrEmpty(raw))
             {
                 return string.Empty;
             }
 
-            return SanitizeSpoofedHoverText(PropHuntState.GetHoverText(target));
+            return raw.IndexOf("$KEY_Use", StringComparison.Ordinal) >= 0
+                ? (Localization.instance != null ? Localization.instance.Localize(raw) : raw.Replace("$KEY_Use", "E"))
+                : raw;
         }
 
         internal static string SanitizeSpoofedHoverText(string raw)
@@ -121,9 +132,37 @@ namespace ValheimPropHunt.Stealth
         private static readonly List<SpoofedPropHoverable> s_trackedProxies =
             new List<SpoofedPropHoverable>();
 
-        private static readonly Dictionary<(int, KeyCode, bool), string> s_promptLineCache =
-            new Dictionary<(int, KeyCode, bool), string>(64);
+        private static readonly Dictionary<(int, string, KeyCode, bool), string> s_promptLineCache =
+            new Dictionary<(int, string, KeyCode, bool), string>(64);
         private static int s_promptCacheWhitelistGen = -1;
+
+        internal static void ClearPromptLineCacheForTests()
+        {
+            s_promptLineCache.Clear();
+            s_promptCacheWhitelistGen = -1;
+        }
+
+        internal static string GetOrBuildPromptLine(
+            int promptPrefabHash,
+            string promptDisplayName,
+            PropSizeTier tier,
+            float maxHp,
+            KeyCode disguiseKey,
+            bool possessMode)
+        {
+            string safeDisplayName = promptDisplayName ?? string.Empty;
+            var cacheKey = (promptPrefabHash, safeDisplayName, disguiseKey, possessMode);
+            if (!s_promptLineCache.TryGetValue(cacheKey, out string promptLine))
+            {
+                string keyName = PropHuntConfig.FormatKeyCode(disguiseKey);
+                string verb = possessMode ? "Possess" : "Copy";
+                promptLine =
+                    $"<color=#7CFC00>[{keyName}] {verb} {safeDisplayName} ({tier} • {maxHp:0} HP)</color>";
+                s_promptLineCache[cacheKey] = promptLine;
+            }
+
+            return promptLine;
+        }
 
         // Zero-alloc steady-state cache for Hud.UpdateCrosshair_Postfix
         private static GameObject s_lastHoverObj;
@@ -409,15 +448,13 @@ namespace ValheimPropHunt.Stealth
                         s_promptCacheWhitelistGen = whitelistGen;
                     }
 
-                    var cacheKey = (promptPrefabHash, disguiseKey, possessMode);
-                    if (!s_promptLineCache.TryGetValue(cacheKey, out string promptLine))
-                    {
-                        string keyName = disguiseKey.ToString();
-                        string verb = possessMode ? "Possess" : "Copy";
-                        promptLine =
-                            $"<color=#7CFC00>[{keyName}] {verb} {promptDisplayName} ({entry.Tier} • {PropWhitelist.GetMaxHp(entry.Tier):0} HP)</color>";
-                        s_promptLineCache[cacheKey] = promptLine;
-                    }
+                    string promptLine = GetOrBuildPromptLine(
+                        promptPrefabHash,
+                        promptDisplayName,
+                        entry.Tier,
+                        PropWhitelist.GetMaxHp(entry.Tier),
+                        disguiseKey,
+                        possessMode);
 
                     s_lastFinalText = string.IsNullOrEmpty(baseText)
                         ? promptLine

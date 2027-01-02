@@ -108,6 +108,10 @@ namespace ValheimPropHunt.UI
         private static RectTransform _worldPromptRect;
         private static Text _worldPromptText;
         private static string _lastWorldPromptText = string.Empty;
+        private static int _lastWorldPromptKind;
+        private static int _lastWorldPromptArgA;
+        private static int _lastWorldPromptArgB;
+        private static string _lastWorldPromptKeyLabel = string.Empty;
         private static readonly StringBuilder WorldPromptSb = new StringBuilder(96);
         private static GameObject _abilityStripObj;
         private static RectTransform _abilityStripRect;
@@ -537,7 +541,7 @@ namespace ValheimPropHunt.UI
                     BlindfoldSb.Append("SEEKERS BLINDFOLDED\nSEEKERS RELEASE IN ");
                     AppendFormattedTime(BlindfoldSb, wholeSec);
                     BlindfoldSb.Append("\n\n");
-                    BlindfoldSb.Append(PropCatalog.FormatRoleObjectiveCue(mode, isSeeker: true));
+                    BlindfoldSb.Append(FormatRoleObjectiveCueForHud(mode, isSeeker: true));
                     BlindfoldSb.Append("\n\nPress [1-4] to swap Weapon Kit: ");
                     BlindfoldSb.Append(kitStats.DisplayName);
                     BlindfoldSb.Append(" (");
@@ -895,7 +899,9 @@ namespace ValheimPropHunt.UI
                             {
                                 ControlsHintSb.Append('[');
                                 ControlsHintSb.Append(disguiseStr);
-                                ControlsHintSb.Append("] Body-Swap  [E] Rune Task");
+                                ControlsHintSb.Append("] Body-Swap  [");
+                                ControlsHintSb.Append(GetUseKeyLabel());
+                                ControlsHintSb.Append("] Rune Task");
                             }
                             else if (mode == MatchMode.PropRoulette && phase == PropHuntPhase.ActiveHunt)
                             {
@@ -1725,11 +1731,18 @@ namespace ValheimPropHunt.UI
 
             bool beehiveActive = _beehiveVignetteObj != null && _beehiveVignetteObj.activeSelf;
             bool statusPillVisible = _statusPillObj != null && _statusPillObj.activeSelf;
+            // De-duplicate Guess Who top banners: _statusPillObj already displays Tasks, Body-Swap READY,
+            // and the crowd-blend cue for Guess Who Hiders, so never stack a duplicate second Guess Who banner beneath it.
+            bool suppressDuplicateGuessWhoBanner =
+                mode == MatchMode.GuessWho &&
+                localRole == PlayerRole.Hider &&
+                statusPillVisible;
             // Never allow _statusPillObj ("Tasks: 0/8" / "Forsaken Surge") to suppress RoleObjectiveCueBanner
             // during PreHide or the first 14s of ActiveHunt! When both are visible, offset RoleObjectiveCueBanner cleanly below.
             bool inPriorityWindow = phase == PropHuntPhase.PreHide || Time.unscaledTime < _roleCueVisibleUntil;
             bool visible = !showBlindfold &&
                            !beehiveActive &&
+                           !suppressDuplicateGuessWhoBanner &&
                            inPriorityWindow;
 
             if (visible && _roleCueBannerRect != null)
@@ -1746,15 +1759,54 @@ namespace ValheimPropHunt.UI
             SetActiveSafe(_roleCueBannerObj, visible);
         }
 
+        internal static string GetUseKeyLabel()
+        {
+            if (Localization.instance != null)
+            {
+                string localized = Localization.instance.Localize("$KEY_Use");
+                if (!string.IsNullOrWhiteSpace(localized) &&
+                    localized.IndexOf("$KEY_Use", StringComparison.Ordinal) < 0)
+                {
+                    return localized;
+                }
+            }
+
+            return "E";
+        }
+
         internal static string FormatRoleObjectiveCueForHud(MatchMode mode, bool isSeeker)
         {
-            string cue = PropCatalog.FormatRoleObjectiveCue(mode, isSeeker);
+            string disguiseKey = PropHuntConfig.FormatConfigKey(PropHuntConfig.DisguiseKey, KeyCode.G);
+            string rotLeftKey = PropHuntConfig.FormatConfigKey(PropHuntConfig.RotateLeftKey, KeyCode.Q);
+            string rotRightKey = PropHuntConfig.FormatConfigKey(PropHuntConfig.RotateRightKey, KeyCode.E);
+            string lockKey = PropHuntConfig.FormatConfigKey(PropHuntConfig.LockPositionKey, KeyCode.F);
+            string tauntKey = PropHuntConfig.FormatConfigKey(PropHuntConfig.TauntKey, KeyCode.T);
+            string smokeKey = PropHuntConfig.FormatConfigKey(PropHuntConfig.SmokePuffKey, KeyCode.C);
+            string tackleKey = PropHuntConfig.FormatConfigKey(PropHuntConfig.TackleKey, KeyCode.K);
+            string reconKey = PropHuntConfig.FormatConfigKey(PropHuntConfig.ReconKey, KeyCode.R);
+            string useKey = GetUseKeyLabel();
+
+            string cue = PropCatalog.FormatRoleObjectiveCue(
+                mode,
+                isSeeker,
+                disguiseKey,
+                rotLeftKey,
+                rotRightKey,
+                lockKey,
+                tauntKey,
+                smokeKey,
+                tackleKey,
+                reconKey,
+                useKey);
             if (!isSeeker && !string.IsNullOrEmpty(cue))
             {
-                // Eliminate duplicate [E] keybind copy when [Q]/[E] rotates props (keep [G] as primary disguise key).
-                cue = cue.Replace("press [E]/[G] to disguise", "press [G] to disguise")
-                         .Replace("with [E]/[G]", "with [G]")
-                         .Replace("[E]/[G] disguise", "[G] disguise");
+                string disguisePress = string.Equals(disguiseKey, "G", StringComparison.Ordinal)
+                    ? "press [G] to disguise"
+                    : $"press [{disguiseKey}] to disguise";
+                // Eliminate duplicate [E] keybind copy when [Q]/[E] rotates props (keep primary disguise key).
+                cue = cue.Replace($"press [{useKey}]/[{disguiseKey}] to disguise", disguisePress)
+                         .Replace($"with [{useKey}]/[{disguiseKey}]", $"with [{disguiseKey}]")
+                         .Replace($"[{useKey}]/[{disguiseKey}] disguise", $"[{disguiseKey}] disguise");
 
                 // Strip redundant "HIDER PRACTICE — " prefix from Line 3 when Line 1 already displays HIDER PRACTICE.
                 if (cue.StartsWith("HIDER PRACTICE — ", StringComparison.Ordinal))
@@ -2384,6 +2436,11 @@ namespace ValheimPropHunt.UI
             _lastRoleCueRole = (PlayerRole)(-1);
             _lastRoleCueMode = (MatchMode)(-1);
             _roleCueVisibleUntil = 0f;
+            _lastWorldPromptKind = 0;
+            _lastWorldPromptArgA = 0;
+            _lastWorldPromptArgB = 0;
+            _lastWorldPromptKeyLabel = string.Empty;
+            _lastWorldPromptText = string.Empty;
 
             _lastTopBarPhase = (PropHuntPhase)(-1);
             _lastTopBarSec = -1;
@@ -2478,6 +2535,11 @@ namespace ValheimPropHunt.UI
             _lastRoleCueRole = (PlayerRole)(-1);
             _lastRoleCueMode = (MatchMode)(-1);
             _roleCueVisibleUntil = 0f;
+            _lastWorldPromptKind = 0;
+            _lastWorldPromptArgA = 0;
+            _lastWorldPromptArgB = 0;
+            _lastWorldPromptKeyLabel = string.Empty;
+            _lastWorldPromptText = string.Empty;
         }
 
         private static bool IsTextInputBlocking()
@@ -2841,6 +2903,10 @@ namespace ValheimPropHunt.UI
             _worldPromptRect = null;
             _worldPromptText = null;
             _lastWorldPromptText = string.Empty;
+            _lastWorldPromptKind = 0;
+            _lastWorldPromptArgA = 0;
+            _lastWorldPromptArgB = 0;
+            _lastWorldPromptKeyLabel = string.Empty;
             _abilityStripObj = null;
             _abilityStripRect = null;
             _lastAbilityStripSlotCount = -1;
@@ -3068,10 +3134,13 @@ namespace ValheimPropHunt.UI
                 return;
             }
 
-            bool hasPrompt = false;
+            int promptKind = 0;
+            int promptArgA = 0;
+            int promptArgB = 0;
+            string promptKeyLabel = string.Empty;
+            bool dockLowerCenter = false;
             Vector3 targetWorldPos = Vector3.zero;
             Color textColor = DefaultTopBarColor;
-            WorldPromptSb.Clear();
 
             Vector3 localPos = local.transform.position;
 
@@ -3083,29 +3152,27 @@ namespace ValheimPropHunt.UI
             {
                 int total = PropHuntState.LocalGuessWhoTasksTotal > 0 ? PropHuntState.LocalGuessWhoTasksTotal : 3;
                 int done = Mathf.Clamp(PropHuntState.LocalGuessWhoTasksCompleted, 0, total);
-                WorldPromptSb.Append("[E] Touch Rune (Tasks ");
-                WorldPromptSb.Append(done);
-                WorldPromptSb.Append('/');
-                WorldPromptSb.Append(total);
-                WorldPromptSb.Append(')');
+                promptKind = 1;
+                promptArgA = done;
+                promptArgB = total;
+                promptKeyLabel = GetUseKeyLabel();
                 targetWorldPos = beaconPos + Vector3.up * 1.95f;
                 textColor = StatusPillCyanColor;
-                hasPrompt = true;
             }
             // 2. Guess Who closest Body-Swap villager within 5.0m (local Hider ONLY)
+            // Dock cleanly above the lower ability bar so it NEVER overlaps Great Hall hearth flames in center frame.
             else if (mode == MatchMode.GuessWho &&
                      localRole == PlayerRole.Hider &&
                      PropHuntState.LocalGuessWhoSwapCooldownRemaining <= 0.05f &&
                      GuessWhoNpcController.TryGetLocalClosestSwapVillager(out Vector3 villagerPos, out _))
             {
                 KeyCode swapKey = PropHuntConfig.DisguiseKey != null ? PropHuntConfig.DisguiseKey.Value : KeyCode.G;
-                string swapKeyStr = GetCachedKeyLabel(ref _cachedDisguiseKey, ref _cachedDisguiseKeyLabel, swapKey);
-                WorldPromptSb.Append('[');
-                WorldPromptSb.Append(swapKeyStr);
-                WorldPromptSb.Append("] Body-Swap Villager");
+                promptKind = 2;
+                promptArgA = (int)swapKey;
+                promptKeyLabel = GetCachedKeyLabel(ref _cachedDisguiseKey, ref _cachedDisguiseKeyLabel, swapKey);
                 targetWorldPos = villagerPos + Vector3.up * 2.15f;
                 textColor = DefaultTopBarColor;
-                hasPrompt = true;
+                dockLowerCenter = true;
             }
             // 3. Dvergr Ward Bell within 3.8m (local Seeker in ActiveHunt)
             else if (phase == PropHuntPhase.ActiveHunt &&
@@ -3120,24 +3187,23 @@ namespace ValheimPropHunt.UI
                     float cd = PropHuntState.LocalWardBellCooldownRemaining;
                     if (cd > 0.1f)
                     {
-                        WorldPromptSb.Append("Ward Bell Recharging (");
-                        WorldPromptSb.Append(Mathf.CeilToInt(cd));
-                        WorldPromptSb.Append("s)");
+                        promptKind = 3;
+                        promptArgA = Mathf.CeilToInt(cd);
                         textColor = StatusPillAmberColor;
                     }
                     else
                     {
-                        WorldPromptSb.Append("[E] Ring Ward Bell");
+                        promptKind = 4;
+                        promptKeyLabel = GetUseKeyLabel();
                         textColor = DefaultTopBarColor;
                     }
 
                     targetWorldPos = bellPos + Vector3.up * 1.95f;
-                    hasPrompt = true;
                 }
             }
 
             // 4. Diegetic proximity labels for Bifrost Portals & Mead Fermenters (<= 4.5m)
-            if (!hasPrompt &&
+            if (promptKind == 0 &&
                 phase == PropHuntPhase.ActiveHunt &&
                 PropHuntConfig.EffectiveArenaPortalsAndMeadEnabled &&
                 (localRole == PlayerRole.Hider || localRole == PlayerRole.Seeker))
@@ -3163,62 +3229,120 @@ namespace ValheimPropHunt.UI
                         float cd = PropHuntState.LocalPortalCooldownRemaining;
                         if (cd > 0.5f)
                         {
-                            WorldPromptSb.Append("Bifrost Portal (CD ");
-                            WorldPromptSb.Append(Mathf.CeilToInt(cd));
-                            WorldPromptSb.Append("s)");
+                            promptKind = 5;
+                            promptArgA = Mathf.CeilToInt(cd);
                         }
                         else
                         {
-                            WorldPromptSb.Append("Bifrost Portal — Step in to Warp");
+                            promptKind = 6;
                         }
 
                         targetWorldPos = nearPortal + Vector3.up * 2.35f;
                         textColor = StatusPillCyanColor;
-                        hasPrompt = true;
                     }
                 }
 
-                if (!hasPrompt)
+                if (promptKind == 0)
                 {
                     IReadOnlyList<Vector3> fermenters = SkyArenaManager.GetClientFermenterPositions();
                     for (int i = 0; i < fermenters.Count; i++)
                     {
                         if ((fermenters[i] - localPos).sqrMagnitude <= gadgetDistSq)
                         {
-                            WorldPromptSb.Append("Mead Fermenter — Step close for Boost");
+                            promptKind = 7;
                             targetWorldPos = fermenters[i] + Vector3.up * 1.90f;
                             textColor = StatusPillAmberColor;
-                            hasPrompt = true;
                             break;
                         }
                     }
                 }
             }
 
-            if (!hasPrompt)
+            if (promptKind == 0)
             {
                 SetActiveSafe(_worldPromptObj, false);
                 return;
             }
 
-            Vector3 screenPt = cam.WorldToScreenPoint(targetWorldPos);
-            if (screenPt.z <= 0.1f)
+            if (dockLowerCenter)
             {
-                SetActiveSafe(_worldPromptObj, false);
-                return;
+                float dockX = Screen.width * 0.5f;
+                float dockY = Mathf.Clamp(Screen.height * 0.145f, 128f, 178f);
+                _worldPromptRect.position = new Vector3(dockX, dockY, 0f);
+            }
+            else
+            {
+                Vector3 screenPt = cam.WorldToScreenPoint(targetWorldPos);
+                if (screenPt.z <= 0.1f)
+                {
+                    SetActiveSafe(_worldPromptObj, false);
+                    return;
+                }
+
+                float marginX = 160f;
+                float marginY = 42f;
+                float clampedX = Mathf.Clamp(screenPt.x, marginX, Mathf.Max(marginX, Screen.width - marginX));
+                float clampedY = Mathf.Clamp(screenPt.y, marginY, Mathf.Max(marginY, Screen.height - marginY));
+                _worldPromptRect.position = new Vector3(clampedX, clampedY, 0f);
             }
 
-            float marginX = 160f;
-            float marginY = 42f;
-            float clampedX = Mathf.Clamp(screenPt.x, marginX, Mathf.Max(marginX, Screen.width - marginX));
-            float clampedY = Mathf.Clamp(screenPt.y, marginY, Mathf.Max(marginY, Screen.height - marginY));
-            _worldPromptRect.position = new Vector3(clampedX, clampedY, 0f);
-
-            string promptStr = WorldPromptSb.ToString();
-            if (!string.Equals(promptStr, _lastWorldPromptText, StringComparison.Ordinal))
+            // Dirty-check discrete prompt state BEFORE calling WorldPromptSb.ToString() (zero GC on unchanged frames)
+            if (promptKind != _lastWorldPromptKind ||
+                promptArgA != _lastWorldPromptArgA ||
+                promptArgB != _lastWorldPromptArgB ||
+                !string.Equals(promptKeyLabel, _lastWorldPromptKeyLabel, StringComparison.Ordinal))
             {
-                _lastWorldPromptText = promptStr;
-                _worldPromptText.text = promptStr;
+                _lastWorldPromptKind = promptKind;
+                _lastWorldPromptArgA = promptArgA;
+                _lastWorldPromptArgB = promptArgB;
+                _lastWorldPromptKeyLabel = promptKeyLabel;
+
+                WorldPromptSb.Clear();
+                switch (promptKind)
+                {
+                    case 1:
+                        WorldPromptSb.Append('[');
+                        WorldPromptSb.Append(promptKeyLabel);
+                        WorldPromptSb.Append("] Touch Rune (Tasks ");
+                        WorldPromptSb.Append(promptArgA);
+                        WorldPromptSb.Append('/');
+                        WorldPromptSb.Append(promptArgB);
+                        WorldPromptSb.Append(')');
+                        break;
+                    case 2:
+                        WorldPromptSb.Append('[');
+                        WorldPromptSb.Append(promptKeyLabel);
+                        WorldPromptSb.Append("] Body-Swap Villager");
+                        break;
+                    case 3:
+                        WorldPromptSb.Append("Ward Bell Recharging (");
+                        WorldPromptSb.Append(promptArgA);
+                        WorldPromptSb.Append("s)");
+                        break;
+                    case 4:
+                        WorldPromptSb.Append('[');
+                        WorldPromptSb.Append(promptKeyLabel);
+                        WorldPromptSb.Append("] Ring Ward Bell");
+                        break;
+                    case 5:
+                        WorldPromptSb.Append("Bifrost Portal (CD ");
+                        WorldPromptSb.Append(promptArgA);
+                        WorldPromptSb.Append("s)");
+                        break;
+                    case 6:
+                        WorldPromptSb.Append("Bifrost Portal — Step in to Warp");
+                        break;
+                    case 7:
+                        WorldPromptSb.Append("Mead Fermenter — Step close for Boost");
+                        break;
+                }
+
+                string promptStr = WorldPromptSb.ToString();
+                if (!string.Equals(promptStr, _lastWorldPromptText, StringComparison.Ordinal))
+                {
+                    _lastWorldPromptText = promptStr;
+                    _worldPromptText.text = promptStr;
+                }
             }
 
             if (_worldPromptText.color != textColor)
@@ -3416,7 +3540,7 @@ namespace ValheimPropHunt.UI
                     SetAbilityPill(
                         slot++,
                         PropHuntIconAtlas.KeyAbilityEchoRecon,
-                        "E",
+                        GetUseKeyLabel(),
                         "Rune",
                         nearBeacon ? "TOUCH!" : AbilityPillSb.ToString(),
                         nearBeacon ? 2 : 0);
@@ -3952,65 +4076,7 @@ namespace ValheimPropHunt.UI
 
         internal static string FormatKeyCode(KeyCode key)
         {
-            switch (key)
-            {
-                case KeyCode.None: return "None";
-                case KeyCode.Semicolon: return ";";
-                case KeyCode.Quote: return "'";
-                case KeyCode.BackQuote: return "`";
-                case KeyCode.Comma: return ",";
-                case KeyCode.Period: return ".";
-                case KeyCode.Slash: return "/";
-                case KeyCode.Backslash: return "\\";
-                case KeyCode.Minus: return "-";
-                case KeyCode.Equals: return "=";
-                case KeyCode.LeftBracket: return "[";
-                case KeyCode.RightBracket: return "]";
-                case KeyCode.Alpha0: return "0";
-                case KeyCode.Alpha1: return "1";
-                case KeyCode.Alpha2: return "2";
-                case KeyCode.Alpha3: return "3";
-                case KeyCode.Alpha4: return "4";
-                case KeyCode.Alpha5: return "5";
-                case KeyCode.Alpha6: return "6";
-                case KeyCode.Alpha7: return "7";
-                case KeyCode.Alpha8: return "8";
-                case KeyCode.Alpha9: return "9";
-                case KeyCode.Keypad0: return "Num0";
-                case KeyCode.Keypad1: return "Num1";
-                case KeyCode.Keypad2: return "Num2";
-                case KeyCode.Keypad3: return "Num3";
-                case KeyCode.Keypad4: return "Num4";
-                case KeyCode.Keypad5: return "Num5";
-                case KeyCode.Keypad6: return "Num6";
-                case KeyCode.Keypad7: return "Num7";
-                case KeyCode.Keypad8: return "Num8";
-                case KeyCode.Keypad9: return "Num9";
-                case KeyCode.LeftControl: return "LCtrl";
-                case KeyCode.RightControl: return "RCtrl";
-                case KeyCode.LeftShift: return "LShift";
-                case KeyCode.RightShift: return "RShift";
-                case KeyCode.LeftAlt: return "LAlt";
-                case KeyCode.RightAlt: return "RAlt";
-                case KeyCode.LeftCommand: return "LCmd";
-                case KeyCode.RightCommand: return "RCmd";
-                case KeyCode.Return: return "Enter";
-                case KeyCode.Escape: return "Esc";
-                case KeyCode.Backspace: return "Bksp";
-                case KeyCode.Delete: return "Del";
-                case KeyCode.Space: return "Space";
-                case KeyCode.Tab: return "Tab";
-                case KeyCode.UpArrow: return "Up";
-                case KeyCode.DownArrow: return "Down";
-                case KeyCode.LeftArrow: return "Left";
-                case KeyCode.RightArrow: return "Right";
-                case KeyCode.Mouse0: return "LMB";
-                case KeyCode.Mouse1: return "RMB";
-                case KeyCode.Mouse2: return "MMB";
-                case KeyCode.Mouse3: return "MB4";
-                case KeyCode.Mouse4: return "MB5";
-                default: return key.ToString();
-            }
+            return PropHuntConfig.FormatKeyCode(key);
         }
 
         private static string GetCachedKeyLabel(ref KeyCode cachedKey, ref string cachedLabel, KeyCode current)

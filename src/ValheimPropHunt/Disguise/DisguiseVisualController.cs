@@ -1555,7 +1555,11 @@ namespace ValheimPropHunt.Disguise
                 return null;
             }
 
-            var mat = new Material(shader);
+            var mat = new Material(shader)
+            {
+                name = "PH_WispSparkMat",
+                hideFlags = HideFlags.HideAndDontSave
+            };
             mat.color = new Color(0.45f, 0.94f, 1.0f, 0.95f);
             if (mat.HasProperty(ShaderPropEmissionColor))
             {
@@ -2285,10 +2289,35 @@ namespace ValheimPropHunt.Disguise
                 return null;
             }
 
-            var mat = new Material(shader);
+            var mat = new Material(shader)
+            {
+                name = "PH_FootprintMat",
+                hideFlags = HideFlags.HideAndDontSave
+            };
             mat.color = Color.white;
             _sharedFootprintMaterial = mat;
             return _sharedFootprintMaterial;
+        }
+
+        public static void DestroyMaterials()
+        {
+            if (_sharedWispSparkMaterial != null)
+            {
+                UnityEngine.Object.Destroy(_sharedWispSparkMaterial);
+                _sharedWispSparkMaterial = null;
+            }
+
+            if (_sharedFootprintMaterial != null)
+            {
+                UnityEngine.Object.Destroy(_sharedFootprintMaterial);
+                _sharedFootprintMaterial = null;
+            }
+
+            if (_sharedFootprintQuadMesh != null)
+            {
+                UnityEngine.Object.Destroy(_sharedFootprintQuadMesh);
+                _sharedFootprintQuadMesh = null;
+            }
         }
 
         private static DisguiseVisualState GetOrCreateState(Player player)

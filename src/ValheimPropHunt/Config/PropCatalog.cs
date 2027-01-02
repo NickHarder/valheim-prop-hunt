@@ -226,7 +226,7 @@ namespace ValheimPropHunt.Config
             new PropSeedDefinition("Beech_log", PropSizeTier.Large, 150f, 0.52f, 1.10f),
             new PropSeedDefinition("Birch_log", PropSizeTier.Large, 150f, 0.52f, 1.10f),
 
-            // Mistlands / Dvergr (10)
+            // Mistlands / Dvergr (11)
             new PropSeedDefinition("dvergrprops_crate", PropSizeTier.Small, 60f, 0.38f, 0.75f),
             new PropSeedDefinition("dvergrprops_barrel", PropSizeTier.Small, 60f, 0.36f, 0.85f),
             new PropSeedDefinition("dvergrprops_stool", PropSizeTier.Small, 60f, 0.30f, 0.55f),
@@ -234,6 +234,7 @@ namespace ValheimPropHunt.Config
             new PropSeedDefinition("dvergrprops_table", PropSizeTier.Medium, 100f, 0.48f, 0.95f),
             new PropSeedDefinition("dvergrprops_lantern_standing", PropSizeTier.Small, 60f, 0.30f, 1.15f),
             new PropSeedDefinition("piece_blackmarble_bench", PropSizeTier.Medium, 100f, 0.42f, 0.85f),
+            new PropSeedDefinition("piece_blackmarble_table", PropSizeTier.Medium, 100f, 0.48f, 0.95f),
             new PropSeedDefinition("piece_blackmarble_throne", PropSizeTier.Large, 150f, 0.50f, 1.45f),
             new PropSeedDefinition("piece_wisplight", PropSizeTier.Small, 60f, 0.30f, 0.85f),
             new PropSeedDefinition("piece_magetable", PropSizeTier.Large, 150f, 0.52f, 1.20f),
@@ -680,6 +681,12 @@ namespace ValheimPropHunt.Config
 
         public static string GetModeDescription(MatchMode mode)
         {
+            return GetModeDescription(mode, "G");
+        }
+
+        public static string GetModeDescription(MatchMode mode, string disguiseKeyLabel)
+        {
+            string swapKey = string.IsNullOrWhiteSpace(disguiseKeyLabel) ? "G" : disguiseKeyLabel;
             switch (mode)
             {
                 case MatchMode.Standard:
@@ -705,9 +712,80 @@ namespace ValheimPropHunt.Config
                 case MatchMode.WispHunt:
                     return "Thick Mistlands fog blankets the arena while Seekers carry glowing Dvergr Wisplights that part the shroud.";
                 case MatchMode.GuessWho:
-                    return "Blend into a crowd of 24–36 wandering Dvergr & Viking villagers, swap bodies with [G], and complete covert Rune-Touch tasks while Seekers hunt.";
+                    return $"Blend into a crowd of 24–36 wandering Dvergr & Viking villagers, swap bodies with [{swapKey}], and complete covert Rune-Touch tasks while Seekers hunt.";
                 default:
                     return "Prop Hunt match mode.";
+            }
+        }
+
+        /// <summary>
+        /// Pure-C# keycap label formatter for Unity <c>KeyCode</c> enum names (shared by tests &amp; UI).
+        /// </summary>
+        public static string FormatKeyLabelName(string rawKeyName)
+        {
+            if (string.IsNullOrWhiteSpace(rawKeyName))
+            {
+                return "None";
+            }
+
+            switch (rawKeyName)
+            {
+                case "None": return "None";
+                case "Semicolon": return ";";
+                case "Quote": return "'";
+                case "BackQuote": return "`";
+                case "Comma": return ",";
+                case "Period": return ".";
+                case "Slash": return "/";
+                case "Backslash": return "\\";
+                case "Minus": return "-";
+                case "Equals": return "=";
+                case "LeftBracket": return "[";
+                case "RightBracket": return "]";
+                case "Alpha0": return "0";
+                case "Alpha1": return "1";
+                case "Alpha2": return "2";
+                case "Alpha3": return "3";
+                case "Alpha4": return "4";
+                case "Alpha5": return "5";
+                case "Alpha6": return "6";
+                case "Alpha7": return "7";
+                case "Alpha8": return "8";
+                case "Alpha9": return "9";
+                case "Keypad0": return "Num0";
+                case "Keypad1": return "Num1";
+                case "Keypad2": return "Num2";
+                case "Keypad3": return "Num3";
+                case "Keypad4": return "Num4";
+                case "Keypad5": return "Num5";
+                case "Keypad6": return "Num6";
+                case "Keypad7": return "Num7";
+                case "Keypad8": return "Num8";
+                case "Keypad9": return "Num9";
+                case "LeftControl": return "LCtrl";
+                case "RightControl": return "RCtrl";
+                case "LeftShift": return "LShift";
+                case "RightShift": return "RShift";
+                case "LeftAlt": return "LAlt";
+                case "RightAlt": return "RAlt";
+                case "LeftCommand": return "LCmd";
+                case "RightCommand": return "RCmd";
+                case "Return": return "Enter";
+                case "Escape": return "Esc";
+                case "Backspace": return "Bksp";
+                case "Delete": return "Del";
+                case "Space": return "Space";
+                case "Tab": return "Tab";
+                case "UpArrow": return "Up";
+                case "DownArrow": return "Down";
+                case "LeftArrow": return "Left";
+                case "RightArrow": return "Right";
+                case "Mouse0": return "LMB";
+                case "Mouse1": return "RMB";
+                case "Mouse2": return "MMB";
+                case "Mouse3": return "MB4";
+                case "Mouse4": return "MB5";
+                default: return rawKeyName;
             }
         }
 
@@ -717,67 +795,93 @@ namespace ValheimPropHunt.Config
         /// </summary>
         public static string FormatRoleObjectiveCue(MatchMode mode, bool isSeeker)
         {
+            return FormatRoleObjectiveCue(mode, isSeeker, "G", "Q", "E", "F", "T", "C", "K", "R", "E");
+        }
+
+        public static string FormatRoleObjectiveCue(
+            MatchMode mode,
+            bool isSeeker,
+            string disguiseKey,
+            string rotLeftKey,
+            string rotRightKey,
+            string lockKey,
+            string tauntKey,
+            string smokeKey,
+            string tackleKey,
+            string reconKey,
+            string useKey = "E")
+        {
+            string g = string.IsNullOrWhiteSpace(disguiseKey) ? "G" : disguiseKey;
+            string q = string.IsNullOrWhiteSpace(rotLeftKey) ? "Q" : rotLeftKey;
+            string e = string.IsNullOrWhiteSpace(rotRightKey) ? "E" : rotRightKey;
+            string f = string.IsNullOrWhiteSpace(lockKey) ? "F" : lockKey;
+            string t = string.IsNullOrWhiteSpace(tauntKey) ? "T" : tauntKey;
+            string c = string.IsNullOrWhiteSpace(smokeKey) ? "C" : smokeKey;
+            string k = string.IsNullOrWhiteSpace(tackleKey) ? "K" : tackleKey;
+            string r = string.IsNullOrWhiteSpace(reconKey) ? "R" : reconKey;
+            string u = string.IsNullOrWhiteSpace(useKey) ? "E" : useKey;
+
             if (isSeeker)
             {
                 switch (mode)
                 {
                     case MatchMode.Standard:
-                        return "SEEKER — Hunt disguised props with your weapons & [R] Recon Ping! Beware decoy traps!";
+                        return $"SEEKER — Hunt disguised props with your weapons & [{r}] Recon Ping! Beware decoy traps!";
                     case MatchMode.PracticeHider:
-                        return "SEEKER PRACTICE — Test weapon swings, [2] utility & [R] Recon Ping around the arena!";
+                        return $"SEEKER PRACTICE — Test weapon swings, [2] utility & [{r}] Recon Ping around the arena!";
                     case MatchMode.PracticeSeeker:
-                        return "SEEKER PRACTICE — Track taunting decoy props with weapons & [R] Recon Ping to clear them all!";
+                        return $"SEEKER PRACTICE — Track taunting decoy props with weapons & [{r}] Recon Ping to clear them all!";
                     case MatchMode.Infected:
-                        return "SEEKER (INFECTED) — Hunt props with weapons & [R] Recon Ping! Every catch grows the Seeker pack!";
+                        return $"SEEKER (INFECTED) — Hunt props with weapons & [{r}] Recon Ping! Every catch grows the Seeker pack!";
                     case MatchMode.PropRoulette:
-                        return "SEEKER (ROULETTE) — Watch for props auto-morphing on the timer! Sweep with weapons & [R] Recon Ping!";
+                        return $"SEEKER (ROULETTE) — Watch for props auto-morphing on the timer! Sweep with weapons & [{r}] Recon Ping!";
                     case MatchMode.Doppelganger:
-                        return "SEEKER (DOPPELGANGER) — Extra mimic props clutter the arena! Use [R] Recon Ping & watch for fake taunts!";
+                        return $"SEEKER (DOPPELGANGER) — Extra mimic props clutter the arena! Use [{r}] Recon Ping & watch for fake taunts!";
                     case MatchMode.TagSwap:
-                        return "SEEKER (TAG SWAP) — Tag any disguised prop with weapons or [R] Recon Ping to swap into a Hider!";
+                        return $"SEEKER (TAG SWAP) — Tag any disguised prop with weapons or [{r}] Recon Ping to swap into a Hider!";
                     case MatchMode.FreezeTag:
-                        return "SEEKER (FREEZE TAG) — Freeze every Hider with weapons & [R] Recon Ping—guard statues from rescues!";
+                        return $"SEEKER (FREEZE TAG) — Freeze every Hider with weapons & [{r}] Recon Ping—guard statues from rescues!";
                     case MatchMode.HunterRevenge:
-                        return "SEEKER (REVENGE) — Hunt props with weapons & [R] Recon Ping—watch out for small-prop [K] tackles!";
+                        return $"SEEKER (REVENGE) — Hunt props with weapons & [{r}] Recon Ping—watch out for small-prop [{k}] tackles!";
                     case MatchMode.StormRoyale:
-                        return "SEEKER (STORM) — Odin's storm pushes props inward! Hunt inside the ring with weapons & [R] Recon Ping!";
+                        return $"SEEKER (STORM) — Odin's storm pushes props inward! Hunt inside the ring with weapons & [{r}] Recon Ping!";
                     case MatchMode.WispHunt:
-                        return "SEEKER (WISPLIGHT) — Your Wisplight parts the fog! Hunt props with weapons & [R] Recon Ping!";
+                        return $"SEEKER (WISPLIGHT) — Your Wisplight parts the fog! Hunt props with weapons & [{r}] Recon Ping!";
                     case MatchMode.GuessWho:
-                        return "SEEKER (GUESS WHO) — Spot human players acting odd in the villager crowd! Use weapons & [R] Recon Ping!";
+                        return $"SEEKER (GUESS WHO) — Spot human players acting odd in the villager crowd! Use weapons & [{r}] Recon Ping!";
                     default:
-                        return "SEEKER — Hunt disguised props with your weapons & [R] Recon Ping! Beware decoy traps!";
+                        return $"SEEKER — Hunt disguised props with your weapons & [{r}] Recon Ping! Beware decoy traps!";
                 }
             }
 
             switch (mode)
             {
                 case MatchMode.Standard:
-                    return "HIDER — Aim at any village prop & press [E]/[G] to disguise, [F] to lock! Outlast the Seekers!";
+                    return $"HIDER — Aim at any village prop & press [{u}]/[{g}] to disguise, [{f}] to lock! Outlast the Seekers!";
                 case MatchMode.PracticeHider:
-                    return "HIDER PRACTICE — Aim at any prop & press [E]/[G] to disguise, [Q]/[E] to rotate, [F] to lock!";
+                    return $"HIDER PRACTICE — Aim at any prop & press [{u}]/[{g}] to disguise, [{q}]/[{e}] to rotate, [{f}] to lock!";
                 case MatchMode.PracticeSeeker:
-                    return "HIDER PRACTICE — Aim at any prop & press [E]/[G] to disguise, [F] to lock & test escape tools!";
+                    return $"HIDER PRACTICE — Aim at any prop & press [{u}]/[{g}] to disguise, [{f}] to lock & test escape tools!";
                 case MatchMode.Infected:
-                    return "HIDER (INFECTED) — Disguise with [E]/[G] & [F] lock! Caught Hiders turn into Seekers—survive!";
+                    return $"HIDER (INFECTED) — Disguise with [{u}]/[{g}] & [{f}] lock! Caught Hiders turn into Seekers—survive!";
                 case MatchMode.PropRoulette:
-                    return "HIDER (ROULETTE) — Your disguise auto-morphs on a timer! Use [F] lock & [C] smoke to reposition!";
+                    return $"HIDER (ROULETTE) — Your disguise auto-morphs on a timer! Use [{f}] lock & [{c}] smoke to reposition!";
                 case MatchMode.Doppelganger:
-                    return "HIDER (DOPPELGANGER) — Blend among mimic decoys with [E]/[G], [F] lock & [T] phantom taunts!";
+                    return $"HIDER (DOPPELGANGER) — Blend among mimic decoys with [{u}]/[{g}], [{f}] lock & [{t}] phantom taunts!";
                 case MatchMode.TagSwap:
-                    return "HIDER (TAG SWAP) — Disguise with [E]/[G] & evade tags—be a Hider when the clock hits zero!";
+                    return $"HIDER (TAG SWAP) — Disguise with [{u}]/[{g}] & evade tags—be a Hider when the clock hits zero!";
                 case MatchMode.FreezeTag:
-                    return "HIDER (FREEZE TAG) — Disguise with [E]/[G] & [F] lock! Stand near frozen allies for 2s to thaw them!";
+                    return $"HIDER (FREEZE TAG) — Disguise with [{u}]/[{g}] & [{f}] lock! Stand near frozen allies for 2s to thaw them!";
                 case MatchMode.HunterRevenge:
-                    return "HIDER (REVENGE) — Morph into a small prop with [E]/[G] & press [K] to Ankle-Biter tackle Seekers!";
+                    return $"HIDER (REVENGE) — Morph into a small prop with [{u}]/[{g}] & press [{k}] to Ankle-Biter tackle Seekers!";
                 case MatchMode.StormRoyale:
-                    return "HIDER (STORM) — Disguise with [E]/[G] & stay inside Odin's shrinking storm ring! Outlast Seekers!";
+                    return $"HIDER (STORM) — Disguise with [{u}]/[{g}] & stay inside Odin's shrinking storm ring! Outlast Seekers!";
                 case MatchMode.WispHunt:
-                    return "HIDER (WISPLIGHT) — Use the Mistlands fog, [E]/[G] disguise & [F] lock to slip past Seeker lanterns!";
+                    return $"HIDER (WISPLIGHT) — Use the Mistlands fog, [{u}]/[{g}] disguise & [{f}] lock to slip past Seeker lanterns!";
                 case MatchMode.GuessWho:
-                    return "HIDER (GUESS WHO) — Blend into the villager crowd, press [G] to body-swap & [E] on Rune Tasks!";
+                    return $"HIDER (GUESS WHO) — Blend into the villager crowd, press [{g}] to body-swap & [{u}] on Rune Tasks!";
                 default:
-                    return "HIDER — Aim at any village prop & press [E]/[G] to disguise, [F] to lock! Outlast the Seekers!";
+                    return $"HIDER — Aim at any village prop & press [{u}]/[{g}] to disguise, [{f}] to lock! Outlast the Seekers!";
             }
         }
 
@@ -1230,11 +1334,22 @@ namespace ValheimPropHunt.Config
 
         private static IReadOnlyDictionary<string, PropSeedDefinition> BuildByPrefabName()
         {
-            var map = new Dictionary<string, PropSeedDefinition>(DefaultProps.Count, StringComparer.OrdinalIgnoreCase);
+            var map = new Dictionary<string, PropSeedDefinition>(
+                DefaultProps.Count + BiomeAndFeastHallVanillaProps.Count,
+                StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < DefaultProps.Count; i++)
             {
                 PropSeedDefinition prop = DefaultProps[i];
                 map[prop.PrefabName] = prop;
+            }
+
+            for (int i = 0; i < BiomeAndFeastHallVanillaProps.Count; i++)
+            {
+                PropSeedDefinition prop = BiomeAndFeastHallVanillaProps[i];
+                if (!map.ContainsKey(prop.PrefabName))
+                {
+                    map[prop.PrefabName] = prop;
+                }
             }
 
             return map;

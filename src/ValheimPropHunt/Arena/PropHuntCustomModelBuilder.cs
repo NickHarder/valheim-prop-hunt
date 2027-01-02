@@ -493,9 +493,9 @@ namespace ValheimPropHunt.Arena
             ParticleSystem.VelocityOverLifetimeModule velOverLife = ps.velocityOverLifetime;
             velOverLife.enabled = true;
             velOverLife.space = ParticleSystemSimulationSpace.Local;
-            velOverLife.x = new ParticleSystem.MinMaxCurve(0f);
+            velOverLife.x = new ParticleSystem.MinMaxCurve(0f, 0f);
             velOverLife.y = new ParticleSystem.MinMaxCurve(0.08f, 0.24f);
-            velOverLife.z = new ParticleSystem.MinMaxCurve(0f);
+            velOverLife.z = new ParticleSystem.MinMaxCurve(0f, 0f);
 
             ParticleSystem.ColorOverLifetimeModule colOverLife = ps.colorOverLifetime;
             colOverLife.enabled = true;

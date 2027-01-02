@@ -1091,9 +1091,10 @@ namespace ValheimPropHunt.Combat
                     {
                         GameCamera.instance?.AddShake(victim.transform.position, 4f, 1.2f, false);
                         TauntAudioManager.PlaySpatialTauntAt(victim.transform.position, 4, 1.2f);
+                        string tauntKeyLabel = PropHuntConfig.FormatConfigKey(PropHuntConfig.TauntKey, KeyCode.T);
                         victim.Message(
                             MessageHud.MessageType.TopLeft,
-                            $"SPOTTED! -{dmg:0} HP ({remaining:0} HP left) — [T] Taunt Burst or Run!",
+                            $"SPOTTED! -{dmg:0} HP ({remaining:0} HP left) — [{tauntKeyLabel}] Taunt Burst or Run!",
                             0,
                             null,
                             false);

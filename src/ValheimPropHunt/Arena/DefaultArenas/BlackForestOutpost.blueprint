@@ -366,12 +366,12 @@ wood_pole2;Building;-5;0;11;0;0;0;1
 wood_pole2;Building;-5;2;11;0;0;0;1
 wood_stair;Building;-2;0;6;0;-0.7071068;0;0.7071068
 wood_stair;Building;-4;1;6;0;-0.7071068;0;0.7071068
-wood_roof_45;Building;-10;4;7;0;0;0;1
-wood_roof_45;Building;-10;4;9;0;1;0;0
-wood_roof_45;Building;-8;4;7;0;0;0;1
-wood_roof_45;Building;-8;4;9;0;1;0;0
-wood_roof_45;Building;-6;4;7;0;0;0;1
-wood_roof_45;Building;-6;4;9;0;1;0;0
+wood_roof_45;Building;-10;4;7;0;1;0;0
+wood_roof_45;Building;-10;4;9;0;0;0;1
+wood_roof_45;Building;-8;4;7;0;1;0;0
+wood_roof_45;Building;-8;4;9;0;0;0;1
+wood_roof_45;Building;-6;4;7;0;1;0;0
+wood_roof_45;Building;-6;4;9;0;0;0;1
 woodwall;Building;-4;1;-4;0;0.7071068;0;0.7071068
 woodwall;Building;4;1;-2;0;0;0;1
 // Fixed Outpost Props (Quarry, Sawmill, Smelter Terrace, Berry Garden)

@@ -287,6 +287,7 @@ namespace ValheimPropHunt.UI
         private static LabelRef _musicStingersRuleText;
 
         // Tab 2 — Guide & Live Controls
+        private static LabelRef _guideModesBodyText;
         private static LabelRef _guideControlsBodyText;
 
         private static readonly List<string> VoteOptions = new List<string>(MaxVoteSlots);
@@ -372,6 +373,7 @@ namespace ValheimPropHunt.UI
         private static bool _lastRenderedPortalsMead;
         private static bool _lastRenderedWeatherFootprints;
         private static bool _lastRenderedMirageDecoySwap;
+        private static KeyCode _lastRenderedMirageDecoyKey = KeyCode.None;
         private static bool _lastRenderedBeehiveBoobyDecoys;
         private static bool _lastRenderedWardBell;
         private static bool _lastRenderedTacticalRadar;
@@ -1964,7 +1966,7 @@ namespace ValheimPropHunt.UI
 
             Button mirageSwapBtn = CreateAdminButton(
                 "RuleMirageDecoySwapButton",
-                "Mirage Swap [Alt+X]: ON",
+                $"Mirage Swap [Alt+{PropHuntConfig.FormatConfigKey(PropHuntConfig.DecoyDropKey, KeyCode.X)}]: ON",
                 content,
                 new Vector2(0f, -y),
                 216f,
@@ -2049,13 +2051,11 @@ namespace ValheimPropHunt.UI
                 SectionGoldColor,
                 TextAnchor.MiddleLeft);
 
-            CreateMenuLabel(
+            _guideModesBodyText = CreateMenuLabel(
                 "GuideModesBody",
-                "• Standard / Infected / Prop Roulette / Doppelganger: Classic hunt, respawn-as-Seeker, timed auto-morphs, or decoy-recharging mimic chaos.\n" +
-                "• Tag Swap / Freeze Tag: Swap roles on tag before 0:00, or petrify Hiders while teammates stand near for 2s to rescue.\n" +
-                "• Hunter Revenge / Odin's Storm / Wisplight Hunt: Small-prop Ankle-Biter tackles, shrinking lightning ring, or Mistlands shroud + Wisplight lanterns!\n" +
-                "• Guess Who: Blend into wandering Viking NPCs! Press [G] to Body-Swap with an NPC, complete [E] Rune-Touch Tasks; Seekers suffer 1.5x Innocent NPC Whiff penalty!\n" +
-                "• Grounded & Open-World Venues: Launch Grounded compounds on real terrain, Play Right Here in the open world, Real Valheim Villages, or SkyPlatform via [1]!",
+                BuildGuideModesBodyText(
+                    PropHuntConfig.FormatConfigKey(PropHuntConfig.DisguiseKey, KeyCode.G),
+                    PropHuntHud.GetUseKeyLabel()),
                 root,
                 new Vector2(0f, 114f),
                 680f,
@@ -2361,6 +2361,7 @@ namespace ValheimPropHunt.UI
             _wardBellRuleText = default;
             _tacticalRadarRuleText = default;
             _musicStingersRuleText = default;
+            _guideModesBodyText = default;
             _guideControlsBodyText = default;
 
             ResetDirtyCaches();
@@ -3419,7 +3420,9 @@ namespace ValheimPropHunt.UI
             {
                 if (_lobbyDescriptionText.IsValid)
                 {
-                    string modeDesc = PropCatalog.GetModeDescription(selectedMode) ?? string.Empty;
+                    string modeDesc = PropCatalog.GetModeDescription(
+                        selectedMode,
+                        PropHuntConfig.FormatConfigKey(PropHuntConfig.DisguiseKey, KeyCode.G)) ?? string.Empty;
                     string presetDesc = TryParseNamedPreset(activePreset, out RulePreset namedPreset)
                         ? (PropCatalog.GetPresetDescription(namedPreset) ?? string.Empty)
                         : "Custom rule mix modified from preset defaults.";
@@ -4180,12 +4183,17 @@ namespace ValheimPropHunt.UI
                 }
             }
 
-            if (!_hasRenderedRules || _lastRenderedMirageDecoySwap != mirageDecoySwap)
+            KeyCode mirageDecoyKey = PropHuntConfig.DecoyDropKey != null ? PropHuntConfig.DecoyDropKey.Value : KeyCode.X;
+            if (!_hasRenderedRules || _lastRenderedMirageDecoySwap != mirageDecoySwap || _lastRenderedMirageDecoyKey != mirageDecoyKey)
             {
                 _lastRenderedMirageDecoySwap = mirageDecoySwap;
+                _lastRenderedMirageDecoyKey = mirageDecoyKey;
                 if (_mirageDecoySwapRuleText.IsValid)
                 {
-                    _mirageDecoySwapRuleText.SetText(mirageDecoySwap ? "Mirage Swap [Alt+X]: ON" : "Mirage Swap [Alt+X]: OFF");
+                    string decoyKeyLabel = PropHuntConfig.FormatKeyCode(mirageDecoyKey);
+                    _mirageDecoySwapRuleText.SetText(mirageDecoySwap
+                        ? $"Mirage Swap [Alt+{decoyKeyLabel}]: ON"
+                        : $"Mirage Swap [Alt+{decoyKeyLabel}]: OFF");
                     _mirageDecoySwapRuleText.SetColor(!isAdmin
                         ? DisabledButtonTextColor
                         : (mirageDecoySwap ? EnabledToggleTextColor : DefaultButtonTextColor));
@@ -4294,50 +4302,83 @@ namespace ValheimPropHunt.UI
             _lastGuideTackleKey = tackleKey;
             _lastGuideForsakenKey = forsakenKey;
 
+            string menuKeyStr = PropHuntConfig.FormatKeyCode(menuKey);
+            string scoreboardKeyStr = PropHuntConfig.FormatKeyCode(scoreboardKey);
+            string disguiseKeyStr = PropHuntConfig.FormatKeyCode(disguiseKey);
+            string rotLeftKeyStr = PropHuntConfig.FormatKeyCode(rotLeftKey);
+            string rotRightKeyStr = PropHuntConfig.FormatKeyCode(rotRightKey);
+            string lockKeyStr = PropHuntConfig.FormatKeyCode(lockKey);
+            string tauntKeyStr = PropHuntConfig.FormatKeyCode(tauntKey);
+            string decoyKeyStr = PropHuntConfig.FormatKeyCode(decoyKey);
+            string smokeKeyStr = PropHuntConfig.FormatKeyCode(smokeKey);
+            string reconKeyStr = PropHuntConfig.FormatKeyCode(reconKey);
+            string tackleKeyStr = PropHuntConfig.FormatKeyCode(tackleKey);
+            string forsakenKeyStr = PropHuntConfig.FormatKeyCode(forsakenKey);
+            string useKeyStr = PropHuntHud.GetUseKeyLabel();
+
+            if (_guideModesBodyText.IsValid)
+            {
+                _guideModesBodyText.SetText(BuildGuideModesBodyText(disguiseKeyStr, useKeyStr));
+            }
+
             GuideSb.Clear();
             GuideSb.Append('[');
-            GuideSb.Append(menuKey);
+            GuideSb.Append(menuKeyStr);
             GuideSb.Append("] Toggle Menu  |  [");
-            GuideSb.Append(scoreboardKey);
+            GuideSb.Append(scoreboardKeyStr);
             GuideSb.AppendLine("] Hold Scoreboard  |  [1]-[3] Menu Tabs  |  [1]-[4] Pre-Hide Kits & Map Vote");
 
             GuideSb.Append("Hiders:  [");
-            GuideSb.Append(disguiseKey);
+            GuideSb.Append(disguiseKeyStr);
             GuideSb.Append("] Copy/Possess Prop  |  [");
-            GuideSb.Append(rotLeftKey);
+            GuideSb.Append(rotLeftKeyStr);
             GuideSb.Append('/');
-            GuideSb.Append(rotRightKey);
+            GuideSb.Append(rotRightKeyStr);
             GuideSb.Append("] Rotate  |  [");
-            GuideSb.Append(lockKey);
+            GuideSb.Append(lockKeyStr);
             GuideSb.AppendLine("] Lock Position (Free Orbit Camera)");
 
             GuideSb.Append("Guess Who:  [");
-            GuideSb.Append(disguiseKey);
-            GuideSb.AppendLine("] Body-Swap NPC  |  [E] Rune-Touch Tasks  |  Seekers: 1.5x Innocent NPC Whiff");
+            GuideSb.Append(disguiseKeyStr);
+            GuideSb.Append("] Body-Swap NPC  |  [");
+            GuideSb.Append(useKeyStr);
+            GuideSb.AppendLine("] Rune-Touch Tasks  |  Seekers: 1.5x Innocent NPC Whiff");
 
             GuideSb.Append("Abilities:  [");
-            GuideSb.Append(tauntKey);
+            GuideSb.Append(tauntKeyStr);
             GuideSb.Append("] Taunt  |  [");
-            GuideSb.Append(decoyKey);
+            GuideSb.Append(decoyKeyStr);
             GuideSb.Append("] Decoy ([Alt+");
-            GuideSb.Append(decoyKey);
+            GuideSb.Append(decoyKeyStr);
             GuideSb.Append("] Mirage Swap)  |  [");
-            GuideSb.Append(smokeKey);
+            GuideSb.Append(smokeKeyStr);
             GuideSb.Append("] Smoke  |  [");
-            GuideSb.Append(tackleKey);
+            GuideSb.Append(tackleKeyStr);
             GuideSb.Append("] Tackle  |  [");
-            GuideSb.Append(forsakenKey);
+            GuideSb.Append(forsakenKeyStr);
             GuideSb.AppendLine("] Forsaken Surge");
 
             GuideSb.Append("Seekers:  [1] Melee ([MMB] Special)  |  [2] Utility Gadget  |  [3] Lantern  |  [");
-            GuideSb.Append(reconKey);
-            GuideSb.AppendLine("] Echo Pulse  |  [E] Dvergr Ward Bell");
+            GuideSb.Append(reconKeyStr);
+            GuideSb.Append("] Echo Pulse  |  [");
+            GuideSb.Append(useKeyStr);
+            GuideSb.AppendLine("] Dvergr Ward Bell");
 
             GuideSb.AppendLine("Profiles & Studio:  /ph profile save|load|list|reset  |  [2] Live Balance Studio ([-]/[+])");
 
             GuideSb.Append("Spectators:  [LMB / RMB] Cycle Players  |  [WASD + Space / Ctrl] Free-Fly Camera");
 
             _guideControlsBodyText.SetText(GuideSb.ToString());
+        }
+
+        private static string BuildGuideModesBodyText(string disguiseKeyLabel, string useKeyLabel)
+        {
+            return
+                "• Standard / Infected / Prop Roulette / Doppelganger: Classic hunt, respawn-as-Seeker, timed auto-morphs, or decoy-recharging mimic chaos.\n" +
+                "• Tag Swap / Freeze Tag: Swap roles on tag before 0:00, or petrify Hiders while teammates stand near for 2s to rescue.\n" +
+                "• Hunter Revenge / Odin's Storm / Wisplight Hunt: Small-prop Ankle-Biter tackles, shrinking lightning ring, or Mistlands shroud + Wisplight lanterns!\n" +
+                $"• Guess Who: Blend into wandering Viking NPCs! Press [{disguiseKeyLabel}] to Body-Swap with an NPC, complete [{useKeyLabel}] Rune-Touch Tasks; Seekers suffer 1.5x Innocent NPC Whiff penalty!\n" +
+                "• Grounded & Open-World Venues: Launch Grounded compounds on real terrain, Play Right Here in the open world, Real Valheim Villages, or SkyPlatform via [1]!";
         }
 
         private static void ResetDirtyCaches()
@@ -4393,6 +4434,7 @@ namespace ValheimPropHunt.UI
             _lastRenderedPortalsMead = false;
             _lastRenderedWeatherFootprints = false;
             _lastRenderedMirageDecoySwap = false;
+            _lastRenderedMirageDecoyKey = KeyCode.None;
             _lastRenderedBeehiveBoobyDecoys = false;
             _lastRenderedWardBell = false;
             _lastRenderedTacticalRadar = false;

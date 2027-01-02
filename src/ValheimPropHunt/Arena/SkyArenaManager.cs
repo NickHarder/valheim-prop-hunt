@@ -360,6 +360,18 @@ namespace ValheimPropHunt.Arena
             OnLocalRingWardBell?.Invoke();
         }
 
+        internal static string LocalizeHoverText(string raw)
+        {
+            if (string.IsNullOrEmpty(raw))
+            {
+                return string.Empty;
+            }
+
+            return Localization.instance != null
+                ? Localization.instance.Localize(raw)
+                : raw.Replace("$KEY_Use", "E");
+        }
+
         public sealed class CustomArenaPropProxy : MonoBehaviour, Hoverable
         {
             public string MappedVanillaPrefabName = string.Empty;
@@ -367,7 +379,8 @@ namespace ValheimPropHunt.Arena
 
             public string GetHoverText()
             {
-                return string.IsNullOrEmpty(DisplayName) ? "Arena Prop" : DisplayName;
+                string raw = string.IsNullOrEmpty(DisplayName) ? "Arena Prop" : DisplayName;
+                return LocalizeHoverText(raw);
             }
 
             public string GetHoverName()
@@ -468,7 +481,8 @@ namespace ValheimPropHunt.Arena
                     return $"Dvergr Ward Bell\n<color=orange>Recharging ({cd:0}s)</color>";
                 }
 
-                return "Dvergr Ward Bell\n[<color=yellow><b>E</b></color>] Ring Ward Bell (shivers props within 11m)";
+                string raw = "Dvergr Ward Bell\n[<color=yellow><b>$KEY_Use</b></color>] Ring Ward Bell (shivers props within 11m)";
+                return LocalizeHoverText(raw);
             }
 
             public string GetHoverName()
@@ -1220,7 +1234,8 @@ namespace ValheimPropHunt.Arena
                 GameObject inst = InstantiateNonPersistentArenaPiece(prefab, candidate, rot);
                 if (inst != null)
                 {
-                    ConfigureSpawnedArenaInstance(inst, _activeArenaInstanceId, isDecoy: false, hasNonUnitScale: false, Vector3.one);
+                    ZDO zdo = ConfigureSpawnedArenaInstance(inst, _activeArenaInstanceId, isDecoy: false, hasNonUnitScale: false, Vector3.one);
+                    PreFuelArenaFireplace(inst, zdo, prefabName);
                     spawnedCount++;
                 }
             }
@@ -1480,9 +1495,11 @@ namespace ValheimPropHunt.Arena
 
             return string.Equals(trimmed, "hearth", StringComparison.OrdinalIgnoreCase) ||
                    string.Equals(trimmed, "fire_pit", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(trimmed, "bonfire", StringComparison.OrdinalIgnoreCase) ||
                    string.Equals(trimmed, "piece_brazierceiling01", StringComparison.OrdinalIgnoreCase) ||
                    string.Equals(trimmed, "piece_brazierfloor01", StringComparison.OrdinalIgnoreCase) ||
-                   string.Equals(trimmed, "piece_groundtorch_wood", StringComparison.OrdinalIgnoreCase);
+                   string.Equals(trimmed, "piece_groundtorch_wood", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(trimmed, "piece_groundtorch_blue", StringComparison.OrdinalIgnoreCase);
         }
 
         private static void PreFuelArenaFireplace(GameObject instance, ZDO zdo, string prefabName)
@@ -3987,9 +4004,9 @@ namespace ValheimPropHunt.Arena
                 ParticleSystem.VelocityOverLifetimeModule vel = ps.velocityOverLifetime;
                 vel.enabled = true;
                 vel.space = ParticleSystemSimulationSpace.Local;
-                vel.x = new ParticleSystem.MinMaxCurve(0f);
+                vel.x = new ParticleSystem.MinMaxCurve(0f, 0f);
                 vel.y = new ParticleSystem.MinMaxCurve(0.22f, 0.48f);
-                vel.z = new ParticleSystem.MinMaxCurve(0f);
+                vel.z = new ParticleSystem.MinMaxCurve(0f, 0f);
 
                 ParticleSystem.ColorOverLifetimeModule col = ps.colorOverLifetime;
                 col.enabled = true;
@@ -4075,9 +4092,9 @@ namespace ValheimPropHunt.Arena
                 ParticleSystem.VelocityOverLifetimeModule sVel = smokePs.velocityOverLifetime;
                 sVel.enabled = true;
                 sVel.space = ParticleSystemSimulationSpace.Local;
-                sVel.x = new ParticleSystem.MinMaxCurve(0f);
+                sVel.x = new ParticleSystem.MinMaxCurve(0f, 0f);
                 sVel.y = new ParticleSystem.MinMaxCurve(0.32f, 0.58f);
-                sVel.z = new ParticleSystem.MinMaxCurve(0f);
+                sVel.z = new ParticleSystem.MinMaxCurve(0f, 0f);
 
                 ParticleSystem.ColorOverLifetimeModule sCol = smokePs.colorOverLifetime;
                 sCol.enabled = true;
