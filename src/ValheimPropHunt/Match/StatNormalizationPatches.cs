@@ -156,10 +156,13 @@ namespace ValheimPropHunt.Match
                         if (role == PlayerRole.Hider)
                         {
                             float hiderMult = 1f;
-                            if (PropHuntState.CurrentMode == MatchMode.GuessWho && PropHuntState.IsRoundActive)
+                            bool isGuessWhoRound = PropHuntState.CurrentMode == MatchMode.GuessWho && PropHuntState.IsRoundActive;
+                            if (isGuessWhoRound)
                             {
-                                // Match Guess Who villager stroll (~2.45 m/s base W) & jog burst (~4.4 m/s Shift)
-                                float targetBaseSpeed = p.IsRunning() ? 4.4f : 2.45f;
+                                // Exact speed parity with GuessWhoSimulation.NormalStrollSpeed (2.40 m/s) & JogBurstSpeed (4.60 m/s)
+                                float targetBaseSpeed = p.IsRunning()
+                                    ? GuessWhoSimulation.JogBurstSpeed
+                                    : GuessWhoSimulation.NormalStrollSpeed;
                                 if (speed > 0.05f)
                                 {
                                     speed = targetBaseSpeed;
@@ -174,14 +177,17 @@ namespace ValheimPropHunt.Match
                                 }
                             }
 
-                            if (Time.unscaledTime < PropHuntState.SmokeSpeedBurstUntil)
+                            if (!isGuessWhoRound)
                             {
-                                hiderMult *= SmokeBurstSpeedMultiplier;
-                            }
+                                if (Time.unscaledTime < PropHuntState.SmokeSpeedBurstUntil)
+                                {
+                                    hiderMult *= SmokeBurstSpeedMultiplier;
+                                }
 
-                            if (Time.unscaledTime < PropHuntState.TauntSpeedBurstUntil)
-                            {
-                                hiderMult *= TauntBurstSpeedMultiplier;
+                                if (Time.unscaledTime < PropHuntState.TauntSpeedBurstUntil)
+                                {
+                                    hiderMult *= TauntBurstSpeedMultiplier;
+                                }
                             }
 
                             bool eikthyrActive = IsLocalEikthyrBoltActive(p);

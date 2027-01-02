@@ -439,7 +439,7 @@ namespace ValheimPropHunt.Disguise
 
             // Create unparented first so VisEquipment.UpdateVisuals() runs cleanly before parenting under Player.
             VikingVisualCloneFactory.ClonedVikingVisual vikingVisual =
-                VikingVisualCloneFactory.CreateVillagerClone(clampedVariant, null);
+                VikingVisualCloneFactory.CreateVillagerClone(clampedVariant, null, unchecked((int)player.GetPlayerID()));
 
             if (vikingVisual != null && vikingVisual.Root != null)
             {
@@ -2473,6 +2473,7 @@ namespace ValheimPropHunt.Disguise
             }
 
             if (!PropHuntState.IsRoundActive ||
+                PropHuntState.CurrentMode.UsesVillagerDisguise() ||
                 !PropHuntConfig.EffectiveWeatherFootprintsEnabled ||
                 !IsFootprintWeatherActive(out bool isFrost))
             {

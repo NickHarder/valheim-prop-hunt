@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using ValheimPropHunt.Core;
 
 namespace ValheimPropHunt.Match
 {
@@ -110,6 +111,7 @@ namespace ValheimPropHunt.Match
         public float ScatterUntil;
         public byte EmoteVariant;
         public float CurrentSpeed;
+        public float SpeedFactor = 1.0f;
 
         internal float DesiredYawDeg;
         internal bool IsTurning;
@@ -125,6 +127,174 @@ namespace ValheimPropHunt.Match
         internal float AmbientPoiCooldownUntil;
         internal int TargetAmbientPoiIndex = -1;
         internal byte SocialPartnerId;
+        internal float VelX;
+        internal float VelZ;
+        internal float IdleLookTargetYawDeg;
+        internal float NextIdleLookTime;
+    }
+
+    /// <summary>
+    /// Pure-C# deterministic animation cadence (0.94..1.06x) and golden-ratio cycle phase offset
+    /// shared by VikingVisualCloneFactory and xUnit tests so cloned villagers/bots never animate in lockstep.
+    /// </summary>
+    public static class VikingAnimDesyncMath
+    {
+        public const float MinAnimSpeed = 0.94f;
+        public const float MaxAnimSpeed = 1.06f;
+        private const float GoldenRatioConjugate = 0.6180339f;
+
+        public static void ComputeDeterministicCadence(
+            int actorSeed,
+            out float baseAnimSpeed,
+            out float cycleOffset01)
+        {
+            uint u = unchecked((uint)(actorSeed * 1103515245 + 12345));
+            u ^= u >> 16;
+            u *= 0x7feb352du;
+            u ^= u >> 15;
+            float t = (u & 0xFFFFu) / 65535f;
+            baseAnimSpeed = MinAnimSpeed + t * (MaxAnimSpeed - MinAnimSpeed);
+
+            long positiveSeed = actorSeed == int.MinValue ? 1L : Math.Abs((long)actorSeed);
+            if (positiveSeed == 0L)
+            {
+                positiveSeed = 1L;
+            }
+
+            float rawOffset = (positiveSeed * GoldenRatioConjugate) % 1.0f;
+            cycleOffset01 = rawOffset < 0f ? rawOffset + 1f : rawOffset;
+        }
+    }
+
+    /// <summary>
+    /// Pure-C# client spatial/temporal emote anti-echo registry (default 7.5m radius, 4.5s window).
+    /// Prevents nearby villagers and AI impostors from playing identical synchronized emotes.
+    /// </summary>
+    public sealed class SpatialEmoteAntiEchoRegistry
+    {
+        public const float DefaultRadiusMeters = 7.5f;
+        public const float DefaultWindowSeconds = 4.5f;
+        private const float VerticalToleranceMeters = 3.0f;
+
+        private readonly struct EmoteEntry
+        {
+            public readonly string EmoteName;
+            public readonly float X;
+            public readonly float Y;
+            public readonly float Z;
+            public readonly float Time;
+            public readonly int ActorId;
+
+            public EmoteEntry(string emoteName, float x, float y, float z, float time, int actorId)
+            {
+                EmoteName = emoteName;
+                X = x;
+                Y = y;
+                Z = z;
+                Time = time;
+                ActorId = actorId;
+            }
+        }
+
+        private readonly List<EmoteEntry> _entries = new List<EmoteEntry>(32);
+
+        public int ActiveEntryCount => _entries.Count;
+
+        public void Clear()
+        {
+            _entries.Clear();
+        }
+
+        public bool TryReserveEmote(
+            string emoteName,
+            float x,
+            float y,
+            float z,
+            float nowTime,
+            int actorId = 0,
+            float radiusMeters = DefaultRadiusMeters,
+            float windowSeconds = DefaultWindowSeconds)
+        {
+            if (string.IsNullOrWhiteSpace(emoteName) ||
+                float.IsNaN(x) || float.IsInfinity(x) ||
+                float.IsNaN(y) || float.IsInfinity(y) ||
+                float.IsNaN(z) || float.IsInfinity(z) ||
+                float.IsNaN(nowTime) || float.IsInfinity(nowTime))
+            {
+                return false;
+            }
+
+            float safeRadius = radiusMeters > 0.05f ? radiusMeters : DefaultRadiusMeters;
+            float safeWindow = windowSeconds > 0.05f ? windowSeconds : DefaultWindowSeconds;
+            PruneExpired(nowTime, safeWindow);
+
+            float radiusSq = safeRadius * safeRadius;
+            for (int i = 0; i < _entries.Count; i++)
+            {
+                EmoteEntry e = _entries[i];
+                if (!string.Equals(e.EmoteName, emoteName, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (Math.Abs(e.Y - y) > VerticalToleranceMeters)
+                {
+                    continue;
+                }
+
+                float dx = e.X - x;
+                float dz = e.Z - z;
+                if (dx * dx + dz * dz <= radiusSq)
+                {
+                    return false;
+                }
+            }
+
+            _entries.Add(new EmoteEntry(emoteName, x, y, z, nowTime, actorId));
+            return true;
+        }
+
+        public string PickNonEchoEmote(
+            IReadOnlyList<string> candidates,
+            int startIndex,
+            float x,
+            float y,
+            float z,
+            float nowTime,
+            int actorId = 0,
+            float radiusMeters = DefaultRadiusMeters,
+            float windowSeconds = DefaultWindowSeconds)
+        {
+            if (candidates == null || candidates.Count == 0)
+            {
+                return null;
+            }
+
+            int count = candidates.Count;
+            int offset = ((startIndex % count) + count) % count;
+            for (int i = 0; i < count; i++)
+            {
+                string cand = candidates[(offset + i) % count];
+                if (TryReserveEmote(cand, x, y, z, nowTime, actorId, radiusMeters, windowSeconds))
+                {
+                    return cand;
+                }
+            }
+
+            return null;
+        }
+
+        private void PruneExpired(float nowTime, float windowSeconds)
+        {
+            for (int i = _entries.Count - 1; i >= 0; i--)
+            {
+                float age = nowTime - _entries[i].Time;
+                if (age > windowSeconds || age < -windowSeconds)
+                {
+                    _entries.RemoveAt(i);
+                }
+            }
+        }
     }
 
     public sealed class GuessWhoTaskNode
@@ -145,8 +315,8 @@ namespace ValheimPropHunt.Match
         public const int MaxNpcCount = 36;
         public const int VariantCount = 6;
 
-        public const float NormalStrollSpeed = 2.3f;
-        public const float JogBurstSpeed = 4.8f;
+        public const float NormalStrollSpeed = 2.40f;
+        public const float JogBurstSpeed = 4.60f;
         public const float ScatterSpeed = 4.8f;
         public const float DefaultScatterDurationSec = 3.5f;
         public const float DefaultBodySwapRangeMeters = 5.0f;
@@ -187,6 +357,8 @@ namespace ValheimPropHunt.Match
         private readonly Dictionary<long, List<GuessWhoTaskNode>> _hiderTasks = new Dictionary<long, List<GuessWhoTaskNode>>();
         private readonly Dictionary<long, byte> _hiderVariants = new Dictionary<long, byte>();
         private readonly Dictionary<long, float> _hiderSwapReadyTime = new Dictionary<long, float>();
+        private readonly List<(float X, float Y, float Z, float Vx, float Vz)> _crowdNeighbors =
+            new List<(float X, float Y, float Z, float Vx, float Vz)>(64);
         private float _socialClusterCheckAccum;
 
         private Random _rng = new Random(1337);
@@ -282,8 +454,10 @@ namespace ValheimPropHunt.Match
                         spawnPos.Z + (float)(Math.Sin(jitterAngle) * jitterDist));
                 }
 
-                int targetIdx = PickDifferentWaypointIndex(wpIdx);
+                byte npcId = (byte)(i + 1);
+                int targetIdx = PickDifferentWaypointIndex(wpIdx, npcId);
                 float initialYaw = ComputeYawDeg(spawnPos, _waypoints[targetIdx]);
+                float speedFactor = ComputeDeterministicSpeedFactor(npcId);
 
                 // Stagger initial animation states so the crowd feels immediately alive.
                 int roll = i % 5;
@@ -307,15 +481,17 @@ namespace ValheimPropHunt.Match
 
                 _npcs.Add(new GuessWhoNpcState
                 {
-                    Id = (byte)(i + 1),
+                    Id = npcId,
                     VariantId = (byte)((i + variantOffset) % VariantCount),
                     Position = spawnPos,
                     YawDeg = initialYaw,
                     DesiredYawDeg = initialYaw,
+                    IdleLookTargetYawDeg = initialYaw,
                     AnimState = initialAnim,
                     TargetWaypointIndex = targetIdx,
                     StateTimer = stateTimer,
                     ScatterUntil = float.NegativeInfinity,
+                    SpeedFactor = speedFactor,
                     IsTurning = false,
                     HasScatterDir = false
                 });
@@ -357,10 +533,19 @@ namespace ValheimPropHunt.Match
 
         public void Tick(float dt, float nowTime)
         {
-            Tick(dt, nowTime, null);
+            Tick(dt, nowTime, null, null);
         }
 
         public void Tick(float dt, float nowTime, IReadOnlyList<GuessWhoVec3> seekerPositions)
+        {
+            Tick(dt, nowTime, seekerPositions, null);
+        }
+
+        public void Tick(
+            float dt,
+            float nowTime,
+            IReadOnlyList<GuessWhoVec3> seekerPositions,
+            IReadOnlyList<(float X, float Y, float Z, float Vx, float Vz)> externalActors)
         {
             if (!IsInitialized ||
                 dt <= 0f || float.IsNaN(dt) || float.IsInfinity(dt) ||
@@ -383,6 +568,22 @@ namespace ValheimPropHunt.Match
                 TryFormSocialClusters(nowTime);
             }
 
+            // Build snapshot of all crowd NPCs + external actors (human Hiders/Seekers/bots) for predictive avoidance
+            _crowdNeighbors.Clear();
+            for (int i = 0; i < _npcs.Count; i++)
+            {
+                GuessWhoNpcState n = _npcs[i];
+                _crowdNeighbors.Add((n.Position.X, n.Position.Y, n.Position.Z, n.VelX, n.VelZ));
+            }
+
+            if (externalActors != null)
+            {
+                for (int e = 0; e < externalActors.Count; e++)
+                {
+                    _crowdNeighbors.Add(externalActors[e]);
+                }
+            }
+
             float gazeRadiusSq = SeekerGazeRadiusMeters * SeekerGazeRadiusMeters;
             float stepAsideRadiusSq = SeekerStepAsideRadiusMeters * SeekerStepAsideRadiusMeters;
 
@@ -390,6 +591,8 @@ namespace ValheimPropHunt.Match
             {
                 GuessWhoNpcState npc = _npcs[i];
                 GuessWhoVec3 startPos = npc.Position;
+                float npcStrollSpeed = NormalStrollSpeed * npc.SpeedFactor;
+                float npcJogSpeed = JogBurstSpeed * npc.SpeedFactor;
 
                 // 1. StartledScatter state (highest priority while timer active)
                 if (nowTime < npc.ScatterUntil)
@@ -407,8 +610,21 @@ namespace ValheimPropHunt.Match
                         npc.HasScatterDir = true;
                     }
 
-                    float nextX = npc.Position.X + npc.ScatterDirX * ScatterSpeed * safeDt;
-                    float nextZ = npc.Position.Z + npc.ScatterDirZ * ScatterSpeed * safeDt;
+                    GroundedBotNavMath.ComputePredictiveCrowdAvoidanceSteer(
+                        npc.Position.X,
+                        npc.Position.Y,
+                        npc.Position.Z,
+                        npc.ScatterDirX * ScatterSpeed,
+                        npc.ScatterDirZ * ScatterSpeed,
+                        npc.ScatterDirX,
+                        npc.ScatterDirZ,
+                        npc.Id,
+                        _crowdNeighbors,
+                        out float scatterSteerX,
+                        out float scatterSteerZ);
+
+                    float nextX = npc.Position.X + scatterSteerX * ScatterSpeed * safeDt;
+                    float nextZ = npc.Position.Z + scatterSteerZ * ScatterSpeed * safeDt;
 
                     // Keep startled NPCs inside arena bounds by deflecting smoothly inward.
                     float fromCenterX = nextX - _centerX;
@@ -433,9 +649,11 @@ namespace ValheimPropHunt.Match
                         }
                     }
 
-                    float targetYaw = NormalizeAngle((float)(Math.Atan2(npc.ScatterDirX, npc.ScatterDirZ) * (180.0 / Math.PI)));
+                    float targetYaw = NormalizeAngle((float)(Math.Atan2(scatterSteerX, scatterSteerZ) * (180.0 / Math.PI)));
                     npc.YawDeg = MoveTowardsAngle(npc.YawDeg, targetYaw, ScatterTurnSpeedDegPerSec * safeDt);
                     npc.Position = new GuessWhoVec3(nextX, npc.Position.Y, nextZ);
+                    npc.VelX = (nextX - startPos.X) / safeDt;
+                    npc.VelZ = (nextZ - startPos.Z) / safeDt;
                     npc.CurrentSpeed = ScatterSpeed;
                     continue;
                 }
@@ -444,7 +662,7 @@ namespace ValheimPropHunt.Match
                 if (npc.AnimState == GuessWhoNpcAnimState.Scatter)
                 {
                     npc.HasScatterDir = false;
-                    npc.TargetWaypointIndex = PickDifferentWaypointIndex(npc.TargetWaypointIndex);
+                    npc.TargetWaypointIndex = PickDifferentWaypointIndex(npc.TargetWaypointIndex, npc.Id);
                     npc.DesiredYawDeg = ComputeYawDeg(npc.Position, _waypoints[npc.TargetWaypointIndex]);
                     npc.IsTurning = true;
                     npc.AnimState = GuessWhoNpcAnimState.Idle;
@@ -452,9 +670,9 @@ namespace ValheimPropHunt.Match
                 }
 
                 // Seeker Reactive Gaze & Step-Aside (within 5.0m gaze, within 1.8m step aside)
+                bool foundNearestSeeker = false;
                 if (seekerPositions != null && seekerPositions.Count > 0)
                 {
-                    bool foundNearestSeeker = false;
                     GuessWhoVec3 nearestSeeker = default;
                     float nearestSeekerDistSq = gazeRadiusSq;
 
@@ -499,13 +717,15 @@ namespace ValheimPropHunt.Match
                             float stepDirZ = awayZ * 0.65f + (awayX * sideSign) * 0.76f;
                             NormalizeHorizontal(ref stepDirX, ref stepDirZ);
 
-                            float stepX = npc.Position.X + stepDirX * NormalStrollSpeed * safeDt;
-                            float stepZ = npc.Position.Z + stepDirZ * NormalStrollSpeed * safeDt;
+                            float stepX = npc.Position.X + stepDirX * npcStrollSpeed * safeDt;
+                            float stepZ = npc.Position.Z + stepDirZ * npcStrollSpeed * safeDt;
                             ClampInsideArenaBounds(ref stepX, ref stepZ);
                             npc.Position = new GuessWhoVec3(stepX, npc.Position.Y, stepZ);
                             float glanceYaw = ComputeYawDeg(npc.Position, nearestSeeker);
                             npc.YawDeg = MoveTowardsAngle(npc.YawDeg, glanceYaw, TurnSpeedDegPerSec * safeDt);
-                            npc.CurrentSpeed = NormalStrollSpeed;
+                            npc.VelX = (stepX - startPos.X) / safeDt;
+                            npc.VelZ = (stepZ - startPos.Z) / safeDt;
+                            npc.CurrentSpeed = npcStrollSpeed;
                             npc.AnimState = GuessWhoNpcAnimState.Walk;
                             npc.SocialPartnerId = 0;
                             npc.TargetAmbientPoiIndex = -1;
@@ -527,7 +747,7 @@ namespace ValheimPropHunt.Match
                     }
                 }
 
-                // 2. Smooth turning-while-walking phase (>= 55% speed during < 75 deg turns instead of stopping dead)
+                // 2. Smooth curved turning-while-walking phase (never dead-still 0 m/s spin-in-place: >= 35% speed even for >= 75 deg turns)
                 if (npc.IsTurning)
                 {
                     npc.YawDeg = MoveTowardsAngle(npc.YawDeg, npc.DesiredYawDeg, TurnSpeedDegPerSec * safeDt);
@@ -541,29 +761,43 @@ namespace ValheimPropHunt.Match
                         {
                             npc.AnimState = GuessWhoNpcAnimState.JogBurst;
                             npc.JogBurstUntil = nowTime + NextRange(JogBurstMinSec, JogBurstMaxSec);
-                            npc.CurrentSpeed = JogBurstSpeed * 0.55f;
+                            npc.CurrentSpeed = npcJogSpeed * 0.65f;
                         }
                         else
                         {
                             npc.AnimState = GuessWhoNpcAnimState.Walk;
-                            npc.CurrentSpeed = NormalStrollSpeed * 0.55f;
+                            npc.CurrentSpeed = npcStrollSpeed * 0.65f;
                         }
-                    }
-                    else if (absTurnDelta < 75.0f)
-                    {
-                        float speedRatio = 0.55f + 0.45f * (1f - (absTurnDelta / 75.0f));
-                        float turnWalkSpeed = NormalStrollSpeed * speedRatio;
-                        double yawRad = npc.YawDeg * (Math.PI / 180.0);
-                        float stepX = npc.Position.X + (float)Math.Sin(yawRad) * turnWalkSpeed * safeDt;
-                        float stepZ = npc.Position.Z + (float)Math.Cos(yawRad) * turnWalkSpeed * safeDt;
-                        ClampInsideArenaBounds(ref stepX, ref stepZ);
-                        npc.Position = new GuessWhoVec3(stepX, npc.Position.Y, stepZ);
-                        npc.CurrentSpeed = turnWalkSpeed;
-                        npc.AnimState = GuessWhoNpcAnimState.Walk;
                     }
                     else
                     {
-                        npc.CurrentSpeed = 0f;
+                        float speedRatio = absTurnDelta < 75.0f
+                            ? 0.55f + 0.45f * (1f - (absTurnDelta / 75.0f))
+                            : 0.35f + 0.20f * Math.Max(0f, 1f - ((absTurnDelta - 75.0f) / 105.0f));
+                        float turnWalkSpeed = npcStrollSpeed * speedRatio;
+                        double yawRad = npc.YawDeg * (Math.PI / 180.0);
+                        float fwdX = (float)Math.Sin(yawRad);
+                        float fwdZ = (float)Math.Cos(yawRad);
+                        GroundedBotNavMath.ComputePredictiveCrowdAvoidanceSteer(
+                            npc.Position.X,
+                            npc.Position.Y,
+                            npc.Position.Z,
+                            fwdX * turnWalkSpeed,
+                            fwdZ * turnWalkSpeed,
+                            fwdX,
+                            fwdZ,
+                            npc.Id,
+                            _crowdNeighbors,
+                            out float steerX,
+                            out float steerZ);
+                        float stepX = npc.Position.X + steerX * turnWalkSpeed * safeDt;
+                        float stepZ = npc.Position.Z + steerZ * turnWalkSpeed * safeDt;
+                        ClampInsideArenaBounds(ref stepX, ref stepZ);
+                        npc.Position = new GuessWhoVec3(stepX, npc.Position.Y, stepZ);
+                        npc.VelX = (stepX - startPos.X) / safeDt;
+                        npc.VelZ = (stepZ - startPos.Z) / safeDt;
+                        npc.CurrentSpeed = turnWalkSpeed;
+                        npc.AnimState = GuessWhoNpcAnimState.Walk;
                     }
 
                     continue;
@@ -592,7 +826,7 @@ namespace ValheimPropHunt.Match
 
                     if (npc.TargetWaypointIndex < 0 || npc.TargetWaypointIndex >= wpCount)
                     {
-                        npc.TargetWaypointIndex = PickDifferentWaypointIndex(-1);
+                        npc.TargetWaypointIndex = PickDifferentWaypointIndex(-1, npc.Id);
                     }
 
                     bool hasTargetAmbientPoi = npc.TargetAmbientPoiIndex >= 0 && npc.TargetAmbientPoiIndex < _ambientPois.Count;
@@ -604,7 +838,17 @@ namespace ValheimPropHunt.Match
                         _rng.NextDouble() < 0.08 * safeDt)
                     {
                         npc.RedirectCooldownUntil = nowTime + 4.5f;
-                        npc.TargetWaypointIndex = PickDifferentWaypointIndex(npc.TargetWaypointIndex);
+                        npc.TargetWaypointIndex = PickDifferentWaypointIndex(npc.TargetWaypointIndex, npc.Id);
+                    }
+
+                    // Occasional mid-stroll human-like JogBurst (1.2..2.2s)
+                    if (!hasTargetAmbientPoi &&
+                        npc.AnimState == GuessWhoNpcAnimState.Walk &&
+                        nowTime >= npc.JogBurstUntil + 3.0f &&
+                        _rng.NextDouble() < 0.045 * safeDt)
+                    {
+                        npc.AnimState = GuessWhoNpcAnimState.JogBurst;
+                        npc.JogBurstUntil = nowTime + NextRange(JogBurstMinSec, JogBurstMaxSec);
                     }
 
                     // Rare playful hop pulse while moving
@@ -625,6 +869,8 @@ namespace ValheimPropHunt.Match
                     if (distSq <= WaypointArrivalRadius * WaypointArrivalRadius)
                     {
                         npc.Position = new GuessWhoVec3(target.X, target.Y, target.Z);
+                        npc.VelX = 0f;
+                        npc.VelZ = 0f;
                         npc.CurrentSpeed = 0f;
 
                         if (hasTargetAmbientPoi)
@@ -664,31 +910,49 @@ namespace ValheimPropHunt.Match
                         {
                             npc.AnimState = GuessWhoNpcAnimState.Idle;
                             npc.StateTimer = NextRange(PauseMinSec, PauseMaxSec);
+                            npc.IdleLookTargetYawDeg = npc.YawDeg;
+                            npc.NextIdleLookTime = nowTime + NextRange(0.9f, 2.0f);
                         }
                     }
                     else
                     {
                         float moveSpeed = (npc.AnimState == GuessWhoNpcAnimState.JogBurst || nowTime < npc.JogBurstUntil)
-                            ? JogBurstSpeed
-                            : NormalStrollSpeed;
+                            ? npcJogSpeed
+                            : npcStrollSpeed;
                         float dist = (float)Math.Sqrt(distSq);
                         float dirX = dx / dist;
                         float dirZ = dz / dist;
+
+                        GroundedBotNavMath.ComputePredictiveCrowdAvoidanceSteer(
+                            npc.Position.X,
+                            npc.Position.Y,
+                            npc.Position.Z,
+                            dirX * moveSpeed,
+                            dirZ * moveSpeed,
+                            dirX,
+                            dirZ,
+                            npc.Id,
+                            _crowdNeighbors,
+                            out float steerX,
+                            out float steerZ);
+
                         float step = moveSpeed * safeDt;
-                        if (step > dist)
+                        if (step > dist && Math.Abs(steerX - dirX) < 0.12f && Math.Abs(steerZ - dirZ) < 0.12f)
                         {
                             step = dist;
                         }
 
                         float tY = dist > 0.001f ? Math.Min(1f, step / dist) : 1f;
+                        float nextX = npc.Position.X + steerX * step;
+                        float nextZ = npc.Position.Z + steerZ * step;
+                        ClampInsideArenaBounds(ref nextX, ref nextZ);
                         float nextY = npc.Position.Y + (target.Y - npc.Position.Y) * tY;
-                        npc.Position = new GuessWhoVec3(
-                            npc.Position.X + dirX * step,
-                            nextY,
-                            npc.Position.Z + dirZ * step);
+                        npc.Position = new GuessWhoVec3(nextX, nextY, nextZ);
 
-                        float desiredYaw = NormalizeAngle((float)(Math.Atan2(dirX, dirZ) * (180.0 / Math.PI)));
+                        float desiredYaw = NormalizeAngle((float)(Math.Atan2(steerX, steerZ) * (180.0 / Math.PI)));
                         npc.YawDeg = MoveTowardsAngle(npc.YawDeg, desiredYaw, TurnSpeedDegPerSec * safeDt);
+                        npc.VelX = (nextX - startPos.X) / safeDt;
+                        npc.VelZ = (nextZ - startPos.Z) / safeDt;
                         npc.CurrentSpeed = moveSpeed;
                     }
                     continue;
@@ -699,6 +963,8 @@ namespace ValheimPropHunt.Match
                     npc.AnimState == GuessWhoNpcAnimState.HammerWork ||
                     npc.AnimState == GuessWhoNpcAnimState.WarmHearth)
                 {
+                    npc.VelX = 0f;
+                    npc.VelZ = 0f;
                     npc.CurrentSpeed = 0f;
                     npc.StateTimer -= safeDt;
                     if (npc.StateTimer <= 0f)
@@ -713,6 +979,8 @@ namespace ValheimPropHunt.Match
                 // 6. InspectTask (Fake Rune-Touch Task channeling 2.5-4.5s) -> Turning -> Walk
                 if (npc.AnimState == GuessWhoNpcAnimState.InspectTask)
                 {
+                    npc.VelX = 0f;
+                    npc.VelZ = 0f;
                     npc.CurrentSpeed = 0f;
                     npc.StateTimer -= safeDt;
                     if (npc.StateTimer <= 0f)
@@ -725,6 +993,8 @@ namespace ValheimPropHunt.Match
                 // 7. SocialChat (Paired 2-3 NPC conversation clusters) -> Turning -> Walk
                 if (npc.AnimState == GuessWhoNpcAnimState.SocialChat)
                 {
+                    npc.VelX = 0f;
+                    npc.VelZ = 0f;
                     npc.CurrentSpeed = 0f;
                     npc.StateTimer -= safeDt;
                     if (npc.StateTimer <= 0f)
@@ -736,10 +1006,26 @@ namespace ValheimPropHunt.Match
                     continue;
                 }
 
-                // 8. PausingAtPoi (Idle) -> IdleEmote or Turning -> Walk
+                // 8. PausingAtPoi (Idle) -> subtle look-around yaw drift (+/-18..35 deg) -> IdleEmote or Turning -> Walk
                 if (npc.AnimState == GuessWhoNpcAnimState.Idle)
                 {
+                    npc.VelX = 0f;
+                    npc.VelZ = 0f;
                     npc.CurrentSpeed = 0f;
+
+                    if (!foundNearestSeeker)
+                    {
+                        if (nowTime >= npc.NextIdleLookTime)
+                        {
+                            float lookSign = _rng.Next(0, 2) == 0 ? 1f : -1f;
+                            float lookOffset = NextRange(18.0f, 35.0f);
+                            npc.IdleLookTargetYawDeg = NormalizeAngle(npc.YawDeg + lookSign * lookOffset);
+                            npc.NextIdleLookTime = nowTime + NextRange(1.4f, 3.0f);
+                        }
+
+                        npc.YawDeg = MoveTowardsAngle(npc.YawDeg, npc.IdleLookTargetYawDeg, 55f * safeDt);
+                    }
+
                     npc.StateTimer -= safeDt;
                     if (npc.StateTimer <= 0f)
                     {
@@ -760,6 +1046,8 @@ namespace ValheimPropHunt.Match
                 // 9. IdleEmote -> Turning -> Walk
                 if (npc.AnimState == GuessWhoNpcAnimState.Emote)
                 {
+                    npc.VelX = 0f;
+                    npc.VelZ = 0f;
                     npc.CurrentSpeed = 0f;
                     npc.StateTimer -= safeDt;
                     if (npc.StateTimer <= 0f)
@@ -771,6 +1059,8 @@ namespace ValheimPropHunt.Match
                 // Recompute realized horizontal speed for suspicion evaluation parity
                 float movedSq = startPos.HorizontalDistanceSq(npc.Position);
                 npc.CurrentSpeed = movedSq > 1e-6f ? (float)Math.Sqrt(movedSq) / safeDt : 0f;
+                npc.VelX = (npc.Position.X - startPos.X) / safeDt;
+                npc.VelZ = (npc.Position.Z - startPos.Z) / safeDt;
             }
         }
 
@@ -861,6 +1151,7 @@ namespace ValheimPropHunt.Match
                 }
 
                 bool isScattering = npc.AnimState == GuessWhoNpcAnimState.Scatter;
+                bool isJogBurst = npc.AnimState == GuessWhoNpcAnimState.JogBurst;
                 bool isCalmAmbient = npc.AnimState == GuessWhoNpcAnimState.SocialChat ||
                                      npc.AnimState == GuessWhoNpcAnimState.SitBench ||
                                      npc.AnimState == GuessWhoNpcAnimState.HammerWork ||
@@ -872,7 +1163,8 @@ namespace ValheimPropHunt.Match
                     isSocialCluster: isCalmAmbient,
                     excludeNpcId: npc.Id,
                     distSq: distSq,
-                    visionRangeSq: visionRangeSq);
+                    visionRangeSq: visionRangeSq,
+                    isJogBurst: isJogBurst);
 
                 if (score > bestScore)
                 {
@@ -1016,7 +1308,7 @@ namespace ValheimPropHunt.Match
             nearest.TargetAmbientPoiIndex = -1;
             if (nowTime >= nearest.ScatterUntil)
             {
-                nearest.TargetWaypointIndex = PickDifferentWaypointIndex(nearest.TargetWaypointIndex);
+                nearest.TargetWaypointIndex = PickDifferentWaypointIndex(nearest.TargetWaypointIndex, nearest.Id);
                 nearest.AnimState = GuessWhoNpcAnimState.Walk;
                 nearest.CurrentSpeed = NormalStrollSpeed;
                 nearest.StateTimer = 0f;
@@ -1217,6 +1509,7 @@ namespace ValheimPropHunt.Match
             _hiderTasks.Clear();
             _hiderVariants.Clear();
             _hiderSwapReadyTime.Clear();
+            _crowdNeighbors.Clear();
             _socialClusterCheckAccum = 0f;
             _centerX = 0f;
             _centerY = 0f;
@@ -1323,7 +1616,74 @@ namespace ValheimPropHunt.Match
                 float cx = (a.Position.X + b.Position.X + (c != null ? c.Position.X : 0f)) / count;
                 float cy = (a.Position.Y + b.Position.Y + (c != null ? c.Position.Y : 0f)) / count;
                 float cz = (a.Position.Z + b.Position.Z + (c != null ? c.Position.Z : 0f)) / count;
+
+                // Avoid stacking a new conversation circle directly on top of an already-active SocialChat cluster
+                bool overlapsExistingCluster = false;
+                for (int k = 0; k < _npcs.Count; k++)
+                {
+                    GuessWhoNpcState other = _npcs[k];
+                    if (other.AnimState != GuessWhoNpcAnimState.SocialChat ||
+                        other.Id == a.Id || other.Id == b.Id || (c != null && other.Id == c.Id))
+                    {
+                        continue;
+                    }
+
+                    float odx = other.Position.X - cx;
+                    float odz = other.Position.Z - cz;
+                    if (odx * odx + odz * odz < 2.2f * 2.2f)
+                    {
+                        overlapsExistingCluster = true;
+                        break;
+                    }
+                }
+
+                if (overlapsExistingCluster)
+                {
+                    continue;
+                }
+
+                // Enforce a 1.40..1.85m conversation circle floor so conversing villagers never stand < 1.30m apart.
+                float desiredChord = NextRange(1.45f, 1.82f);
+                float ringRadius = c != null
+                    ? desiredChord / 1.7320508f  // equilateral triangle circumradius for chord = 1.45..1.82m
+                    : desiredChord * 0.5f;       // opposite pair diameter = 1.45..1.82m
+
+                // Pull cluster centroid slightly inward if near arena rim so circle clamping never collapses spacing.
+                float maxCentroidDist = Math.Max(0.5f, _arenaRadius * 0.96f - ringRadius - 0.10f);
+                float cdx = cx - _centerX;
+                float cdz = cz - _centerZ;
+                float cDistSq = cdx * cdx + cdz * cdz;
+                if (cDistSq > maxCentroidDist * maxCentroidDist)
+                {
+                    float cDist = (float)Math.Sqrt(cDistSq);
+                    cx = _centerX + (cdx / cDist) * maxCentroidDist;
+                    cz = _centerZ + (cdz / cDist) * maxCentroidDist;
+                }
+
                 var centroid = new GuessWhoVec3(cx, cy, cz);
+
+                double baseAngle;
+                float adx = a.Position.X - cx;
+                float adz = a.Position.Z - cz;
+                if (adx * adx + adz * adz > 1e-4f)
+                {
+                    baseAngle = Math.Atan2(adz, adx);
+                }
+                else
+                {
+                    baseAngle = (a.Id * 1.13) % (Math.PI * 2.0);
+                }
+
+                PlaceOnConversationCircle(a, centroid, ringRadius, baseAngle);
+                if (c != null)
+                {
+                    PlaceOnConversationCircle(b, centroid, ringRadius, baseAngle + (Math.PI * 2.0 / 3.0));
+                    PlaceOnConversationCircle(c, centroid, ringRadius, baseAngle + (Math.PI * 4.0 / 3.0));
+                }
+                else
+                {
+                    PlaceOnConversationCircle(b, centroid, ringRadius, baseAngle + Math.PI);
+                }
 
                 float duration = NextRange(SocialChatMinSec, SocialChatMaxSec);
                 EnterSocialChat(a, centroid, b.Id, duration, 0);
@@ -1333,6 +1693,16 @@ namespace ValheimPropHunt.Match
                     EnterSocialChat(c, centroid, a.Id, duration, 2);
                 }
             }
+        }
+
+        private void PlaceOnConversationCircle(GuessWhoNpcState npc, GuessWhoVec3 centroid, float radius, double angleRad)
+        {
+            float px = centroid.X + (float)(Math.Cos(angleRad) * radius);
+            float pz = centroid.Z + (float)(Math.Sin(angleRad) * radius);
+            ClampInsideArenaBounds(ref px, ref pz);
+            npc.Position = new GuessWhoVec3(px, npc.Position.Y, pz);
+            npc.VelX = 0f;
+            npc.VelZ = 0f;
         }
 
         private static void EnterSocialChat(
@@ -1371,11 +1741,13 @@ namespace ValheimPropHunt.Match
             bool isSocialCluster,
             byte excludeNpcId,
             float distSq,
-            float visionRangeSq)
+            float visionRangeSq,
+            bool isJogBurst = false)
         {
             float score = 0.25f;
 
-            // 1. Speed anomaly: sprinting or jogging faster than normal stroll speed
+            // 1. Speed anomaly: sprinting faster than crowd jog burst is highly suspicious;
+            // brief crowd JogBurst (~4.6 m/s) near peers is treated as normal villager hurry.
             if (!isScattering)
             {
                 if (candidateSpeed >= 5.0f)
@@ -1384,7 +1756,7 @@ namespace ValheimPropHunt.Match
                 }
                 else if (candidateSpeed >= 3.4f)
                 {
-                    score += 0.70f;
+                    score += isJogBurst ? 0.25f : 0.45f;
                 }
                 else if (candidateSpeed >= 0.4f)
                 {
@@ -1583,7 +1955,7 @@ namespace ValheimPropHunt.Match
             else
             {
                 npc.TargetAmbientPoiIndex = -1;
-                npc.TargetWaypointIndex = PickDifferentWaypointIndex(npc.TargetWaypointIndex);
+                npc.TargetWaypointIndex = PickDifferentWaypointIndex(npc.TargetWaypointIndex, npc.Id);
                 destination = _waypoints[npc.TargetWaypointIndex];
             }
 
@@ -1718,12 +2090,96 @@ namespace ValheimPropHunt.Match
             _arenaRadius = Math.Max(6.0f, (float)Math.Sqrt(maxDistSq));
         }
 
-        private int PickDifferentWaypointIndex(int currentIdx)
+        private int PickDifferentWaypointIndex(int currentIdx, byte excludeNpcId = 0)
         {
             int wpCount = _waypoints.Count;
             if (wpCount <= 1)
             {
                 return 0;
+            }
+
+            const float occupiedRadiusSq = 1.6f * 1.6f;
+            int bestIdx = -1;
+            int bestConflicts = int.MaxValue;
+            float bestMinClearSq = -1f;
+
+            int start = _rng.Next(0, wpCount);
+            int sampleCount = wpCount;
+            const int stride = 1;
+
+            for (int step = 0; step < sampleCount; step++)
+            {
+                int cand = (start + step * stride) % wpCount;
+                if (cand == currentIdx)
+                {
+                    continue;
+                }
+
+                GuessWhoVec3 candPos = _waypoints[cand];
+                int conflicts = 0;
+                float minDistSq = float.MaxValue;
+
+                for (int n = 0; n < _npcs.Count; n++)
+                {
+                    GuessWhoNpcState other = _npcs[n];
+                    if (excludeNpcId != 0 && other.Id == excludeNpcId)
+                    {
+                        continue;
+                    }
+
+                    if (other.TargetAmbientPoiIndex < 0 && other.TargetWaypointIndex == cand)
+                    {
+                        conflicts += 2;
+                        minDistSq = 0f;
+                    }
+
+                    if (Math.Abs(other.Position.Y - candPos.Y) <= VerticalToleranceMeters)
+                    {
+                        float posDistSq = other.Position.HorizontalDistanceSq(candPos);
+                        if (posDistSq < occupiedRadiusSq)
+                        {
+                            conflicts++;
+                        }
+
+                        if (posDistSq < minDistSq)
+                        {
+                            minDistSq = posDistSq;
+                        }
+                    }
+
+                    if (other.TargetAmbientPoiIndex < 0 &&
+                        other.TargetWaypointIndex >= 0 &&
+                        other.TargetWaypointIndex < wpCount &&
+                        other.TargetWaypointIndex != cand)
+                    {
+                        float targetDistSq = _waypoints[other.TargetWaypointIndex].HorizontalDistanceSq(candPos);
+                        if (targetDistSq < occupiedRadiusSq)
+                        {
+                            conflicts++;
+                            if (targetDistSq < minDistSq)
+                            {
+                                minDistSq = targetDistSq;
+                            }
+                        }
+                    }
+                }
+
+                if (conflicts == 0)
+                {
+                    return cand;
+                }
+
+                if (conflicts < bestConflicts || (conflicts == bestConflicts && minDistSq > bestMinClearSq))
+                {
+                    bestConflicts = conflicts;
+                    bestMinClearSq = minDistSq;
+                    bestIdx = cand;
+                }
+            }
+
+            if (bestIdx >= 0)
+            {
+                return bestIdx;
             }
 
             int next = _rng.Next(0, wpCount);
@@ -1733,6 +2189,13 @@ namespace ValheimPropHunt.Match
             }
 
             return next;
+        }
+
+        private static float ComputeDeterministicSpeedFactor(byte npcId)
+        {
+            // Deterministic +/-4% per-NPC stroll micro-variance in [0.96, 1.04]
+            float t = (((npcId * 73 + 17) % 100) / 99f);
+            return 0.96f + t * 0.08f;
         }
 
         private void ShuffleIndices(int[] indices)

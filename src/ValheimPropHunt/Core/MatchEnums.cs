@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace ValheimPropHunt.Core
 {
@@ -1146,6 +1147,200 @@ namespace ValheimPropHunt.Core
             float blendZ = tcz * 0.78f + ndz * 0.22f;
             NormalizeHorizontal(blendX, blendZ, out steerDirX, out steerDirZ);
             return true;
+        }
+
+        /// <summary>
+        /// Predictive crowd avoidance and anti-stacking steering for grounded and sky-arena actors.
+        /// Ignores neighbors with |dy| &gt; 2.4m or distSq &lt; 0.0001m, applies smooth inverse-distance
+        /// repulsion inside <paramref name="personalSpaceMeters"/>, and adds a predictive time-to-closest-approach
+        /// lateral tangent impulse before contact inside <paramref name="passRadiusMeters"/> * 2.4.
+        /// </summary>
+        public static void ComputePredictiveCrowdAvoidanceSteer(
+            float selfX,
+            float selfY,
+            float selfZ,
+            float selfVx,
+            float selfVz,
+            float desiredDirX,
+            float desiredDirZ,
+            int selfSeed,
+            IReadOnlyList<(float X, float Y, float Z, float Vx, float Vz)> neighbors,
+            out float steerDirX,
+            out float steerDirZ,
+            float personalSpaceMeters = 1.40f,
+            float passRadiusMeters = 1.65f,
+            float lookaheadSec = 1.15f)
+        {
+            NormalizeHorizontal(desiredDirX, desiredDirZ, out float desX, out float desZ);
+
+            if (neighbors == null || neighbors.Count == 0 ||
+                !IsFinite(selfX) || !IsFinite(selfY) || !IsFinite(selfZ))
+            {
+                steerDirX = desX;
+                steerDirZ = desZ;
+                return;
+            }
+
+            float svx = IsFinite(selfVx) ? selfVx : 0f;
+            float svz = IsFinite(selfVz) ? selfVz : 0f;
+            float personalSpace = IsFinite(personalSpaceMeters) && personalSpaceMeters > 0.05f
+                ? personalSpaceMeters
+                : 1.40f;
+            float passRadius = IsFinite(passRadiusMeters) && passRadiusMeters > 0.05f
+                ? passRadiusMeters
+                : 1.65f;
+            float lookahead = IsFinite(lookaheadSec) && lookaheadSec >= 0f
+                ? lookaheadSec
+                : 1.15f;
+
+            float personalSpaceSq = personalSpace * personalSpace;
+            float passRadiusSq = passRadius * passRadius;
+            float maxCheckRange = Math.Max(personalSpace, passRadius * 2.4f);
+            float maxCheckRangeSq = maxCheckRange * maxCheckRange;
+
+            // Unity XZ right-hand vector for forward (desX, desZ): right = (desZ, -desX)
+            float rightX = desZ;
+            float rightZ = -desX;
+            float seedSign = (selfSeed & 1) == 0 ? 1f : -1f;
+
+            float avoidX = 0f;
+            float avoidZ = 0f;
+            bool hadInfluence = false;
+
+            int count = neighbors.Count;
+            for (int i = 0; i < count; i++)
+            {
+                var n = neighbors[i];
+                if (!IsFinite(n.X) || !IsFinite(n.Y) || !IsFinite(n.Z))
+                {
+                    continue;
+                }
+
+                float dy = n.Y - selfY;
+                if (Math.Abs(dy) > SameFloorVerticalToleranceMeters)
+                {
+                    continue;
+                }
+
+                float relPx = n.X - selfX;
+                float relPz = n.Z - selfZ;
+                float distSq = relPx * relPx + relPz * relPz;
+                if (distSq < 0.0001f || distSq > maxCheckRangeSq)
+                {
+                    continue;
+                }
+
+                float dist = (float)Math.Sqrt(distSq);
+                float invDist = 1f / dist;
+                float toNeighborX = relPx * invDist;
+                float toNeighborZ = relPz * invDist;
+
+                // 1. Personal-space inverse-distance repulsion
+                if (distSq < personalSpaceSq)
+                {
+                    float closeness = (personalSpace - dist) / personalSpace;
+                    float repulseMag = closeness * (1.35f + 0.95f / Math.Max(0.25f, dist));
+                    avoidX -= toNeighborX * repulseMag;
+                    avoidZ -= toNeighborZ * repulseMag;
+                    hadInfluence = true;
+                }
+
+                // 2. Predictive CPA lateral tangent steering before contact
+                float nvx = IsFinite(n.Vx) ? n.Vx : 0f;
+                float nvz = IsFinite(n.Vz) ? n.Vz : 0f;
+                float relVx = nvx - svx;
+                float relVz = nvz - svz;
+                float relVSq = relVx * relVx + relVz * relVz;
+
+                float tCpa = 0f;
+                if (relVSq > 1e-4f)
+                {
+                    float rawT = -(relPx * relVx + relPz * relVz) / relVSq;
+                    if (rawT > 0f)
+                    {
+                        tCpa = rawT > lookahead ? lookahead : rawT;
+                    }
+                }
+
+                float cpaX = relPx + relVx * tCpa;
+                float cpaZ = relPz + relVz * tCpa;
+                float distAtCpaSq = cpaX * cpaX + cpaZ * cpaZ;
+
+                if (distAtCpaSq < passRadiusSq)
+                {
+                    float forwardDot = desX * toNeighborX + desZ * toNeighborZ;
+                    if (forwardDot > -0.25f || dist < passRadius)
+                    {
+                        float distAtCpa = (float)Math.Sqrt(distAtCpaSq);
+                        float urgency = (passRadius - distAtCpa) / passRadius;
+                        float timeWeight = 1f / (1f + tCpa * 0.70f);
+
+                        float lateralOffset = relPx * rightX + relPz * rightZ;
+                        float nSpeedSq = nvx * nvx + nvz * nvz;
+                        float sideSign;
+
+                        if (nSpeedSq < 0.25f && Math.Abs(lateralOffset) > 0.30f)
+                        {
+                            // Pass stationary obstacle on its clearer side
+                            sideSign = lateralOffset > 0f ? -1f : 1f;
+                        }
+                        else if (nSpeedSq >= 0.25f && (desX * nvx + desZ * nvz) > 0.60f && Math.Abs(lateralOffset) <= 0.35f)
+                        {
+                            // Co-moving neighbor directly ahead: break symmetry deterministically via actor seed
+                            sideSign = seedSign;
+                        }
+                        else
+                        {
+                            // Consistent right-hand passing rule so head-on actors always steer to opposite sides
+                            sideSign = 1f;
+                        }
+
+                        float tangentMag = urgency * timeWeight * 1.75f;
+                        avoidX += rightX * (sideSign * tangentMag);
+                        avoidZ += rightZ * (sideSign * tangentMag);
+
+                        if (distAtCpa > 0.01f && dist < passRadius)
+                        {
+                            float awayMag = urgency * 0.50f;
+                            avoidX -= (cpaX / distAtCpa) * awayMag;
+                            avoidZ -= (cpaZ / distAtCpa) * awayMag;
+                        }
+
+                        hadInfluence = true;
+                    }
+                }
+            }
+
+            if (!hadInfluence)
+            {
+                steerDirX = desX;
+                steerDirZ = desZ;
+                return;
+            }
+
+            float avoidMagSq = avoidX * avoidX + avoidZ * avoidZ;
+            const float maxAvoidMag = 3.2f;
+            if (avoidMagSq > maxAvoidMag * maxAvoidMag)
+            {
+                float scale = maxAvoidMag / (float)Math.Sqrt(avoidMagSq);
+                avoidX *= scale;
+                avoidZ *= scale;
+            }
+
+            float blendX = desX + avoidX;
+            float blendZ = desZ + avoidZ;
+            float blendSq = blendX * blendX + blendZ * blendZ;
+            if (blendSq <= 1e-6f || !IsFinite(blendX) || !IsFinite(blendZ))
+            {
+                steerDirX = rightX * seedSign;
+                steerDirZ = rightZ * seedSign;
+                NormalizeHorizontal(steerDirX, steerDirZ, out steerDirX, out steerDirZ);
+                return;
+            }
+
+            float invBlend = 1f / (float)Math.Sqrt(blendSq);
+            steerDirX = blendX * invBlend;
+            steerDirZ = blendZ * invBlend;
         }
 
         public static void NormalizeHorizontal(float x, float z, out float nx, out float nz)

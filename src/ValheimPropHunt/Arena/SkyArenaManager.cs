@@ -147,6 +147,10 @@ namespace ValheimPropHunt.Arena
         private static readonly List<Component> StripStage3c = new List<Component>(8);
         private static readonly List<Component> StripStage4 = new List<Component>(8);
         private static readonly List<Renderer> SharedVisualRenderers = new List<Renderer>(16);
+        private static ZNetScene _cachedPrefabNetScene;
+        private static readonly Dictionary<string, GameObject> PrefabLookupCache =
+            new Dictionary<string, GameObject>(StringComparer.Ordinal);
+        private static Dictionary<string, string> _embeddedResourceNameLookup;
         private static readonly Dictionary<string, BlueprintDefinition> EmbeddedBlueprintCache =
             new Dictionary<string, BlueprintDefinition>(StringComparer.OrdinalIgnoreCase);
         private static readonly Dictionary<string, CachedFileBlueprint> CustomBlueprintCache =
@@ -1200,7 +1204,7 @@ namespace ValheimPropHunt.Arena
                 string prefabName = campPrefabs[spawnedCount < campPrefabs.Length
                     ? spawnedCount
                     : rng.Next(0, campPrefabs.Length)];
-                GameObject prefab = ZNetScene.instance.GetPrefab(prefabName);
+                GameObject prefab = GetCachedPrefab(prefabName);
                 if (prefab == null)
                 {
                     continue;
@@ -1308,9 +1312,36 @@ namespace ValheimPropHunt.Arena
             }
         }
 
+        private static GameObject GetCachedPrefab(string prefabName)
+        {
+            ZNetScene netScene = ZNetScene.instance;
+            if (netScene == null || string.IsNullOrWhiteSpace(prefabName))
+            {
+                return null;
+            }
+
+            if (_cachedPrefabNetScene != netScene)
+            {
+                _cachedPrefabNetScene = netScene;
+                PrefabLookupCache.Clear();
+            }
+
+            if (PrefabLookupCache.TryGetValue(prefabName, out GameObject cached))
+            {
+                if (cached != null || ReferenceEquals(cached, null))
+                {
+                    return cached;
+                }
+            }
+
+            GameObject resolved = netScene.GetPrefab(prefabName);
+            PrefabLookupCache[prefabName] = resolved;
+            return resolved;
+        }
+
         private static bool SpawnSkirtPiece(SkirtPiecePlacement skirt, Vector3 origin, int arenaInstanceId)
         {
-            GameObject prefab = ZNetScene.instance.GetPrefab(skirt.Prefab);
+            GameObject prefab = GetCachedPrefab(skirt.Prefab);
             if (prefab == null)
             {
                 return false;
@@ -1426,7 +1457,7 @@ namespace ValheimPropHunt.Arena
             bool builtOnGround = false,
             IReadOnlyList<Vector2> floorTileXZ = null)
         {
-            GameObject prefab = ZNetScene.instance.GetPrefab(piece.Prefab);
+            GameObject prefab = GetCachedPrefab(piece.Prefab);
             if (prefab == null)
             {
                 Jotunn.Logger.LogWarning($"[SkyArenaManager] Prefab '{piece.Prefab}' missing in ZNetScene; skipping.");
@@ -2174,7 +2205,7 @@ namespace ValheimPropHunt.Arena
                 bool hasBlueTorch = false;
                 if (ZNetScene.instance != null)
                 {
-                    GameObject torchPrefab = ZNetScene.instance.GetPrefab("piece_groundtorch_blue");
+                    GameObject torchPrefab = GetCachedPrefab("piece_groundtorch_blue");
                     if (torchPrefab != null && TryAttachZeroZdoVisualPrefab(beacon.transform, torchPrefab, out GameObject torchHolder))
                     {
                         if (hasGuardStone && torchHolder != null)
@@ -2243,8 +2274,8 @@ namespace ValheimPropHunt.Arena
                 return;
             }
 
-            GameObject prefab = ZNetScene.instance.GetPrefab(OdinStormPrimaryVfxPrefab)
-                                ?? ZNetScene.instance.GetPrefab(OdinStormFallbackVfxPrefab);
+            GameObject prefab = GetCachedPrefab(OdinStormPrimaryVfxPrefab)
+                                ?? GetCachedPrefab(OdinStormFallbackVfxPrefab);
             if (prefab == null)
             {
                 return;
@@ -2469,9 +2500,9 @@ namespace ValheimPropHunt.Arena
 
             if (ZNetScene.instance != null)
             {
-                return ZNetScene.instance.GetPrefab("LuredWisp")
-                       ?? ZNetScene.instance.GetPrefab("demister_ball")
-                       ?? ZNetScene.instance.GetPrefab("SurtlingCore");
+                return GetCachedPrefab("LuredWisp")
+                       ?? GetCachedPrefab("demister_ball")
+                       ?? GetCachedPrefab("SurtlingCore");
             }
 
             return null;
@@ -2779,9 +2810,7 @@ namespace ValheimPropHunt.Arena
             bool hasPortalA = IsFiniteVector(portalA) && portalA.sqrMagnitude > 1f;
             bool hasPortalB = IsFiniteVector(portalB) && portalB.sqrMagnitude > 1f;
 
-            GameObject portalPrefab = ZNetScene.instance != null
-                ? ZNetScene.instance.GetPrefab("portal_wood")
-                : null;
+            GameObject portalPrefab = GetCachedPrefab("portal_wood");
 
             if (hasPortalA)
             {
@@ -2801,9 +2830,7 @@ namespace ValheimPropHunt.Arena
 
             if (fermenters != null && fermenters.Count > 0)
             {
-                GameObject fermenterPrefab = ZNetScene.instance != null
-                    ? ZNetScene.instance.GetPrefab("fermenter")
-                    : null;
+                GameObject fermenterPrefab = GetCachedPrefab("fermenter");
 
                 for (int i = 0; i < fermenters.Count; i++)
                 {
@@ -3020,7 +3047,7 @@ namespace ValheimPropHunt.Arena
             Material ghostMaterial = GetOrCreateMirageGhostMaterial();
             EnsureMirageGhostPropertyIds();
             GameObject propPrefab = !string.IsNullOrWhiteSpace(propPrefabName)
-                ? ZNetScene.instance.GetPrefab(propPrefabName)
+                ? GetCachedPrefab(propPrefabName)
                 : null;
 
             Vector3 delta = posB - posA;
@@ -3757,9 +3784,9 @@ namespace ValheimPropHunt.Arena
                 return;
             }
 
-            GameObject prefab = ZNetScene.instance.GetPrefab(primaryPrefabName)
-                ?? ZNetScene.instance.GetPrefab("ShieldBanded")
-                ?? ZNetScene.instance.GetPrefab("ShieldWood");
+            GameObject prefab = GetCachedPrefab(primaryPrefabName)
+                ?? GetCachedPrefab("ShieldBanded")
+                ?? GetCachedPrefab("ShieldWood");
             if (prefab == null)
             {
                 return;
@@ -4324,11 +4351,9 @@ namespace ValheimPropHunt.Arena
             root.hideFlags = HideFlags.HideAndDontSave;
             root.SetActive(false);
 
-            GameObject stonePrefab = ZNetScene.instance != null
-                ? (ZNetScene.instance.GetPrefab("guard_stone")
-                   ?? ZNetScene.instance.GetPrefab("stone_pillar")
-                   ?? ZNetScene.instance.GetPrefab("piece_groundtorch_blue"))
-                : null;
+            GameObject stonePrefab = GetCachedPrefab("guard_stone")
+                ?? GetCachedPrefab("stone_pillar")
+                ?? GetCachedPrefab("piece_groundtorch_blue");
 
             for (int i = 0; i < placements.Count && i < RunicBoundaryStones.Length; i++)
             {
@@ -4632,7 +4657,7 @@ namespace ValheimPropHunt.Arena
                     continue;
                 }
 
-                GameObject prefab = ZNetScene.instance.GetPrefab(name);
+                GameObject prefab = GetCachedPrefab(name);
                 if (prefab != null && TryAttachZeroZdoVisualPrefab(parent, prefab, out _))
                 {
                     return true;
@@ -4846,16 +4871,16 @@ namespace ValheimPropHunt.Arena
             }
 
             GameObject prefab = !string.IsNullOrEmpty(primaryPrefabName)
-                ? ZNetScene.instance.GetPrefab(primaryPrefabName)
+                ? GetCachedPrefab(primaryPrefabName)
                 : null;
             if (prefab == null && !string.IsNullOrEmpty(fallback1Name))
             {
-                prefab = ZNetScene.instance.GetPrefab(fallback1Name);
+                prefab = GetCachedPrefab(fallback1Name);
             }
 
             if (prefab == null && !string.IsNullOrEmpty(fallback2Name))
             {
-                prefab = ZNetScene.instance.GetPrefab(fallback2Name);
+                prefab = GetCachedPrefab(fallback2Name);
             }
 
             if (prefab == null)
@@ -5749,7 +5774,7 @@ namespace ValheimPropHunt.Arena
                 string[] wildernessPrefabs = GroundedArenaLocator.WildernessOpenWorldPropPrefabs;
                 for (int i = 0; i < wildernessPrefabs.Length; i++)
                 {
-                    GameObject pf = ZNetScene.instance.GetPrefab(wildernessPrefabs[i]);
+                    GameObject pf = GetCachedPrefab(wildernessPrefabs[i]);
                     if (pf != null)
                     {
                         validPrefabs.Add(pf);
@@ -5790,7 +5815,7 @@ namespace ValheimPropHunt.Arena
                         continue;
                     }
 
-                    GameObject pf = ZNetScene.instance.GetPrefab(PreferredDecoyPrefabs[i]);
+                    GameObject pf = GetCachedPrefab(PreferredDecoyPrefabs[i]);
                     if (pf != null)
                     {
                         validPrefabs.Add(pf);
@@ -5808,7 +5833,7 @@ namespace ValheimPropHunt.Arena
                             continue;
                         }
 
-                        GameObject pf = ZNetScene.instance.GetPrefab(prefabName);
+                        GameObject pf = GetCachedPrefab(prefabName);
                         if (pf != null)
                         {
                             validPrefabs.Add(pf);
@@ -5822,7 +5847,7 @@ namespace ValheimPropHunt.Arena
                 string[] indoorPrefabs = GroundedArenaLocator.IndoorHallPreferredPropPrefabs;
                 for (int i = 0; i < indoorPrefabs.Length; i++)
                 {
-                    GameObject pf = ZNetScene.instance.GetPrefab(indoorPrefabs[i]);
+                    GameObject pf = GetCachedPrefab(indoorPrefabs[i]);
                     if (pf != null)
                     {
                         validPrefabs.Add(pf);
@@ -5839,7 +5864,7 @@ namespace ValheimPropHunt.Arena
                         continue;
                     }
 
-                    GameObject pf = ZNetScene.instance.GetPrefab(PreferredDecoyPrefabs[i]);
+                    GameObject pf = GetCachedPrefab(PreferredDecoyPrefabs[i]);
                     if (pf != null)
                     {
                         validPrefabs.Add(pf);
@@ -5857,7 +5882,7 @@ namespace ValheimPropHunt.Arena
                         continue;
                     }
 
-                    GameObject pf = ZNetScene.instance.GetPrefab(prefabName);
+                    GameObject pf = GetCachedPrefab(prefabName);
                     if (pf != null)
                     {
                         validPrefabs.Add(pf);
@@ -6011,24 +6036,74 @@ namespace ValheimPropHunt.Arena
                 return null;
             }
 
-            if (EmbeddedBlueprintCache.TryGetValue(arenaName, out BlueprintDefinition cached))
+            string trimmed = arenaName.Trim();
+            string expectedResourceName = EmbeddedPrefix + trimmed + ".blueprint";
+            if (EmbeddedBlueprintCache.TryGetValue(expectedResourceName, out BlueprintDefinition cached) ||
+                EmbeddedBlueprintCache.TryGetValue(trimmed, out cached))
             {
                 return cached;
             }
 
             Assembly asm = typeof(SkyArenaManager).Assembly;
-            string resourceName = EmbeddedPrefix + arenaName + ".blueprint";
-            using (Stream stream = asm.GetManifestResourceStream(resourceName))
+            string actualResourceName = ResolveEmbeddedResourceName(asm, trimmed, expectedResourceName);
+            if (string.IsNullOrEmpty(actualResourceName))
+            {
+                return null;
+            }
+
+            if (EmbeddedBlueprintCache.TryGetValue(actualResourceName, out cached))
+            {
+                EmbeddedBlueprintCache[trimmed] = cached;
+                return cached;
+            }
+
+            using (Stream stream = asm.GetManifestResourceStream(actualResourceName))
             {
                 if (stream != null)
                 {
                     using (var reader = new StreamReader(stream))
                     {
                         BlueprintDefinition parsed = BlueprintParser.Parse(reader.ReadToEnd());
-                        EmbeddedBlueprintCache[arenaName] = parsed;
+                        EmbeddedBlueprintCache[actualResourceName] = parsed;
+                        EmbeddedBlueprintCache[trimmed] = parsed;
                         return parsed;
                     }
                 }
+            }
+
+            return null;
+        }
+
+        private static string ResolveEmbeddedResourceName(Assembly asm, string arenaName, string expectedResourceName)
+        {
+            if (_embeddedResourceNameLookup == null)
+            {
+                var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                string[] resources = asm.GetManifestResourceNames();
+                for (int i = 0; i < resources.Length; i++)
+                {
+                    string res = resources[i];
+                    if (res.StartsWith(EmbeddedPrefix, StringComparison.OrdinalIgnoreCase) &&
+                        res.EndsWith(".blueprint", StringComparison.OrdinalIgnoreCase))
+                    {
+                        map[res] = res;
+                        string stem = res.Substring(
+                            EmbeddedPrefix.Length,
+                            res.Length - EmbeddedPrefix.Length - ".blueprint".Length);
+                        if (!string.IsNullOrWhiteSpace(stem))
+                        {
+                            map[stem] = res;
+                        }
+                    }
+                }
+
+                _embeddedResourceNameLookup = map;
+            }
+
+            if (_embeddedResourceNameLookup.TryGetValue(expectedResourceName, out string resolved) ||
+                _embeddedResourceNameLookup.TryGetValue(arenaName, out resolved))
+            {
+                return resolved;
             }
 
             return null;

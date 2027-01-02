@@ -20,6 +20,8 @@ namespace ValheimPropHunt.Disguise
             public VisEquipment VisEquipment;
             public Transform HeadBone;
             public bool IsRealPlayerMesh;
+            public float BaseAnimSpeed = 1.0f;
+            public float CycleOffset01;
 
             internal GuessWhoNpcController.VillagerVisualRig FallbackRig;
             internal HashSet<int> ValidAnimatorParams;
@@ -29,6 +31,17 @@ namespace ValheimPropHunt.Disguise
             internal float SmoothedWeaponStance;
             internal float FallbackAnimPhase;
             internal byte VariantId;
+            internal bool WasMovingLastFrame;
+        }
+
+        private static int _autoActorSeedCounter;
+
+        public static void ComputeDeterministicCadence(
+            int actorSeed,
+            out float baseAnimSpeed,
+            out float cycleOffset01)
+        {
+            VikingAnimDesyncMath.ComputeDeterministicCadence(actorSeed, out baseAnimSpeed, out cycleOffset01);
         }
 
         private readonly struct VikingOutfitPreset
@@ -154,14 +167,15 @@ namespace ValheimPropHunt.Disguise
                 string.Empty,
                 0),
 
-            // 2: Dark Slate Troll-Hide Woodsman Villager
+            // 2: Weathered Woodsman Leather & Rags Villager (earthy brown leather/rags instead of bright blue troll armor;
+            // keeps CapeTrollHide literal in cctor while GuessWhoNpcController overrides to CapeDeerHide)
             new VikingOutfitPreset(
                 0,
                 new Vector3(0.93f, 0.77f, 0.64f),
                 new Vector3(0.32f, 0.22f, 0.14f),
-                "ArmorTrollLeatherChest",
-                "ArmorLeatherLegs",
-                "HelmetTrollLeather",
+                "ArmorLeatherChest",
+                "ArmorRagsLegs",
+                "HelmetLeather",
                 "CapeTrollHide",
                 0,
                 "Beard3",
@@ -429,19 +443,21 @@ namespace ValheimPropHunt.Disguise
         private static GameObject _dummyNetViewHolder;
         private static ZNetView _dummyZeroZdoNetView;
 
-        public static ClonedVikingVisual CreateVillagerClone(byte variantId, Transform parent = null)
+        public static ClonedVikingVisual CreateVillagerClone(byte variantId, Transform parent = null, int actorSeed = 0)
         {
             if (GUIManager.IsHeadless())
             {
                 return null;
             }
 
+            int effectiveSeed = actorSeed != 0 ? actorSeed : (++_autoActorSeedCounter);
             byte clampedVariant = (byte)(variantId % VillagerPresets.Length);
             VikingOutfitPreset preset = VillagerPresets[clampedVariant];
             ClonedVikingVisual visual = TryCreateRealVikingClone(
                 $"PH_VikingVillager_{clampedVariant}",
                 preset,
-                parent);
+                parent,
+                effectiveSeed);
 
             if (visual != null)
             {
@@ -449,22 +465,24 @@ namespace ValheimPropHunt.Disguise
                 return visual;
             }
 
-            return CreateFallbackVillagerVisual($"PH_VikingVillagerFallback_{clampedVariant}", clampedVariant, parent);
+            return CreateFallbackVillagerVisual($"PH_VikingVillagerFallback_{clampedVariant}", clampedVariant, parent, effectiveSeed);
         }
 
-        public static ClonedVikingVisual CreateSeekerClone(int botIndex, Transform parent = null)
+        public static ClonedVikingVisual CreateSeekerClone(int botIndex, Transform parent = null, int actorSeed = 0)
         {
             if (GUIManager.IsHeadless())
             {
                 return null;
             }
 
+            int effectiveSeed = actorSeed != 0 ? actorSeed : (2000 + botIndex + (++_autoActorSeedCounter));
             int idx = ((botIndex % SeekerPresets.Length) + SeekerPresets.Length) % SeekerPresets.Length;
             VikingOutfitPreset preset = SeekerPresets[idx];
             ClonedVikingVisual visual = TryCreateRealVikingClone(
                 $"PH_VikingSeeker_{botIndex}",
                 preset,
-                parent);
+                parent,
+                effectiveSeed);
 
             if (visual != null)
             {
@@ -472,7 +490,7 @@ namespace ValheimPropHunt.Disguise
                 return visual;
             }
 
-            return CreateFallbackVillagerVisual($"PH_VikingSeekerFallback_{botIndex}", (byte)(idx % GuessWhoSimulation.VariantCount), parent);
+            return CreateFallbackVillagerVisual($"PH_VikingSeekerFallback_{botIndex}", (byte)(idx % GuessWhoSimulation.VariantCount), parent, effectiveSeed);
         }
 
         public static bool ApplyVillagerVariant(ClonedVikingVisual rig, byte variantId)
@@ -757,16 +775,22 @@ namespace ValheimPropHunt.Disguise
                 animator.fireEvents = false;
             }
 
+            if (Mathf.Abs(animator.speed - rig.BaseAnimSpeed) > 0.001f)
+            {
+                animator.speed = rig.BaseAnimSpeed;
+            }
+
             HashSet<int> validParams = EnsureAnimatorParams(rig);
+            float dt = Mathf.Clamp(Time.deltaTime, 0.001f, 0.1f);
 
             if (validParams.Contains(HashForwardSpeed))
             {
-                animator.SetFloat(HashForwardSpeed, safeForward);
+                animator.SetFloat(HashForwardSpeed, safeForward, 0.10f, dt);
             }
 
             if (validParams.Contains(HashTurnSpeed))
             {
-                animator.SetFloat(HashTurnSpeed, safeTurn);
+                animator.SetFloat(HashTurnSpeed, safeTurn, 0.10f, dt);
             }
 
             if (validParams.Contains(HashOnGround))
@@ -776,7 +800,7 @@ namespace ValheimPropHunt.Disguise
 
             if (validParams.Contains(HashSidewaySpeed))
             {
-                animator.SetFloat(HashSidewaySpeed, safeSideway);
+                animator.SetFloat(HashSidewaySpeed, safeSideway, 0.10f, dt);
             }
 
             ApplyWeaponStanceToAnimator(rig, validParams, snapFloat: false);
@@ -786,6 +810,18 @@ namespace ValheimPropHunt.Disguise
             {
                 ClearActiveLoopEmote(rig, validParams);
             }
+
+            if (rig.WasMovingLastFrame && !isMoving && !isAttacking && string.IsNullOrEmpty(rig.ActiveLoopEmote) && string.IsNullOrEmpty(emoteTrigger))
+            {
+                AnimatorStateInfo st = animator.GetCurrentAnimatorStateInfo(0);
+                if (st.fullPathHash != 0)
+                {
+                    animator.Play(st.fullPathHash, 0, rig.CycleOffset01);
+                    animator.Update(0f);
+                }
+            }
+
+            rig.WasMovingLastFrame = isMoving;
 
             if (isAttacking)
             {
@@ -809,7 +845,8 @@ namespace ValheimPropHunt.Disguise
         private static ClonedVikingVisual TryCreateRealVikingClone(
             string instanceName,
             VikingOutfitPreset preset,
-            Transform parent)
+            Transform parent,
+            int actorSeed)
         {
             GameObject playerPrefab = ZNetScene.instance != null ? ZNetScene.instance.GetPrefab("Player") : null;
             if (playerPrefab == null)
@@ -894,6 +931,7 @@ namespace ValheimPropHunt.Disguise
                 Transform headBone = ResolveHeadBone(clone, animator);
                 string rightItem = ResolveSafeVisItemName(preset.RightItem);
                 int initialStance = ResolveWeaponStance(rightItem);
+                ComputeDeterministicCadence(actorSeed, out float baseAnimSpeed, out float cycleOffset01);
 
                 var visual = new ClonedVikingVisual
                 {
@@ -902,6 +940,8 @@ namespace ValheimPropHunt.Disguise
                     VisEquipment = visEq,
                     HeadBone = headBone,
                     IsRealPlayerMesh = true,
+                    BaseAnimSpeed = baseAnimSpeed,
+                    CycleOffset01 = cycleOffset01,
                     EquippedRightItem = rightItem,
                     WeaponStance = initialStance,
                     SmoothedWeaponStance = initialStance
@@ -911,6 +951,13 @@ namespace ValheimPropHunt.Disguise
                 {
                     HashSet<int> validParams = EnsureAnimatorParams(visual);
                     ApplyWeaponStanceToAnimator(visual, validParams, snapFloat: true);
+                    animator.speed = visual.BaseAnimSpeed;
+                    AnimatorStateInfo st = animator.GetCurrentAnimatorStateInfo(0);
+                    if (st.fullPathHash != 0)
+                    {
+                        animator.Play(st.fullPathHash, 0, visual.CycleOffset01);
+                        animator.Update(0f);
+                    }
                 }
 
                 return visual;
@@ -928,12 +975,14 @@ namespace ValheimPropHunt.Disguise
             }
         }
 
-        private static ClonedVikingVisual CreateFallbackVillagerVisual(string name, byte variantId, Transform parent)
+        private static ClonedVikingVisual CreateFallbackVillagerVisual(string name, byte variantId, Transform parent, int actorSeed)
         {
             GuessWhoNpcController.VillagerVisualRig fallbackRig = GuessWhoNpcController.CreateVillagerVisualRig(
                 name,
                 variantId,
                 parent);
+
+            ComputeDeterministicCadence(actorSeed, out float baseAnimSpeed, out float cycleOffset01);
 
             return new ClonedVikingVisual
             {
@@ -942,6 +991,9 @@ namespace ValheimPropHunt.Disguise
                 VisEquipment = null,
                 HeadBone = fallbackRig != null ? fallbackRig.HeadPivot : null,
                 IsRealPlayerMesh = false,
+                BaseAnimSpeed = baseAnimSpeed,
+                CycleOffset01 = cycleOffset01,
+                FallbackAnimPhase = cycleOffset01 * Mathf.PI * 2f,
                 FallbackRig = fallbackRig,
                 VariantId = variantId
             };
@@ -1223,6 +1275,7 @@ namespace ValheimPropHunt.Disguise
                         ClearActiveLoopEmote(rig, validParams);
                     }
 
+                    rig.Animator.speed = rig.BaseAnimSpeed;
                     rig.Animator.SetBool(HashEmoteSit, true);
                     rig.ActiveLoopEmote = "emote_sit";
                 }
@@ -1235,6 +1288,7 @@ namespace ValheimPropHunt.Disguise
                 ClearActiveLoopEmote(rig, validParams);
             }
 
+            rig.Animator.speed = rig.BaseAnimSpeed;
             rig.Animator.SetTrigger(hash);
 
             if (LoopingEmoteHashes.Contains(hash))

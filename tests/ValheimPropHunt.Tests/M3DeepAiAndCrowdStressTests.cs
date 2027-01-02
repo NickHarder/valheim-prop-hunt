@@ -1234,12 +1234,18 @@ namespace ValheimPropHunt.Tests
             Assert.NotNull(statNormType);
             Assert.NotNull(msmType);
 
-            // 1. Cape parity across human Hiders, AI Hider Bots, and crowd NPCs (zero white CapeWolf)
+            // 1. Cape parity across human Hiders, AI Hider Bots, and crowd NPCs (zero white CapeWolf, zero blue/olive CapeTrollHide, zero dyed CapeLinen)
             Assert.True(CallsMethod(GetMethod(disguiseType!, "ApplyGuessWhoVariantVisual"), "GuessWhoNpcController", "ApplyGuessWhoNpcCapeOverride"));
             Assert.True(CallsMethod(GetMethod(botCtrlType!, "CreateClientHiderBotVisual"), "GuessWhoNpcController", "ApplyGuessWhoNpcCapeOverride"));
+            Assert.True(CallsMethod(GetMethod(botCtrlType!, "ApplyClientHiderBotSync"), "GuessWhoNpcController", "ApplyGuessWhoNpcCapeOverride"));
             Assert.True(CallsMethod(GetMethod(gwNpcType!, "ApplyNpcSyncClient"), "GuessWhoNpcController", "ApplyGuessWhoNpcCapeOverride"));
             MethodDefinition gwCctor = GetMethod(gwNpcType!, ".cctor");
-            Assert.DoesNotContain("CapeWolf", CollectStringLiterals(gwCctor));
+            HashSet<string> gwCctorStrings = CollectStringLiterals(gwCctor);
+            Assert.DoesNotContain("CapeWolf", gwCctorStrings);
+            Assert.DoesNotContain("CapeTrollHide", gwCctorStrings);
+            Assert.DoesNotContain("CapeLinen", gwCctorStrings);
+            Assert.Contains("CapeDeerHide", gwCctorStrings);
+            Assert.Contains("CapeLox", gwCctorStrings);
 
             // 2. Footstep cadence & audio suppression parity
             Assert.True(CallsMethod(GetMethod(stealthType!, "ShouldSuppressWorldLeaks"), "PropHuntState", "TryGetGuessWhoVariant"));
