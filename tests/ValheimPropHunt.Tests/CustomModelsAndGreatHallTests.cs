@@ -6,6 +6,7 @@ using System.Linq;
 using System.Text;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
+using ValheimPropHunt.Arena;
 using ValheimPropHunt.Config;
 using Xunit;
 
@@ -160,6 +161,360 @@ namespace ValheimPropHunt.Tests
             // 5. Catalog count guardrails remain untouched
             Assert.Equal(45, PropCatalog.DefaultProps.Count);
             Assert.Equal(14, PropCatalog.NaturalOpenWorldProps.Count);
+        }
+
+        [Fact]
+        public void VikingGreatHall_FullRoofEnclosure_CorrectSlopeRotationsRidgeCapsAndGableWalls()
+        {
+            string bpPath = Path.Combine(
+                FindRepoRoot(),
+                "src",
+                "ValheimPropHunt",
+                "Arena",
+                "DefaultArenas",
+                "VikingGreatHall.blueprint");
+            BlueprintDefinition def = BlueprintParser.ParseFile(bpPath);
+
+            var roofTiles = def.Pieces
+                .Where(p => string.Equals(p.Prefab, "darkwood_roof", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            var ridgeCaps = def.Pieces
+                .Where(p => string.Equals(p.Prefab, "darkwood_roof_top", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            // 15 X-columns (-14..14 step 2) x 10 sloped Z-rows (-10..-2 and +2..+10) = 150 roof tiles + 15 ridge caps
+            Assert.Equal(150, roofTiles.Count);
+            Assert.Equal(15, ridgeCaps.Count);
+
+            for (int x = -14; x <= 14; x += 2)
+            {
+                // Ridge peak cap at Z = 0
+                Assert.Contains(ridgeCaps, r =>
+                    Math.Abs(r.Position.X - x) < 0.1f &&
+                    Math.Abs(r.Position.Z) < 0.1f &&
+                    r.Position.Y >= 12.5f && r.Position.Y <= 13.5f);
+
+                // South slope (Z < 0) must use 180-deg Y rotation (RotY ~ 1, RotW ~ 0) so tiles slope UP toward +Z ridge
+                foreach (int z in new[] { -10, -8, -6, -4, -2 })
+                {
+                    BlueprintPiece? tile = roofTiles.FirstOrDefault(r =>
+                        Math.Abs(r.Position.X - x) < 0.1f && Math.Abs(r.Position.Z - z) < 0.1f);
+                    Assert.NotNull(tile);
+                    Assert.True(
+                        Math.Abs(tile!.Rotation.Y) > 0.99f && Math.Abs(tile.Rotation.W) < 0.05f,
+                        $"South roof tile at ({x}, {z}) must use 180-deg rotation (0,1,0,0) to slope UP toward ridge; got ({tile.Rotation.X},{tile.Rotation.Y},{tile.Rotation.Z},{tile.Rotation.W}).");
+                }
+
+                // North slope (Z > 0) must use 0-deg Y rotation (RotY ~ 0, RotW ~ 1) so tiles slope UP toward -Z ridge
+                foreach (int z in new[] { 2, 4, 6, 8, 10 })
+                {
+                    BlueprintPiece? tile = roofTiles.FirstOrDefault(r =>
+                        Math.Abs(r.Position.X - x) < 0.1f && Math.Abs(r.Position.Z - z) < 0.1f);
+                    Assert.NotNull(tile);
+                    Assert.True(
+                        Math.Abs(tile!.Rotation.Y) < 0.05f && Math.Abs(tile.Rotation.W) > 0.99f,
+                        $"North roof tile at ({x}, {z}) must use 0-deg rotation (0,0,0,1) to slope UP toward ridge; got ({tile.Rotation.X},{tile.Rotation.Y},{tile.Rotation.Z},{tile.Rotation.W}).");
+                }
+            }
+
+            // Lowest eave roof rows (Z = +/-10) tuck cleanly at/below Y=8.0 wall top so zero eave gap leaks sky
+            Assert.All(
+                roofTiles.Where(r => Math.Abs(Math.Abs(r.Position.Z) - 10f) < 0.1f),
+                eave => Assert.True(eave.Position.Y <= 8.0f, $"Eave roof tile at Y={eave.Position.Y} leaves a gap above 8m walls."));
+
+            // Both East (+15) and West (-15) gable walls fully enclosed from Y=8 up to wood_wall_roof_top at Z=0
+            foreach (float gableX in new[] { -15f, 15f })
+            {
+                var gablePieces = def.Pieces.Where(p => Math.Abs(p.Position.X - gableX) < 0.1f && p.Position.Y >= 8.0f).ToList();
+                Assert.True(gablePieces.Count >= 24, $"Expected >= 24 gable enclosure pieces at X={gableX}, found {gablePieces.Count}.");
+                Assert.Contains(gablePieces, p => string.Equals(p.Prefab, "wood_wall_roof_top", StringComparison.OrdinalIgnoreCase));
+                Assert.Equal(10, gablePieces.Count(p => string.Equals(p.Prefab, "wood_wall_roof", StringComparison.OrdinalIgnoreCase)));
+            }
+        }
+
+        [Fact]
+        public void CecilAudit_GreatHallLightingPreFuelAuthenticCapesHearthExclusionAndHudSpacing()
+        {
+            using var modAssembly = LoadModAssembly();
+
+            // 1. DEF-04B: Hearth/brazier pre-fueling to 20f & warm amber hearth lighting in SkyArenaManager
+            TypeDefinition? skyArenaType = modAssembly.MainModule.GetType("ValheimPropHunt.Arena.SkyArenaManager");
+            Assert.NotNull(skyArenaType);
+
+            FieldDefinition? preFuelField = skyArenaType!.Fields.FirstOrDefault(f =>
+                string.Equals(f.Name, "PreFueledArenaFireplaceFuel", StringComparison.Ordinal) && f.HasConstant);
+            Assert.NotNull(preFuelField);
+            Assert.Equal(20f, Convert.ToSingle(preFuelField!.Constant), precision: 2);
+
+            FieldDefinition? hearthIntensityField = skyArenaType.Fields.FirstOrDefault(f =>
+                string.Equals(f.Name, "GreatHallHearthLightIntensity", StringComparison.Ordinal) && f.HasConstant);
+            Assert.NotNull(hearthIntensityField);
+            Assert.Equal(1.35f, Convert.ToSingle(hearthIntensityField!.Constant), precision: 2);
+
+            FieldDefinition? hearthRangeField = skyArenaType.Fields.FirstOrDefault(f =>
+                string.Equals(f.Name, "GreatHallHearthLightRange", StringComparison.Ordinal) && f.HasConstant);
+            Assert.NotNull(hearthRangeField);
+            Assert.Equal(10.5f, Convert.ToSingle(hearthRangeField!.Constant), precision: 2);
+
+            FieldDefinition? greatHallChandIntensityField = skyArenaType.Fields.FirstOrDefault(f =>
+                string.Equals(f.Name, "GreatHallChandelierLightIntensity", StringComparison.Ordinal) && f.HasConstant);
+            Assert.NotNull(greatHallChandIntensityField);
+            Assert.Equal(1.65f, Convert.ToSingle(greatHallChandIntensityField!.Constant), precision: 2);
+
+            FieldDefinition? greatHallChandRangeField = skyArenaType.Fields.FirstOrDefault(f =>
+                string.Equals(f.Name, "GreatHallChandelierLightRange", StringComparison.Ordinal) && f.HasConstant);
+            Assert.NotNull(greatHallChandRangeField);
+            Assert.Equal(12.5f, Convert.ToSingle(greatHallChandRangeField!.Constant), precision: 2);
+
+            MethodDefinition? tuneChandelierMethod = skyArenaType.Methods.FirstOrDefault(m => m.Name == "TuneGreatHallChandelierLighting" && m.HasBody);
+            Assert.NotNull(tuneChandelierMethod);
+            Assert.True(CallsMethod(tuneChandelierMethod!, "ParticleSystem", "Simulate"), "TuneGreatHallChandelierLighting must pre-warm flames with ParticleSystem.Simulate().");
+            Assert.True(CallsMethod(tuneChandelierMethod!, "ParticleSystem", "Play"), "TuneGreatHallChandelierLighting must start flames with ParticleSystem.Play().");
+            Assert.Contains("PH_ChandelierWarmSmoke", CollectStringLiterals(tuneChandelierMethod!));
+
+            FieldDefinition? naveBounceIntensityField = skyArenaType.Fields.FirstOrDefault(f =>
+                string.Equals(f.Name, "GreatHallNaveBounceLightIntensity", StringComparison.Ordinal) && f.HasConstant);
+            Assert.NotNull(naveBounceIntensityField);
+            Assert.Equal(0.20f, Convert.ToSingle(naveBounceIntensityField!.Constant), precision: 2);
+
+            MethodDefinition? spawnPieceMethod = skyArenaType.Methods.FirstOrDefault(m => m.Name == "SpawnSingleArenaPiece" && m.HasBody);
+            MethodDefinition? preFuelMethod = skyArenaType.Methods.FirstOrDefault(m => m.Name == "PreFuelArenaFireplace" && m.HasBody);
+            MethodDefinition? isFireplacePrefabMethod = skyArenaType.Methods.FirstOrDefault(m => m.Name == "IsPreFueledArenaFireplacePrefab" && m.HasBody);
+            Assert.NotNull(spawnPieceMethod);
+            Assert.NotNull(preFuelMethod);
+            Assert.NotNull(isFireplacePrefabMethod);
+
+            Assert.True(CallsMethod(spawnPieceMethod!, "SkyArenaManager", "PreFuelArenaFireplace"));
+            Assert.True(ReferencesField(preFuelMethod!, "ZDOVars", "s_fuel"), "PreFuelArenaFireplace must set ZDOVars.s_fuel.");
+            Assert.True(ReferencesField(preFuelMethod!, "Fireplace", "m_startFuel"), "PreFuelArenaFireplace must set Fireplace.m_startFuel.");
+            Assert.True(CallsMethod(preFuelMethod!, "Fireplace", "UpdateFireplace"), "PreFuelArenaFireplace must invoke Fireplace.UpdateFireplace().");
+
+            var fireplacePrefabStrings = CollectStringLiterals(isFireplacePrefabMethod!);
+            Assert.Contains("hearth", fireplacePrefabStrings);
+            Assert.Contains("fire_pit", fireplacePrefabStrings);
+            Assert.Contains("piece_brazierceiling01", fireplacePrefabStrings);
+            Assert.Contains("piece_brazierfloor01", fireplacePrefabStrings);
+
+            // 2. DEF-04B: PropHuntCustomModelBuilder mounts 8 candle flames + 2.4f/13f warm amber light on ph_iron_chandelier
+            TypeDefinition? builderType = modAssembly.MainModule.GetType("ValheimPropHunt.Arena.PropHuntCustomModelBuilder");
+            Assert.NotNull(builderType);
+
+            FieldDefinition? candleCountField = builderType!.Fields.FirstOrDefault(f =>
+                string.Equals(f.Name, "IronChandelierCandleCount", StringComparison.Ordinal) && f.HasConstant);
+            Assert.NotNull(candleCountField);
+            Assert.Equal(8, Convert.ToInt32(candleCountField!.Constant));
+
+            FieldDefinition? chandIntensityField = builderType.Fields.FirstOrDefault(f =>
+                string.Equals(f.Name, "IronChandelierLightIntensity", StringComparison.Ordinal) && f.HasConstant);
+            Assert.NotNull(chandIntensityField);
+            Assert.Equal(2.4f, Convert.ToSingle(chandIntensityField!.Constant), precision: 2);
+
+            FieldDefinition? chandRangeField = builderType.Fields.FirstOrDefault(f =>
+                string.Equals(f.Name, "IronChandelierLightRange", StringComparison.Ordinal) && f.HasConstant);
+            Assert.NotNull(chandRangeField);
+            Assert.Equal(13f, Convert.ToSingle(chandRangeField!.Constant), precision: 2);
+
+            MethodDefinition? createInstanceMethod = builderType.Methods.FirstOrDefault(m => m.Name == "CreateModelInstance" && m.HasBody);
+            MethodDefinition? attachLightsMethod = builderType.Methods.FirstOrDefault(m => m.Name == "AttachIronChandelierCandleFlamesAndLight" && m.HasBody);
+            Assert.NotNull(createInstanceMethod);
+            Assert.NotNull(attachLightsMethod);
+            Assert.True(CallsMethod(createInstanceMethod!, "PropHuntCustomModelBuilder", "AttachIronChandelierCandleFlamesAndLight"));
+            Assert.True(CallsMethod(attachLightsMethod!, "GUIManager", "IsHeadless"));
+
+            // 3. DEF-04C: ZERO neon CapeLinen variants (1/cyan-blue, 2/canary-yellow, 3/lime-green) in VikingVisualCloneFactory presets
+            TypeDefinition? cloneFactoryType = modAssembly.MainModule.GetType("ValheimPropHunt.Disguise.VikingVisualCloneFactory");
+            Assert.NotNull(cloneFactoryType);
+
+            MethodDefinition? cctor = cloneFactoryType!.Methods.FirstOrDefault(m => m.Name == ".cctor" && m.HasBody);
+            Assert.NotNull(cctor);
+
+            var cctorInstrs = cctor!.Body.Instructions;
+            int linenCount = 0;
+            for (int i = 0; i < cctorInstrs.Count - 1; i++)
+            {
+                if (cctorInstrs[i].OpCode == OpCodes.Ldstr &&
+                    string.Equals(cctorInstrs[i].Operand as string, "CapeLinen", StringComparison.Ordinal))
+                {
+                    linenCount++;
+                    Assert.True(
+                        TryReadIntConstant(cctorInstrs[i + 1], out int variant),
+                        $"Expected integer variant constant immediately following 'CapeLinen' in VikingVisualCloneFactory..cctor (index {i}).");
+                    Assert.True(
+                        variant == 0 || variant == 4,
+                        $"Banned neon CapeLinen variant '{variant}' found in VikingVisualCloneFactory presets! Only authentic variant 0 (oxblood) and 4 (charcoal) are allowed.");
+                }
+            }
+            Assert.True(linenCount > 0, "Expected at least one authentic CapeLinen preset (variant 0 or 4) in VikingVisualCloneFactory.");
+
+            var cctorStrings = CollectStringLiterals(cctor);
+            Assert.Contains("CapeDeerHide", cctorStrings);
+            Assert.Contains("CapeWolf", cctorStrings);
+            Assert.Contains("CapeTrollHide", cctorStrings);
+            Assert.Contains("CapeLox", cctorStrings);
+
+            // 4. DEF-04C: GuessWhoNpcController excludes central hearth (|Z| <= 2.4f) and banquet tables from spawns & wandering
+            TypeDefinition? npcType = modAssembly.MainModule.GetType("ValheimPropHunt.Match.GuessWhoNpcController");
+            Assert.NotNull(npcType);
+
+            FieldDefinition? hearthHalfZField = npcType!.Fields.FirstOrDefault(f =>
+                string.Equals(f.Name, "GreatHallHearthExclusionHalfZ", StringComparison.Ordinal) && f.HasConstant);
+            Assert.NotNull(hearthHalfZField);
+            Assert.Equal(2.4f, Convert.ToSingle(hearthHalfZField!.Constant), precision: 2);
+
+            MethodDefinition? startRoundMethod = npcType.Methods.FirstOrDefault(m => m.Name == "StartRoundServer" && m.HasBody);
+            MethodDefinition? navMethod = npcType.Methods.FirstOrDefault(m => m.Name == "ApplyGroundedNpcNavigation" && m.HasBody);
+            MethodDefinition? skySnapMethod = npcType.Methods.FirstOrDefault(m => m.Name == "SnapSkyHallNpcsToFloor" && m.HasBody);
+            Assert.NotNull(startRoundMethod);
+            Assert.NotNull(navMethod);
+            Assert.NotNull(skySnapMethod);
+            Assert.True(CallsMethod(startRoundMethod!, "GuessWhoNpcController", "IsGreatHallBlockedFootprint"));
+            Assert.True(CallsMethod(navMethod!, "GuessWhoNpcController", "PushOutOfGreatHallBlockedFootprint"));
+            Assert.True(CallsMethod(skySnapMethod!, "GuessWhoNpcController", "PushOutOfGreatHallBlockedFootprint"));
+
+            // 5. DEF-04D: Radar legend vertical gap >= 6px below circular minimap frame & dynamic sync wired
+            TypeDefinition? hudType = modAssembly.MainModule.GetType("ValheimPropHunt.UI.PropHuntHud");
+            Assert.NotNull(hudType);
+
+            FieldDefinition? legendGapField = hudType!.Fields.FirstOrDefault(f =>
+                string.Equals(f.Name, "RadarLegendVerticalGapPx", StringComparison.Ordinal) && f.HasConstant);
+            Assert.NotNull(legendGapField);
+            Assert.True(Convert.ToSingle(legendGapField!.Constant) >= 6f, "RadarLegendVerticalGapPx must be >= 6px.");
+
+            MethodDefinition? hudUpdateMethod = hudType.Methods.FirstOrDefault(m => m.Name == "UpdateHud" && m.HasBody);
+            Assert.NotNull(hudUpdateMethod);
+            Assert.True(CallsMethod(hudUpdateMethod!, "PropHuntHud", "SyncRadarLegendBelowMinimap"));
+            Assert.True(CallsMethod(hudUpdateMethod!, "PropHuntHud", "UpdateDisguiseStatePill"));
+
+            MethodDefinition? syncLegendMethod = hudType.Methods.FirstOrDefault(m => m.Name == "SyncRadarLegendBelowMinimap" && m.HasBody);
+            Assert.NotNull(syncLegendMethod);
+            Assert.True(CallsMethod(syncLegendMethod!, "PropHuntTacticalRadar", "TryComputeSmallMinimapHudBounds"));
+
+            // 6. R7: Hider Practice cue eliminates duplicate [E], Disguised As pill & Radar legend clamp invariants
+            MethodDefinition? formatHudCueMethod = hudType.Methods.FirstOrDefault(m => m.Name == "FormatRoleObjectiveCueForHud" && m.HasBody);
+            Assert.NotNull(formatHudCueMethod);
+            var formatCueStrings = CollectStringLiterals(formatHudCueMethod!);
+            Assert.Contains("press [G] to disguise", formatCueStrings);
+
+            MethodDefinition? formatDisguiseMethod = hudType.Methods.FirstOrDefault(m => m.Name == "FormatDisguisePillLabel" && m.HasBody);
+            Assert.NotNull(formatDisguiseMethod);
+            var disguisePillStrings = CollectStringLiterals(formatDisguiseMethod!);
+            Assert.Contains("Disguised: ", disguisePillStrings);
+            Assert.Contains(" (Locked)", disguisePillStrings);
+            Assert.True(CallsMethod(formatDisguiseMethod!, "PropHuntHud", "MapPropDisplayNameToEnglish"), "FormatDisguisePillLabel must map internal/Norwegian prefab names to English.");
+
+            MethodDefinition? hudCctor = hudType.Methods.FirstOrDefault(m => m.Name == ".cctor" && m.HasBody);
+            Assert.NotNull(hudCctor);
+            var hudCctorStrings = CollectStringLiterals(hudCctor!);
+            Assert.Contains("stubbe", hudCctorStrings);
+            Assert.Contains("Tree Stump", hudCctorStrings);
+            Assert.Contains("Beehive", hudCctorStrings);
+            Assert.Contains("Wood Chest", hudCctorStrings);
+            Assert.Contains("Mead Barrel", hudCctorStrings);
+            Assert.Contains("Workbench", hudCctorStrings);
+
+            TypeDefinition? radarType = modAssembly.MainModule.GetType("ValheimPropHunt.UI.PropHuntTacticalRadar");
+            Assert.NotNull(radarType);
+            Assert.NotNull(radarType!.Methods.FirstOrDefault(m => m.Name == "ComputeClampedLegendHorizontalOffsets" && m.HasBody));
+            Assert.NotNull(radarType.Methods.FirstOrDefault(m => m.Name == "TryComputeSmallMinimapHudBounds" && m.HasBody));
+        }
+
+        [Fact]
+        public void VikingGreatHall_R7SealedEavesAndGables_DoubleEaveCourseAndZeroCoLocation()
+        {
+            string bpPath = Path.Combine(
+                FindRepoRoot(),
+                "src",
+                "ValheimPropHunt",
+                "Arena",
+                "DefaultArenas",
+                "VikingGreatHall.blueprint");
+            BlueprintDefinition def = BlueprintParser.ParseFile(bpPath);
+
+            // Both North (+11) and South (-11) side walls have sealed wood_wall_half courses at Y=8, Y=9, and Y=9.75 across X=-14..14
+            for (int x = -14; x <= 14; x += 2)
+            {
+                foreach (float z in new[] { -11f, 11f })
+                {
+                    Assert.Contains(def.Pieces, p =>
+                        string.Equals(p.Prefab, "wood_wall_half", StringComparison.OrdinalIgnoreCase) &&
+                        Math.Abs(p.Position.X - x) < 0.05f &&
+                        Math.Abs(p.Position.Y - 8f) < 0.05f &&
+                        Math.Abs(p.Position.Z - z) < 0.05f);
+                    Assert.Contains(def.Pieces, p =>
+                        string.Equals(p.Prefab, "wood_wall_half", StringComparison.OrdinalIgnoreCase) &&
+                        Math.Abs(p.Position.X - x) < 0.05f &&
+                        Math.Abs(p.Position.Y - 9f) < 0.05f &&
+                        Math.Abs(p.Position.Z - z) < 0.05f);
+                    Assert.Contains(def.Pieces, p =>
+                        string.Equals(p.Prefab, "wood_wall_half", StringComparison.OrdinalIgnoreCase) &&
+                        Math.Abs(p.Position.X - x) < 0.05f &&
+                        Math.Abs(p.Position.Y - 9.75f) < 0.05f &&
+                        Math.Abs(p.Position.Z - z) < 0.05f);
+                }
+            }
+
+            // R8 outer-offset backup seal curtain at Z=+/-11.14 and X=+/-15.14 seals every seam from Y=7.5 to Y=10.25+ without co-location
+            Assert.True(
+                def.Pieces.Count(p =>
+                    string.Equals(p.Prefab, "wood_wall_half", StringComparison.OrdinalIgnoreCase) &&
+                    Math.Abs(Math.Abs(p.Position.Z) - 11.14f) < 0.02f) >= 120,
+                "Expected >= 120 outer-offset eave backup curtain pieces at Z=+/-11.14.");
+            Assert.True(
+                def.Pieces.Count(p =>
+                    string.Equals(p.Prefab, "wood_wall_half", StringComparison.OrdinalIgnoreCase) &&
+                    Math.Abs(Math.Abs(p.Position.X) - 15.14f) < 0.02f) >= 100,
+                "Expected >= 100 outer-offset gable backup curtain pieces at X=+/-15.14.");
+
+            // Both East (+15) and West (-15) gables have full 1m wood_wall_half coverage across every Z bay
+            foreach (float gableX in new[] { -15f, 15f })
+            {
+                var gableHalfWalls = def.Pieces
+                    .Where(p => string.Equals(p.Prefab, "wood_wall_half", StringComparison.OrdinalIgnoreCase) &&
+                                Math.Abs(p.Position.X - gableX) < 0.05f &&
+                                p.Position.Y >= 8f)
+                    .ToList();
+                Assert.True(gableHalfWalls.Count >= 40, $"Expected >= 40 gable wood_wall_half pieces at X={gableX}, found {gableHalfWalls.Count}.");
+            }
+        }
+
+        private static bool ReferencesField(MethodDefinition method, string declaringTypeName, string fieldName)
+        {
+            if (!method.HasBody)
+            {
+                return false;
+            }
+
+            foreach (Instruction instr in method.Body.Instructions)
+            {
+                if (instr.Operand is FieldReference fr &&
+                    string.Equals(fr.DeclaringType?.Name, declaringTypeName, StringComparison.Ordinal) &&
+                    string.Equals(fr.Name, fieldName, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool TryReadIntConstant(Instruction instr, out int value)
+        {
+            switch (instr.OpCode.Code)
+            {
+                case Code.Ldc_I4_0: value = 0; return true;
+                case Code.Ldc_I4_1: value = 1; return true;
+                case Code.Ldc_I4_2: value = 2; return true;
+                case Code.Ldc_I4_3: value = 3; return true;
+                case Code.Ldc_I4_4: value = 4; return true;
+                case Code.Ldc_I4_5: value = 5; return true;
+                case Code.Ldc_I4_6: value = 6; return true;
+                case Code.Ldc_I4_7: value = 7; return true;
+                case Code.Ldc_I4_8: value = 8; return true;
+                case Code.Ldc_I4_M1: value = -1; return true;
+                case Code.Ldc_I4_S: value = Convert.ToInt32(instr.Operand); return true;
+                case Code.Ldc_I4: value = Convert.ToInt32(instr.Operand); return true;
+                default: value = 0; return false;
+            }
         }
 
         private static bool CallsMethod(MethodDefinition method, string declaringTypeName, string methodName)

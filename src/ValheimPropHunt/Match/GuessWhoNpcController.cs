@@ -89,15 +89,176 @@ namespace ValheimPropHunt.Match
         private static readonly int HashPrefabSurtlingCore = "SurtlingCore".GetStableHashCode();
         private static readonly int HashPrefabDragonEgg = "DragonEgg".GetStableHashCode();
 
+        // Authentic weathered Valheim Norse cloak palette for fallback villager rigs (zero neon lime/cyan/canary or blown-out white).
         private static readonly Color[] VariantCloakColors =
         {
-            new Color(0.74f, 0.17f, 0.17f, 1f), // 0: Crimson
-            new Color(0.15f, 0.39f, 0.68f, 1f), // 1: Cobalt
-            new Color(0.16f, 0.50f, 0.28f, 1f), // 2: Emerald
-            new Color(0.82f, 0.57f, 0.12f, 1f), // 3: Amber Gold
-            new Color(0.50f, 0.22f, 0.62f, 1f), // 4: Royal Plum
-            new Color(0.13f, 0.56f, 0.56f, 1f)  // 5: Nordic Teal
+            new Color(0.52f, 0.14f, 0.12f, 1f), // 0: Weathered Oxblood Red
+            new Color(0.42f, 0.30f, 0.20f, 1f), // 1: Deer Hide Brown
+            new Color(0.24f, 0.31f, 0.36f, 1f), // 2: Dark Slate Troll-Hide
+            new Color(0.34f, 0.24f, 0.17f, 1f), // 3: Weathered Dark Leather (replaces blown-out white wolf pelt)
+            new Color(0.16f, 0.16f, 0.18f, 1f), // 4: Dark Charcoal Linen
+            new Color(0.46f, 0.28f, 0.18f, 1f)  // 5: Heavy Lox Russet Fur
         };
+
+        // Authentic dark/earthy Norse cape palette for Guess Who crowd NPCs (zero blown-out white CapeWolf).
+        public static readonly string[] GuessWhoNpcCapePalette =
+        {
+            "CapeLox",       // 0: Heavy dark russet Lox fur
+            "CapeDeerHide",  // 1: Weathered earthy deer hide
+            "CapeTrollHide", // 2: Dark slate troll hide
+            "",              // 3: Capeless weathered huskarl (replaces blown-out white CapeWolf)
+            "CapeDeerHide",  // 4: Weathered earthy deer hide over charcoal rags
+            "CapeLox"        // 5: Heavy dark russet Lox fur
+        };
+
+        // VikingGreatHall central hearth aisle, banquet table exclusion & non-clumping spacing (local to ArenaOrigin).
+        public const float GreatHallHearthExclusionHalfZ = 2.4f;
+        public const float GreatHallMinNpcSeparationMeters = 2.0f;
+        private const float GreatHallMinNpcSeparationSq = GreatHallMinNpcSeparationMeters * GreatHallMinNpcSeparationMeters;
+        private const float GreatHallHearthExclusionMinX = -6.5f;
+        private const float GreatHallHearthExclusionMaxX = 8.0f;
+        private const float GreatHallInteriorHalfX = 13.2f;
+        private const float GreatHallInteriorHalfZ = 9.2f;
+
+        private readonly struct GreatHallRect2D
+        {
+            public readonly float MinX;
+            public readonly float MaxX;
+            public readonly float MinZ;
+            public readonly float MaxZ;
+
+            public GreatHallRect2D(float minX, float maxX, float minZ, float maxZ)
+            {
+                MinX = minX;
+                MaxX = maxX;
+                MinZ = minZ;
+                MaxZ = maxZ;
+            }
+
+            public bool Contains(float x, float z) => x >= MinX && x <= MaxX && z >= MinZ && z <= MaxZ;
+        }
+
+        private static readonly GreatHallRect2D[] GreatHallBlockedFootprints =
+        {
+            // Central roaring hearth aisle (twin hearths at X=-2, X=4 + 3 central floor braziers at X=-4.4, 1, 6.4)
+            new GreatHallRect2D(GreatHallHearthExclusionMinX, GreatHallHearthExclusionMaxX, -GreatHallHearthExclusionHalfZ, GreatHallHearthExclusionHalfZ),
+            // Six custom 3D oak feast tables (3.46m along X x 1.265m along Z + 0.55m clearance buffer)
+            new GreatHallRect2D(-9.25f, -4.75f, -4.95f, -2.65f),
+            new GreatHallRect2D(-2.25f,  2.25f, -4.95f, -2.65f),
+            new GreatHallRect2D( 4.75f,  9.25f, -4.95f, -2.65f),
+            new GreatHallRect2D(-9.25f, -4.75f,  2.65f,  4.95f),
+            new GreatHallRect2D(-2.25f,  2.25f,  2.65f,  4.95f),
+            new GreatHallRect2D( 4.75f,  9.25f,  2.65f,  4.95f),
+            // Fixed blueprint oak & round banquet tables along side aisles
+            new GreatHallRect2D(-5.25f, -1.75f,  5.45f,  7.75f),
+            new GreatHallRect2D( 1.75f,  5.25f,  5.45f,  7.75f),
+            new GreatHallRect2D(-5.25f, -1.75f, -7.75f, -5.45f),
+            new GreatHallRect2D( 1.75f,  5.25f, -7.75f, -5.45f)
+        };
+
+        // 38 curated VikingGreatHall floor waypoints: every pair >= 2.40m apart, strictly outside blocked hearth/table footprints,
+        // evenly distributed across both North (+Z) and South (-Z) sides of the central nave.
+        private static readonly Vector2[] CuratedGreatHallWaypointsXZ =
+        {
+            // West & East open nave approaches (clear of hearths and tables)
+            new Vector2(-11.2f, -2.8f), new Vector2(-11.2f, 0.0f), new Vector2(-11.2f, 2.8f),
+            new Vector2( 10.6f, -2.8f), new Vector2( 10.6f, 0.0f), new Vector2( 10.6f, 2.8f),
+            // North & South hearthside viewing lanes (just outside |Z| <= 2.4f hearth aisle, between table bays)
+            new Vector2(-3.5f,  2.60f), new Vector2( 3.5f,  2.60f),
+            new Vector2(-3.5f, -2.60f), new Vector2( 3.5f, -2.60f),
+            // Wide North & South banquet aisles (between feast tables and colonnade/alcoves)
+            new Vector2(-12.6f,  5.25f), new Vector2(-10.2f,  5.25f), new Vector2(-6.4f,  5.25f), new Vector2(-3.2f,  5.25f),
+            new Vector2(  0.0f,  5.25f), new Vector2(  3.2f,  5.25f), new Vector2( 6.4f,  5.25f), new Vector2(10.2f,  5.25f), new Vector2(12.6f,  5.25f),
+            new Vector2(-12.6f, -5.25f), new Vector2(-10.2f, -5.25f), new Vector2(-6.4f, -5.25f), new Vector2(-3.2f, -5.25f),
+            new Vector2(  0.0f, -5.25f), new Vector2(  3.2f, -5.25f), new Vector2( 6.4f, -5.25f), new Vector2(10.2f, -5.25f), new Vector2(12.6f, -5.25f),
+            // North & South outer stone ambulatories
+            new Vector2(-10.5f,  8.15f), new Vector2(-5.5f,  8.15f), new Vector2( 0.0f,  8.15f), new Vector2( 5.5f,  8.15f), new Vector2( 10.5f,  8.15f),
+            new Vector2(-10.5f, -8.15f), new Vector2(-5.5f, -8.15f), new Vector2( 0.0f, -8.15f), new Vector2( 5.5f, -8.15f), new Vector2( 10.5f, -8.15f)
+        };
+
+        public static bool IsGreatHallBlockedFootprint(float localX, float localZ)
+        {
+            for (int i = 0; i < GreatHallBlockedFootprints.Length; i++)
+            {
+                if (GreatHallBlockedFootprints[i].Contains(localX, localZ))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        public static bool PushOutOfGreatHallBlockedFootprint(
+            float localX,
+            float localZ,
+            out float safeLocalX,
+            out float safeLocalZ)
+        {
+            safeLocalX = localX;
+            safeLocalZ = localZ;
+            bool pushedAny = false;
+
+            for (int pass = 0; pass < 3; pass++)
+            {
+                bool pushedPass = false;
+                for (int i = 0; i < GreatHallBlockedFootprints.Length; i++)
+                {
+                    GreatHallRect2D rect = GreatHallBlockedFootprints[i];
+                    if (!rect.Contains(safeLocalX, safeLocalZ))
+                    {
+                        continue;
+                    }
+
+                    const float margin = 0.18f;
+                    float distLeft = (safeLocalX - rect.MinX) + margin;
+                    float distRight = (rect.MaxX - safeLocalX) + margin;
+                    float distDown = (safeLocalZ - rect.MinZ) + margin;
+                    float distUp = (rect.MaxZ - safeLocalZ) + margin;
+
+                    float best = distDown;
+                    int dir = 2; // -Z
+                    if (distUp < best) { best = distUp; dir = 3; } // +Z
+                    if (distLeft < best) { best = distLeft; dir = 0; } // -X
+                    if (distRight < best) { dir = 1; } // +X
+
+                    switch (dir)
+                    {
+                        case 0: safeLocalX = rect.MinX - margin; break;
+                        case 1: safeLocalX = rect.MaxX + margin; break;
+                        case 2: safeLocalZ = rect.MinZ - margin; break;
+                        default: safeLocalZ = rect.MaxZ + margin; break;
+                    }
+
+                    safeLocalX = Mathf.Clamp(safeLocalX, -GreatHallInteriorHalfX, GreatHallInteriorHalfX);
+                    safeLocalZ = Mathf.Clamp(safeLocalZ, -GreatHallInteriorHalfZ, GreatHallInteriorHalfZ);
+                    pushedAny = true;
+                    pushedPass = true;
+                }
+
+                if (!pushedPass)
+                {
+                    break;
+                }
+            }
+
+            return pushedAny;
+        }
+
+        private static bool IsActiveArenaVikingGreatHall()
+        {
+            string activeName = PropHuntState.ActiveArenaName;
+            if (string.IsNullOrWhiteSpace(activeName))
+            {
+                return false;
+            }
+
+            string normalized = activeName.Trim()
+                .Replace(" ", string.Empty)
+                .Replace("_", string.Empty)
+                .Replace("-", string.Empty);
+            return string.Equals(normalized, "VikingGreatHall", StringComparison.OrdinalIgnoreCase);
+        }
 
         private static readonly Color[] VariantTunicColors =
         {
@@ -112,6 +273,7 @@ namespace ValheimPropHunt.Match
         private static readonly GuessWhoSimulation ServerSim = new GuessWhoSimulation();
         private static readonly ZPackage _reusableNpcSyncPkg = new ZPackage();
         private static readonly List<GuessWhoVec3> ScratchFloorWaypoints = new List<GuessWhoVec3>(64);
+        private static readonly List<GuessWhoVec3> ScratchClaimedPatrolTargets = new List<GuessWhoVec3>(GuessWhoSimulation.MaxNpcCount);
         private static readonly List<GuessWhoPoiNode> ScratchAmbientPois = new List<GuessWhoPoiNode>(48);
         private static readonly List<Vector3> ScratchUnitySeekerPositions = new List<Vector3>(16);
         private static readonly List<GuessWhoVec3> ScratchSimSeekerPositions = new List<GuessWhoVec3>(16);
@@ -176,6 +338,11 @@ namespace ValheimPropHunt.Match
             return VariantTunicColors[variantId % VariantTunicColors.Length];
         }
 
+        public static string GetGuessWhoNpcCapeItem(byte variantId)
+        {
+            return GuessWhoNpcCapePalette[variantId % GuessWhoNpcCapePalette.Length];
+        }
+
         public static void RequestLocalBodySwap()
         {
             OnLocalRequestGuessWhoSwap?.Invoke();
@@ -212,6 +379,7 @@ namespace ValheimPropHunt.Match
             int effectiveTasksPerHider = tasksPerHider > 0 ? tasksPerHider : balance.GuessWhoTaskCount;
 
             bool isGrounded = arenaCenter.y < PropHuntState.SkyArenaMinAltitudeY;
+            bool isGreatHall = IsActiveArenaVikingGreatHall();
 
             ScratchFloorWaypoints.Clear();
             if (floorWaypoints != null && floorWaypoints.Count > 0)
@@ -226,8 +394,40 @@ namespace ValheimPropHunt.Match
                         continue;
                     }
 
+                    if (isGreatHall && IsGreatHallBlockedFootprint(rawWp.x - arenaCenter.x, rawWp.z - arenaCenter.z))
+                    {
+                        continue;
+                    }
+
                     Vector3 wp = SnapToArenaFloor(rawWp, arenaCenter.y);
-                    ScratchFloorWaypoints.Add(ToSimVec(wp));
+                    GuessWhoVec3 simWp = ToSimVec(wp);
+                    if (isGreatHall && IsWithinHorizontalDistanceOfAny(simWp, ScratchFloorWaypoints, GreatHallMinNpcSeparationSq))
+                    {
+                        continue;
+                    }
+
+                    ScratchFloorWaypoints.Add(simWp);
+                }
+            }
+
+            if (isGreatHall)
+            {
+                for (int i = 0; i < CuratedGreatHallWaypointsXZ.Length; i++)
+                {
+                    Vector2 localXz = CuratedGreatHallWaypointsXZ[i];
+                    if (IsGreatHallBlockedFootprint(localXz.x, localXz.y))
+                    {
+                        continue;
+                    }
+
+                    Vector3 raw = new Vector3(arenaCenter.x + localXz.x, arenaCenter.y, arenaCenter.z + localXz.y);
+                    GuessWhoVec3 simWp = ToSimVec(SnapToArenaFloor(raw, arenaCenter.y));
+                    if (IsWithinHorizontalDistanceOfAny(simWp, ScratchFloorWaypoints, GreatHallMinNpcSeparationSq))
+                    {
+                        continue;
+                    }
+
+                    ScratchFloorWaypoints.Add(simWp);
                 }
             }
 
@@ -251,7 +451,18 @@ namespace ValheimPropHunt.Match
                         continue;
                     }
 
-                    ScratchFloorWaypoints.Add(ToSimVec(SnapToArenaFloor(raw, arenaCenter.y)));
+                    if (isGreatHall && IsGreatHallBlockedFootprint(raw.x - arenaCenter.x, raw.z - arenaCenter.z))
+                    {
+                        continue;
+                    }
+
+                    GuessWhoVec3 simWp = ToSimVec(SnapToArenaFloor(raw, arenaCenter.y));
+                    if (isGreatHall && IsWithinHorizontalDistanceOfAny(simWp, ScratchFloorWaypoints, GreatHallMinNpcSeparationSq))
+                    {
+                        continue;
+                    }
+
+                    ScratchFloorWaypoints.Add(simWp);
                 }
 
                 for (int i = 0; i < ringInnerCount; i++)
@@ -269,12 +480,26 @@ namespace ValheimPropHunt.Match
                         continue;
                     }
 
-                    ScratchFloorWaypoints.Add(ToSimVec(SnapToArenaFloor(raw, arenaCenter.y)));
+                    if (isGreatHall && IsGreatHallBlockedFootprint(raw.x - arenaCenter.x, raw.z - arenaCenter.z))
+                    {
+                        continue;
+                    }
+
+                    GuessWhoVec3 simWp = ToSimVec(SnapToArenaFloor(raw, arenaCenter.y));
+                    if (isGreatHall && IsWithinHorizontalDistanceOfAny(simWp, ScratchFloorWaypoints, GreatHallMinNpcSeparationSq))
+                    {
+                        continue;
+                    }
+
+                    ScratchFloorWaypoints.Add(simWp);
                 }
 
                 if (ScratchFloorWaypoints.Count == 0)
                 {
-                    ScratchFloorWaypoints.Add(ToSimVec(SnapToArenaFloor(arenaCenter, arenaCenter.y)));
+                    Vector3 fallbackPos = isGreatHall
+                        ? new Vector3(arenaCenter.x - 10.2f, arenaCenter.y, arenaCenter.z + 5.25f)
+                        : arenaCenter;
+                    ScratchFloorWaypoints.Add(ToSimVec(SnapToArenaFloor(fallbackPos, arenaCenter.y)));
                 }
             }
 
@@ -283,6 +508,11 @@ namespace ValheimPropHunt.Match
             ServerSim.Initialize(ScratchFloorWaypoints, effectiveNpcCount, hiderPlayerIds, effectiveTasksPerHider, seed);
             CollectServerAmbientPois(arenaCenter, arenaRadius);
             ServerSim.SetAmbientPois(ScratchAmbientPois);
+            if (isGreatHall)
+            {
+                EnforceGreatHallSpawnSeparation(arenaCenter);
+                EnforceGreatHallPatrolTargetSeparation(arenaCenter);
+            }
             _serverSyncAccum = SyncIntervalSec; // Force immediate initial snapshot on first tick.
         }
 
@@ -322,6 +552,13 @@ namespace ValheimPropHunt.Match
 
             ServerSim.Tick(dt, nowTime, ScratchSimSeekerPositions);
 
+            bool isGreatHall = IsActiveArenaVikingGreatHall();
+            Vector3 arenaOrigin = PropHuntState.ArenaOrigin;
+            if (isGreatHall)
+            {
+                EnforceGreatHallPatrolTargetSeparation(arenaOrigin);
+            }
+
             // On grounded/open-world terrain, apply Bot AI 3.0 whisker avoidance, unwedge rotation,
             // coastal water recovery, and dual-layer floorboard/terrain vertical snapping.
             if (isGrounded)
@@ -331,6 +568,11 @@ namespace ValheimPropHunt.Match
             else
             {
                 SnapSkyHallNpcsToFloor();
+            }
+
+            if (isGreatHall)
+            {
+                EnforceGreatHallRuntimeNpcSeparation(arenaOrigin, isGrounded);
             }
 
             _serverSyncAccum += dt;
@@ -471,6 +713,7 @@ namespace ValheimPropHunt.Match
             _serverSyncAccum = 0f;
             _reusableNpcSyncPkg.Clear();
             ScratchFloorWaypoints.Clear();
+            ScratchClaimedPatrolTargets.Clear();
             ScratchAmbientPois.Clear();
         }
 
@@ -638,6 +881,7 @@ namespace ValheimPropHunt.Match
                 {
                     VikingVisualCloneFactory.ClonedVikingVisual vikingVisual =
                         VikingVisualCloneFactory.CreateVillagerClone(variantId, null);
+                    ApplyGuessWhoNpcCapeOverride(vikingVisual, variantId);
                     VillagerVisualRig fallbackRig = null;
                     if (vikingVisual == null || vikingVisual.Root == null)
                     {
@@ -673,6 +917,7 @@ namespace ValheimPropHunt.Match
                         if (vis.VikingVisual != null && vis.VikingVisual.Root != null)
                         {
                             VikingVisualCloneFactory.ApplyVillagerVariant(vis.VikingVisual, variantId);
+                            ApplyGuessWhoNpcCapeOverride(vis.VikingVisual, variantId);
                         }
                         else if (vis.Rig != null)
                         {
@@ -2033,9 +2278,17 @@ namespace ValheimPropHunt.Match
                     for (int s = 0; s < 2 && ScratchAmbientPois.Count < 48; s++)
                     {
                         float ang = (s * Mathf.PI) + (i * 0.7f);
-                        Vector3 standPos = SnapToArenaFloor(
-                            new Vector3(fpPos.x + Mathf.Cos(ang) * 2.1f, fpPos.y, fpPos.z + Mathf.Sin(ang) * 2.1f),
-                            arenaCenter.y);
+                        float standDist = IsActiveArenaVikingGreatHall() ? 2.65f : 2.1f;
+                        Vector3 rawStand = IsActiveArenaVikingGreatHall()
+                            ? new Vector3(fpPos.x + (s == 0 ? -1.4f : 1.4f), fpPos.y, arenaCenter.z + (s == 0 ? 2.58f : -2.58f))
+                            : new Vector3(fpPos.x + Mathf.Cos(ang) * standDist, fpPos.y, fpPos.z + Mathf.Sin(ang) * standDist);
+                        if (IsActiveArenaVikingGreatHall() &&
+                            IsGreatHallBlockedFootprint(rawStand.x - arenaCenter.x, rawStand.z - arenaCenter.z))
+                        {
+                            continue;
+                        }
+
+                        Vector3 standPos = SnapToArenaFloor(rawStand, arenaCenter.y);
                         float faceYaw = Mathf.Atan2(fpPos.x - standPos.x, fpPos.z - standPos.z) * Mathf.Rad2Deg;
                         AddAmbientPoiUnique(GuessWhoPoiKind.Hearth, standPos, faceYaw);
                     }
@@ -2045,10 +2298,21 @@ namespace ValheimPropHunt.Match
 
         private static void AddAmbientPoiUnique(GuessWhoPoiKind kind, Vector3 pos, float facingYawDeg)
         {
+            bool isGreatHall = IsActiveArenaVikingGreatHall();
+            if (isGreatHall)
+            {
+                Vector3 origin = PropHuntState.ArenaOrigin;
+                if (IsGreatHallBlockedFootprint(pos.x - origin.x, pos.z - origin.z))
+                {
+                    return;
+                }
+            }
+
+            float minSepSq = isGreatHall ? GreatHallMinNpcSeparationSq : (1.2f * 1.2f);
             GuessWhoVec3 simPos = ToSimVec(pos);
             for (int i = 0; i < ScratchAmbientPois.Count; i++)
             {
-                if (ScratchAmbientPois[i].Position.HorizontalDistanceSq(simPos) <= 1.2f * 1.2f)
+                if (ScratchAmbientPois[i].Position.HorizontalDistanceSq(simPos) < minSepSq)
                 {
                     return;
                 }
@@ -2370,6 +2634,18 @@ namespace ValheimPropHunt.Match
                     snappedY = GroundedBotNavMath.SwimSurfaceClampY;
                 }
 
+                // Prevent any VikingGreatHall villager from stepping inside the roaring central hearth aisle or clipping through banquet tables.
+                if (IsActiveArenaVikingGreatHall() &&
+                    PushOutOfGreatHallBlockedFootprint(
+                        nextPos.x - arenaOrigin.x,
+                        nextPos.z - arenaOrigin.z,
+                        out float safeLx,
+                        out float safeLz))
+                {
+                    nextPos.x = arenaOrigin.x + safeLx;
+                    nextPos.z = arenaOrigin.z + safeLz;
+                }
+
                 npc.Position = new GuessWhoVec3(nextPos.x, snappedY, nextPos.z);
                 nav.PrevPosition = new Vector3(nextPos.x, snappedY, nextPos.z);
             }
@@ -2388,11 +2664,23 @@ namespace ValheimPropHunt.Match
         private static void SnapSkyHallNpcsToFloor()
         {
             Vector3 arenaOrigin = PropHuntState.ArenaOrigin;
+            bool isGreatHall = IsActiveArenaVikingGreatHall();
             IReadOnlyList<GuessWhoNpcState> npcs = ServerSim.Npcs;
             for (int i = 0; i < npcs.Count; i++)
             {
                 GuessWhoNpcState npc = npcs[i];
                 Vector3 pos = ToUnityVec(npc.Position);
+                if (isGreatHall &&
+                    PushOutOfGreatHallBlockedFootprint(
+                        pos.x - arenaOrigin.x,
+                        pos.z - arenaOrigin.z,
+                        out float safeLx,
+                        out float safeLz))
+                {
+                    pos.x = arenaOrigin.x + safeLx;
+                    pos.z = arenaOrigin.z + safeLz;
+                }
+
                 float rayStartY = ComputeRoofSafeRayStartY(pos.y, arenaOrigin.y);
                 if (Physics.Raycast(
                         new Vector3(pos.x, rayStartY, pos.z),
@@ -2404,6 +2692,10 @@ namespace ValheimPropHunt.Match
                     hit.point.y >= arenaOrigin.y - 2.5f)
                 {
                     npc.Position = new GuessWhoVec3(pos.x, hit.point.y, pos.z);
+                }
+                else if (isGreatHall)
+                {
+                    npc.Position = new GuessWhoVec3(pos.x, pos.y, pos.z);
                 }
             }
         }
@@ -2546,6 +2838,286 @@ namespace ValheimPropHunt.Match
             }
 
             return new Vector3(pos.x, Mathf.Max(fallbackY, pos.y), pos.z);
+        }
+
+        private static void ApplyGuessWhoNpcCapeOverride(
+            VikingVisualCloneFactory.ClonedVikingVisual visual,
+            byte variantId)
+        {
+            if (visual == null ||
+                !visual.IsRealPlayerMesh ||
+                visual.VisEquipment == null ||
+                GUIManager.IsHeadless())
+            {
+                return;
+            }
+
+            string capeName = GetGuessWhoNpcCapeItem(variantId);
+            string resolvedCape = string.IsNullOrEmpty(capeName)
+                ? string.Empty
+                : VikingVisualCloneFactory.ResolveSafeVisItemName(capeName);
+            int capeHash = string.IsNullOrEmpty(resolvedCape) ? 0 : resolvedCape.GetStableHashCode();
+
+            visual.VisEquipment.m_isPlayer = true;
+            visual.VisEquipment.SetShoulderItem(capeHash, 0, 1);
+            visual.VisEquipment.UpdateVisuals();
+        }
+
+        private static bool IsWithinHorizontalDistanceOfAny(
+            GuessWhoVec3 candidate,
+            IReadOnlyList<GuessWhoVec3> existing,
+            float minDistSq)
+        {
+            for (int i = 0; i < existing.Count; i++)
+            {
+                if (candidate.HorizontalDistanceSq(existing[i]) < minDistSq)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static void EnforceGreatHallSpawnSeparation(Vector3 arenaOrigin)
+        {
+            IReadOnlyList<GuessWhoNpcState> npcs = ServerSim.Npcs;
+            IReadOnlyList<GuessWhoVec3> waypoints = ServerSim.Waypoints;
+            if (npcs.Count == 0 || waypoints.Count == 0)
+            {
+                return;
+            }
+
+            for (int i = 0; i < npcs.Count; i++)
+            {
+                GuessWhoNpcState npc = npcs[i];
+                bool blocked = IsGreatHallBlockedFootprint(
+                    npc.Position.X - arenaOrigin.x,
+                    npc.Position.Z - arenaOrigin.z);
+                bool tooClose = false;
+                for (int prev = 0; prev < i; prev++)
+                {
+                    if (npc.Position.HorizontalDistanceSq(npcs[prev].Position) < GreatHallMinNpcSeparationSq)
+                    {
+                        tooClose = true;
+                        break;
+                    }
+                }
+
+                if (!blocked && !tooClose)
+                {
+                    continue;
+                }
+
+                int bestIdx = -1;
+                float bestMinDistSq = -1f;
+                int startOffset = (npc.Id * 7) % waypoints.Count;
+                for (int step = 0; step < waypoints.Count; step++)
+                {
+                    int wpIdx = (startOffset + step) % waypoints.Count;
+                    GuessWhoVec3 cand = waypoints[wpIdx];
+                    if (IsGreatHallBlockedFootprint(cand.X - arenaOrigin.x, cand.Z - arenaOrigin.z))
+                    {
+                        continue;
+                    }
+
+                    float minDistSq = float.MaxValue;
+                    for (int prev = 0; prev < i; prev++)
+                    {
+                        float dSq = cand.HorizontalDistanceSq(npcs[prev].Position);
+                        if (dSq < minDistSq)
+                        {
+                            minDistSq = dSq;
+                        }
+                    }
+
+                    if (minDistSq >= GreatHallMinNpcSeparationSq)
+                    {
+                        bestIdx = wpIdx;
+                        break;
+                    }
+
+                    if (minDistSq > bestMinDistSq)
+                    {
+                        bestMinDistSq = minDistSq;
+                        bestIdx = wpIdx;
+                    }
+                }
+
+                if (bestIdx >= 0)
+                {
+                    Vector3 snapped = SnapToArenaFloor(ToUnityVec(waypoints[bestIdx]), arenaOrigin.y);
+                    npc.Position = ToSimVec(snapped);
+                }
+            }
+        }
+
+        private static void EnforceGreatHallPatrolTargetSeparation(Vector3 arenaOrigin)
+        {
+            IReadOnlyList<GuessWhoNpcState> npcs = ServerSim.Npcs;
+            IReadOnlyList<GuessWhoVec3> waypoints = ServerSim.Waypoints;
+            IReadOnlyList<GuessWhoPoiNode> ambientPois = ServerSim.AmbientPois;
+            if (npcs.Count == 0 || waypoints.Count == 0)
+            {
+                return;
+            }
+
+            ScratchClaimedPatrolTargets.Clear();
+            for (int i = 0; i < npcs.Count; i++)
+            {
+                GuessWhoNpcState npc = npcs[i];
+                bool hasAmbientTarget = npc.TargetAmbientPoiIndex >= 0 && npc.TargetAmbientPoiIndex < ambientPois.Count;
+                bool hasWaypointTarget = npc.TargetWaypointIndex >= 0 && npc.TargetWaypointIndex < waypoints.Count;
+                GuessWhoVec3 target = hasAmbientTarget
+                    ? ambientPois[npc.TargetAmbientPoiIndex].Position
+                    : (hasWaypointTarget ? waypoints[npc.TargetWaypointIndex] : npc.Position);
+
+                bool blocked = IsGreatHallBlockedFootprint(target.X - arenaOrigin.x, target.Z - arenaOrigin.z);
+                bool collidesWithClaimed = IsWithinHorizontalDistanceOfAny(
+                    target,
+                    ScratchClaimedPatrolTargets,
+                    GreatHallMinNpcSeparationSq);
+
+                if (blocked || collidesWithClaimed || (!hasAmbientTarget && !hasWaypointTarget))
+                {
+                    int bestIdx = -1;
+                    float bestScoreDistSq = -1f;
+                    int startOffset = (npc.Id * 11 + i * 3) % waypoints.Count;
+                    for (int step = 0; step < waypoints.Count; step++)
+                    {
+                        int wpIdx = (startOffset + step) % waypoints.Count;
+                        GuessWhoVec3 cand = waypoints[wpIdx];
+                        if (IsGreatHallBlockedFootprint(cand.X - arenaOrigin.x, cand.Z - arenaOrigin.z))
+                        {
+                            continue;
+                        }
+
+                        if (cand.HorizontalDistanceSq(npc.Position) < 1.5f * 1.5f)
+                        {
+                            continue;
+                        }
+
+                        float minClaimedSq = float.MaxValue;
+                        for (int c = 0; c < ScratchClaimedPatrolTargets.Count; c++)
+                        {
+                            float dSq = cand.HorizontalDistanceSq(ScratchClaimedPatrolTargets[c]);
+                            if (dSq < minClaimedSq)
+                            {
+                                minClaimedSq = dSq;
+                            }
+                        }
+
+                        if (minClaimedSq >= GreatHallMinNpcSeparationSq)
+                        {
+                            bestIdx = wpIdx;
+                            break;
+                        }
+
+                        if (minClaimedSq > bestScoreDistSq)
+                        {
+                            bestScoreDistSq = minClaimedSq;
+                            bestIdx = wpIdx;
+                        }
+                    }
+
+                    if (bestIdx >= 0)
+                    {
+                        npc.TargetAmbientPoiIndex = -1;
+                        npc.TargetWaypointIndex = bestIdx;
+                        target = waypoints[bestIdx];
+                        float dx = target.X - npc.Position.X;
+                        float dz = target.Z - npc.Position.Z;
+                        if (dx * dx + dz * dz > 1e-4f)
+                        {
+                            npc.DesiredYawDeg = Mathf.Repeat(Mathf.Atan2(dx, dz) * Mathf.Rad2Deg, 360f);
+                        }
+                    }
+                }
+
+                ScratchClaimedPatrolTargets.Add(target);
+            }
+        }
+
+        private static void EnforceGreatHallRuntimeNpcSeparation(Vector3 arenaOrigin, bool isGrounded)
+        {
+            IReadOnlyList<GuessWhoNpcState> npcs = ServerSim.Npcs;
+            int count = npcs.Count;
+            if (count < 2)
+            {
+                return;
+            }
+
+            const float targetSep = GreatHallMinNpcSeparationMeters + 0.04f;
+            for (int pass = 0; pass < 2; pass++)
+            {
+                bool anyMoved = false;
+                for (int i = 0; i < count; i++)
+                {
+                    GuessWhoNpcState a = npcs[i];
+                    for (int j = i + 1; j < count; j++)
+                    {
+                        GuessWhoNpcState b = npcs[j];
+                        float dx = b.Position.X - a.Position.X;
+                        float dz = b.Position.Z - a.Position.Z;
+                        float distSq = dx * dx + dz * dz;
+                        if (distSq >= GreatHallMinNpcSeparationSq)
+                        {
+                            continue;
+                        }
+
+                        float nx;
+                        float nz;
+                        float dist;
+                        if (distSq < 1e-5f)
+                        {
+                            float ang = ((a.Id * 37 + b.Id * 13) % 360) * Mathf.Deg2Rad;
+                            nx = Mathf.Cos(ang);
+                            nz = Mathf.Sin(ang);
+                            dist = 0f;
+                        }
+                        else
+                        {
+                            dist = Mathf.Sqrt(distSq);
+                            nx = dx / dist;
+                            nz = dz / dist;
+                        }
+
+                        float halfPush = (targetSep - dist) * 0.5f;
+                        float aLocalX = Mathf.Clamp((a.Position.X - nx * halfPush) - arenaOrigin.x, -GreatHallInteriorHalfX, GreatHallInteriorHalfX);
+                        float aLocalZ = Mathf.Clamp((a.Position.Z - nz * halfPush) - arenaOrigin.z, -GreatHallInteriorHalfZ, GreatHallInteriorHalfZ);
+                        PushOutOfGreatHallBlockedFootprint(aLocalX, aLocalZ, out aLocalX, out aLocalZ);
+
+                        float bLocalX = Mathf.Clamp((b.Position.X + nx * halfPush) - arenaOrigin.x, -GreatHallInteriorHalfX, GreatHallInteriorHalfX);
+                        float bLocalZ = Mathf.Clamp((b.Position.Z + nz * halfPush) - arenaOrigin.z, -GreatHallInteriorHalfZ, GreatHallInteriorHalfZ);
+                        PushOutOfGreatHallBlockedFootprint(bLocalX, bLocalZ, out bLocalX, out bLocalZ);
+
+                        Vector3 aPos = SnapToArenaFloor(new Vector3(arenaOrigin.x + aLocalX, a.Position.Y, arenaOrigin.z + aLocalZ), arenaOrigin.y);
+                        Vector3 bPos = SnapToArenaFloor(new Vector3(arenaOrigin.x + bLocalX, b.Position.Y, arenaOrigin.z + bLocalZ), arenaOrigin.y);
+
+                        a.Position = ToSimVec(aPos);
+                        b.Position = ToSimVec(bPos);
+                        if (isGrounded)
+                        {
+                            if (GroundedNpcNavStates.TryGetValue(a.Id, out GroundedNpcNavState navA))
+                            {
+                                navA.PrevPosition = aPos;
+                            }
+
+                            if (GroundedNpcNavStates.TryGetValue(b.Id, out GroundedNpcNavState navB))
+                            {
+                                navB.PrevPosition = bPos;
+                            }
+                        }
+
+                        anyMoved = true;
+                    }
+                }
+
+                if (!anyMoved)
+                {
+                    break;
+                }
+            }
         }
 
         private static float HorizontalDistSq(Vector3 a, Vector3 b)

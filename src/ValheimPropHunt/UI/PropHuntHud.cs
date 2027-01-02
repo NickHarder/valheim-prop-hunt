@@ -44,12 +44,21 @@ namespace ValheimPropHunt.UI
         private static readonly Color AbilityPillBgCooldown = new Color(0.09f, 0.06f, 0.04f, 0.72f);
         private static readonly Color AbilityCooldownTextColor = new Color(0.72f, 0.66f, 0.56f, 0.82f);
         private static readonly Color AbilityCooldownKeyColor = new Color(0.78f, 0.70f, 0.52f, 0.78f);
-        private static readonly Color RadarLegendTextColor = new Color(0.949f, 0.894f, 0.776f, 0.94f);
+        private static readonly Color RadarLegendBgColor = new Color(0.118f, 0.082f, 0.055f, 0.92f);
+        private static readonly Color RadarLegendBronzeBorderColor = new Color(0.682f, 0.498f, 0.227f, 0.88f);
+        private static readonly Color RadarLegendTextColor = new Color(0.949f, 0.894f, 0.776f, 0.96f);
         private static readonly Color RoleCueHiderColor = new Color(0.62f, 0.96f, 0.72f, 1f);
         private static readonly Color RoleCueSeekerColor = new Color(1.0f, 0.76f, 0.42f, 1f);
 
         private const int MaxAbilityPillSlots = 8;
         private const int RadarLegendCount = 7;
+        public const float RadarLegendVerticalGapPx = 6f;
+        private const float RadarLegendHeightPx = 44f;
+        private const float RadarLegendDefaultTopOffsetY = -234f;
+        private const float RadarLegendDefaultRightOffsetX = -12f;
+        private const float RadarLegendDefaultWidthPx = 196f;
+        private const float DisguisePillBottomOffsetY = 128f;
+        private const float DisguisePillHeightPx = 26f;
         private const float RoleCueDisplayDurationSec = 9.0f;
         private const float AbilityPillWidth = 104f;
         private const float AbilityPillHeight = 46f;
@@ -89,8 +98,19 @@ namespace ValheimPropHunt.UI
         private static RectTransform _abilityStripRect;
         private static int _lastAbilityStripSlotCount = -1;
         private static readonly AbilityPillSlot[] AbilityPills = new AbilityPillSlot[MaxAbilityPillSlots];
+        private static GameObject _disguiseStatePillObj;
+        private static RectTransform _disguiseStatePillRect;
+        private static Image _disguiseStatePillBg;
+        private static Outline _disguiseStatePillOutline;
+        private static Text _disguiseStatePillText;
+        private static int _lastDisguisePillHash;
+        private static bool _lastDisguisePillLocked;
+        private static readonly StringBuilder DisguisePillSb = new StringBuilder(64);
         private static GameObject _radarLegendObj;
         private static readonly Image[] RadarLegendIcons = new Image[RadarLegendCount];
+        private static float _lastRadarLegendTopOffsetY = float.NaN;
+        private static float _lastRadarLegendLeftOffsetX = float.NaN;
+        private static float _lastRadarLegendRightOffsetX = float.NaN;
         private static readonly StringBuilder AbilityPillSb = new StringBuilder(24);
         private static GameObject _beehiveVignetteObj;
         private static readonly Image[] BeehiveEdgeImages = new Image[4];
@@ -148,6 +168,7 @@ namespace ValheimPropHunt.UI
         private static KeyCode _lastLateJoinMenuKey = KeyCode.None;
 
         // Dirty-state caches for HUD status pill (Forsaken Surge / Mead Buff / Wisplight Shroud / Portal CD / Guess Who)
+        private static PropHuntPhase _lastPillPhase = (PropHuntPhase)(-1);
         private static bool _lastPillWisp;
         private static PlayerRole _lastPillRole = (PlayerRole)(-1);
         private static int _lastPillForsakenMode = -1; // 0=none, 1=charging, 2=ready, 3=active
@@ -183,6 +204,8 @@ namespace ValheimPropHunt.UI
         private static PlayerRole _lastTopBarRole = (PlayerRole)(-1);
         private static MatchMode _lastTopBarMode = (MatchMode)(-1);
         private static string _lastTopBarArena;
+        private static string _lastFormattedArenaRaw;
+        private static string _lastFormattedArenaDisplay;
         private static int _lastTopBarCountA = -1;
         private static int _lastTopBarCountB = -1;
         private static int _lastTopBarCountC = -1;
@@ -414,6 +437,7 @@ namespace ValheimPropHunt.UI
                 SetActiveSafe(_statusPillObj, false);
                 SetActiveSafe(_roleCueBannerObj, false);
                 SetActiveSafe(_abilityStripObj, false);
+                SetActiveSafe(_disguiseStatePillObj, false);
                 SetActiveSafe(_radarLegendObj, false);
                 SetActiveSafe(_beehiveVignetteObj, false);
                 SetActiveSafe(_controlsHintObj, false);
@@ -515,7 +539,8 @@ namespace ValheimPropHunt.UI
                 _lastTopBarBadgeMode = mode;
                 Sprite modeSprite = PropHuntIconAtlas.GetModeSprite(mode);
                 _topBarModeBadgeImage.sprite = modeSprite;
-                _topBarModeBadgeImage.enabled = modeSprite != null;
+                // Keep floating badge hidden in transparent UI Skin B header so no orphaned icon floats top-left.
+                _topBarModeBadgeImage.enabled = false;
             }
 
             if (showTopBar && _topBarText != null)
@@ -639,7 +664,7 @@ namespace ValheimPropHunt.UI
                             TopBarSb.Append("  ·  ");
                         }
 
-                        TopBarSb.Append(arenaName.ToUpperInvariant());
+                        TopBarSb.Append(FormatArenaDisplayName(arenaName));
                     }
                     else if (mode != MatchMode.Standard)
                     {
@@ -654,7 +679,7 @@ namespace ValheimPropHunt.UI
                     TopBarSb.Append(" — ");
                     AppendFormattedTime(TopBarSb, wholeSec);
 
-                    TopBarSb.Append("\n<size=14><color=#EFE2C4>");
+                    TopBarSb.Append("\n<size=13><color=#EFE2C4>");
                     if (stormActive)
                     {
                         if (stormOutside)
@@ -1086,12 +1111,17 @@ namespace ValheimPropHunt.UI
                 }
             }
 
-            // 3b. Visual uGUI Ability Pill Strip & Tactical Radar Legend Strip
+            // 3b. Visual uGUI Ability Pill Strip, Hider "Disguised As" Pill & Tactical Radar Legend Strip
             UpdateAbilityPillStrip(hintKind, phase, mode, local);
+            UpdateDisguiseStatePill(phase, mode, local, localRole);
             bool showRadarLegend = PropHuntState.IsRoundActive &&
                                    PropHuntConfig.EffectiveTacticalRadarEnabled &&
                                    PropHuntTacticalRadar.IsRadarActive;
             SetActiveSafe(_radarLegendObj, showRadarLegend);
+            if (showRadarLegend)
+            {
+                SyncRadarLegendBelowMinimap();
+            }
 
             // 4. End-of-Round Banner
             bool showRoundBanner = phase == PropHuntPhase.RoundEnd;
@@ -1453,7 +1483,8 @@ namespace ValheimPropHunt.UI
                 _statusPillText.color = targetColor;
             }
 
-            if (_lastPillWisp == showWisp &&
+            if (_lastPillPhase == phase &&
+                _lastPillWisp == showWisp &&
                 _lastPillRole == localRole &&
                 _lastPillForsakenMode == forsakenMode &&
                 _lastPillForsakenValue == forsakenVal &&
@@ -1474,6 +1505,7 @@ namespace ValheimPropHunt.UI
                 return;
             }
 
+            _lastPillPhase = phase;
             _lastPillWisp = showWisp;
             _lastPillRole = localRole;
             _lastPillForsakenMode = forsakenMode;
@@ -1547,6 +1579,11 @@ namespace ValheimPropHunt.UI
                     StatusPillSb.Append('[');
                     StatusPillSb.Append(gwKeyStr);
                     StatusPillSb.Append("] Body-Swap READY");
+                }
+
+                if (phase == PropHuntPhase.PreHide)
+                {
+                    StatusPillSb.Append("  —  Blend into the villager crowd");
                 }
 
                 hasSegment = true;
@@ -1660,13 +1697,431 @@ namespace ValheimPropHunt.UI
                 _roleCueVisibleUntil = Time.unscaledTime + RoleCueDisplayDurationSec;
 
                 bool isSeeker = localRole == PlayerRole.Seeker;
-                _roleCueBannerText.text = PropCatalog.FormatRoleObjectiveCue(mode, isSeeker);
+                _roleCueBannerText.text = FormatRoleObjectiveCueForHud(mode, isSeeker);
                 _roleCueBannerText.color = isSeeker ? RoleCueSeekerColor : RoleCueHiderColor;
             }
 
             bool beehiveActive = _beehiveVignetteObj != null && _beehiveVignetteObj.activeSelf;
-            bool visible = !showBlindfold && !beehiveActive && Time.unscaledTime < _roleCueVisibleUntil;
+            bool statusPillVisible = _statusPillObj != null && _statusPillObj.activeSelf;
+            // Deduplicate top strip: never stack a second wide banner below the compact status pill
+            // (keeps total top HUD height <= 82px with clean headroom for vaulted rafters & chandeliers).
+            bool visible = !showBlindfold &&
+                           !beehiveActive &&
+                           !statusPillVisible &&
+                           Time.unscaledTime < _roleCueVisibleUntil;
             SetActiveSafe(_roleCueBannerObj, visible);
+        }
+
+        internal static string FormatRoleObjectiveCueForHud(MatchMode mode, bool isSeeker)
+        {
+            string cue = PropCatalog.FormatRoleObjectiveCue(mode, isSeeker);
+            if (!isSeeker && !string.IsNullOrEmpty(cue))
+            {
+                // Eliminate duplicate [E] keybind copy when [Q]/[E] rotates props (keep [G] as primary disguise key).
+                cue = cue.Replace("press [E]/[G] to disguise", "press [G] to disguise")
+                         .Replace("with [E]/[G]", "with [G]")
+                         .Replace("[E]/[G] disguise", "[G] disguise");
+            }
+
+            return cue;
+        }
+
+        private static readonly Dictionary<string, string> PropEnglishDisplayNames =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                // Norwegian/Swedish & Valheim internal nature/village names
+                ["stubbe"] = "Tree Stump",
+                ["trastubbe"] = "Tree Stump",
+                ["trästubbe"] = "Tree Stump",
+                ["stub"] = "Tree Stump",
+                ["beech_stub"] = "Tree Stump",
+                ["birch_stub"] = "Tree Stump",
+                ["oak_stub"] = "Tree Stump",
+                ["pine_stub"] = "Tree Stump",
+                ["fir_stub"] = "Tree Stump",
+                ["swamptree1_stub"] = "Tree Stump",
+                ["kista"] = "Wood Chest",
+                ["tunna"] = "Mead Barrel",
+                ["tunnor"] = "Mead Barrels",
+                ["stol"] = "Chair",
+                ["bord"] = "Table",
+                ["vagn"] = "Cart",
+                ["buske"] = "Shrub",
+                ["bush01"] = "Shrub",
+                ["bush01_heath"] = "Shrub",
+                ["bush02_en"] = "Juniper Shrub",
+                ["sten"] = "Stone",
+                ["stenar"] = "Stone Pile",
+                ["fackla"] = "Torch",
+                ["ved"] = "Wood Stack",
+                ["korg"] = "Basket",
+                ["kruka"] = "Clay Pot",
+                ["sack"] = "Grain Sack",
+                ["säck"] = "Grain Sack",
+                ["lada"] = "Wooden Crate",
+                ["låda"] = "Wooden Crate",
+                ["crate"] = "Wooden Crate",
+                ["bikupa"] = "Beehive",
+                ["bank"] = "Bench",
+                ["bänk"] = "Bench",
+                ["sang"] = "Bed",
+                ["säng"] = "Bed",
+                ["eldstad"] = "Hearth",
+
+                // Common Valheim internal prefab IDs (both with & without piece_ prefix)
+                ["piece_beehive"] = "Beehive",
+                ["beehive"] = "Beehive",
+                ["piece_chest_wood"] = "Wood Chest",
+                ["chest_wood"] = "Wood Chest",
+                ["piece_chest"] = "Reinforced Chest",
+                ["chest"] = "Reinforced Chest",
+                ["piece_chest_private"] = "Personal Chest",
+                ["chest_private"] = "Personal Chest",
+                ["piece_chest_barrel"] = "Mead Barrel",
+                ["chest_barrel"] = "Mead Barrel",
+                ["barrel"] = "Mead Barrel",
+                ["barrel_01"] = "Mead Barrel",
+                ["piece_workbench"] = "Workbench",
+                ["workbench"] = "Workbench",
+                ["piece_workbench_ext1"] = "Chopping Block",
+                ["workbench_ext1"] = "Chopping Block",
+                ["piece_workbench_ext2"] = "Tanning Rack",
+                ["workbench_ext2"] = "Tanning Rack",
+                ["piece_workbench_ext3"] = "Adze",
+                ["workbench_ext3"] = "Adze",
+                ["forge"] = "Forge",
+                ["forge_ext1"] = "Forge Cooler",
+                ["forge_ext2"] = "Anvils",
+                ["forge_ext3"] = "Smith's Anvil",
+                ["forge_ext4"] = "Forge Toolrack",
+                ["piece_chair"] = "Stool",
+                ["chair"] = "Stool",
+                ["piece_chair02"] = "Oak Chair",
+                ["chair02"] = "Oak Chair",
+                ["piece_chair03"] = "Darkwood Chair",
+                ["chair03"] = "Darkwood Chair",
+                ["piece_table"] = "Table",
+                ["table"] = "Table",
+                ["piece_table_round"] = "Round Table",
+                ["table_round"] = "Round Table",
+                ["piece_table_oak"] = "Long Heavy Table",
+                ["table_oak"] = "Long Heavy Table",
+                ["piece_bench01"] = "Wooden Bench",
+                ["bench01"] = "Wooden Bench",
+                ["piece_logbench01"] = "Sitting Log",
+                ["logbench01"] = "Sitting Log",
+                ["piece_groundtorch_wood"] = "Standing Torch",
+                ["groundtorch_wood"] = "Standing Torch",
+                ["piece_brazierfloor01"] = "Standing Brazier",
+                ["brazierfloor01"] = "Standing Brazier",
+                ["piece_brazierceiling01"] = "Hanging Brazier",
+                ["brazierceiling01"] = "Hanging Brazier",
+                ["guard_stone"] = "Ward",
+                ["piece_stonecutter"] = "Stonecutter",
+                ["stonecutter"] = "Stonecutter",
+                ["fermenter"] = "Fermenter",
+                ["wood_stack"] = "Wood Stack",
+                ["stone_pile"] = "Stone Pile",
+                ["piece_spinningwheel"] = "Spinning Wheel",
+                ["spinningwheel"] = "Spinning Wheel",
+                ["piece_artisanstation"] = "Artisan Table",
+                ["artisanstation"] = "Artisan Table",
+                ["piece_oven"] = "Stone Oven",
+                ["oven"] = "Stone Oven",
+                ["piece_bathtub"] = "Hot Tub",
+                ["bathtub"] = "Hot Tub",
+                ["piece_cartographytable"] = "Cartography Table",
+                ["cartographytable"] = "Cartography Table",
+                ["bed"] = "Bed",
+                ["piece_bed02"] = "Dragon Bed",
+                ["bed02"] = "Dragon Bed",
+                ["hearth"] = "Hearth",
+                ["bonfire"] = "Bonfire",
+                ["cart"] = "Cart",
+                ["smelter"] = "Smelter",
+                ["charcoal_kiln"] = "Charcoal Kiln",
+                ["rock_3"] = "Rock",
+                ["rock_4"] = "Boulder",
+                ["rock_7"] = "Boulder",
+                ["rock4_coast"] = "Boulder",
+                ["rock4_forest"] = "Boulder",
+                ["rock3_frac"] = "Boulder",
+                ["raspberrybush"] = "Raspberry Bush",
+                ["blueberrybush"] = "Blueberry Bush",
+                ["cloudberrybush"] = "Cloudberry Bush",
+                ["beech_sapling"] = "Beech Sapling",
+                ["firtree_small"] = "Small Fir Tree",
+                ["firtree_small_dead"] = "Small Fir Tree",
+                ["firtree_oldlog"] = "Fallen Fir Log",
+                ["firtree_log"] = "Fallen Fir Log",
+                ["firtree_log_half"] = "Fallen Fir Log",
+                ["pinetree_log"] = "Fallen Pine Log",
+                ["pinetree_log_half"] = "Fallen Pine Log",
+                ["beech_log"] = "Fallen Beech Log",
+                ["beech_log_half"] = "Fallen Beech Log",
+                ["birch_log"] = "Fallen Birch Log",
+                ["birch_log_half"] = "Fallen Birch Log",
+                ["oak_log"] = "Fallen Oak Log",
+                ["oak_log_half"] = "Fallen Oak Log",
+                ["pickable_branch"] = "Wood Branch",
+                ["pickable_stone"] = "Stone",
+                ["pickable_mushroom"] = "Mushroom",
+                ["pickable_mushroom_yellow"] = "Yellow Mushroom",
+                ["pickable_dandelion"] = "Dandelion",
+                ["pickable_thistle"] = "Thistle"
+            };
+
+        internal static string MapPropDisplayNameToEnglish(string rawName)
+        {
+            if (string.IsNullOrWhiteSpace(rawName))
+            {
+                return "Prop";
+            }
+
+            string trimmed = rawName.Trim();
+            if (trimmed.EndsWith("(Clone)", StringComparison.OrdinalIgnoreCase))
+            {
+                trimmed = trimmed.Substring(0, trimmed.Length - "(Clone)".Length).Trim();
+            }
+
+            if (trimmed.StartsWith("$", StringComparison.Ordinal))
+            {
+                trimmed = trimmed.Substring(1).Trim();
+            }
+
+            if (trimmed.Length == 0)
+            {
+                return "Prop";
+            }
+
+            if (PropEnglishDisplayNames.TryGetValue(trimmed, out string exact))
+            {
+                return exact;
+            }
+
+            if (trimmed.StartsWith("piece_", StringComparison.OrdinalIgnoreCase))
+            {
+                string withoutPiece = trimmed.Substring("piece_".Length);
+                if (PropEnglishDisplayNames.TryGetValue(withoutPiece, out string mappedPiece))
+                {
+                    return mappedPiece;
+                }
+            }
+
+            if (trimmed.StartsWith("prop_", StringComparison.OrdinalIgnoreCase))
+            {
+                string withoutProp = trimmed.Substring("prop_".Length);
+                if (PropEnglishDisplayNames.TryGetValue(withoutProp, out string mappedProp))
+                {
+                    return mappedProp;
+                }
+            }
+
+            string lower = trimmed.ToLowerInvariant();
+            if (lower.Contains("stubbe") || lower.EndsWith("_stub", StringComparison.Ordinal))
+            {
+                return "Tree Stump";
+            }
+
+            if (lower.Contains("barrel"))
+            {
+                return "Mead Barrel";
+            }
+
+            if (lower.Contains("beehive"))
+            {
+                return "Beehive";
+            }
+
+            if (lower.EndsWith("_oldlog", StringComparison.Ordinal) ||
+                lower.EndsWith("_log", StringComparison.Ordinal) ||
+                lower.EndsWith("_log_half", StringComparison.Ordinal))
+            {
+                return "Fallen Log";
+            }
+
+            if (lower.StartsWith("rock_", StringComparison.Ordinal) || lower.StartsWith("rock4_", StringComparison.Ordinal))
+            {
+                return "Boulder";
+            }
+
+            return trimmed;
+        }
+
+        internal static string FormatDisguisePillLabel(string propDisplayName, bool isLocked)
+        {
+            string cleanName = MapPropDisplayNameToEnglish(propDisplayName);
+            DisguisePillSb.Clear();
+            DisguisePillSb.Append("Disguised: ");
+            DisguisePillSb.Append(cleanName);
+            if (isLocked)
+            {
+                DisguisePillSb.Append(" (Locked)");
+            }
+
+            return DisguisePillSb.ToString();
+        }
+
+        internal static string FormatPropFallbackDisplayName(string prefabName)
+        {
+            if (string.IsNullOrWhiteSpace(prefabName))
+            {
+                return "Prop";
+            }
+
+            string trimmed = prefabName.Trim();
+            string mapped = MapPropDisplayNameToEnglish(trimmed);
+            if (!string.Equals(mapped, trimmed, StringComparison.Ordinal))
+            {
+                return mapped;
+            }
+
+            string cleaned = trimmed;
+            if (cleaned.StartsWith("piece_", StringComparison.OrdinalIgnoreCase))
+            {
+                cleaned = cleaned.Substring("piece_".Length);
+            }
+            else if (cleaned.StartsWith("pickable_", StringComparison.OrdinalIgnoreCase))
+            {
+                cleaned = cleaned.Substring("pickable_".Length);
+            }
+
+            var sb = new StringBuilder(cleaned.Length + 4);
+            bool capitalizeNext = true;
+            for (int i = 0; i < cleaned.Length; i++)
+            {
+                char ch = cleaned[i];
+                if (ch == '_' || ch == '-' || ch == ' ')
+                {
+                    if (sb.Length > 0 && sb[sb.Length - 1] != ' ')
+                    {
+                        sb.Append(' ');
+                    }
+
+                    capitalizeNext = true;
+                    continue;
+                }
+
+                if (char.IsDigit(ch))
+                {
+                    // Skip trailing numeric prefab suffixes like 01/02/03 while keeping meaningful digits if isolated.
+                    continue;
+                }
+
+                if (i > 0 && char.IsUpper(ch) && char.IsLower(cleaned[i - 1]) && sb.Length > 0 && sb[sb.Length - 1] != ' ')
+                {
+                    sb.Append(' ');
+                    capitalizeNext = true;
+                }
+
+                sb.Append(capitalizeNext ? char.ToUpperInvariant(ch) : char.ToLowerInvariant(ch));
+                capitalizeNext = false;
+            }
+
+            string result = sb.ToString().Trim();
+            return result.Length > 0 ? MapPropDisplayNameToEnglish(result) : mapped;
+        }
+
+        private static string ResolveDisguiseDisplayName(int disguiseHash)
+        {
+            string fallbackPrefab = null;
+            if (PropWhitelist.TryGetEntry(disguiseHash, out PropWhitelistEntry entry) &&
+                !string.IsNullOrWhiteSpace(entry.PrefabName))
+            {
+                fallbackPrefab = entry.PrefabName;
+            }
+
+            if (ZNetScene.instance != null)
+            {
+                GameObject prefab = ZNetScene.instance.GetPrefab(disguiseHash);
+                if (prefab != null)
+                {
+                    if (string.IsNullOrWhiteSpace(fallbackPrefab))
+                    {
+                        fallbackPrefab = prefab.name;
+                    }
+
+                    Hoverable hoverable = prefab.GetComponent<Hoverable>() ?? prefab.GetComponentInChildren<Hoverable>(true);
+                    if (hoverable != null)
+                    {
+                        string hoverName = PropSampler.SanitizeHoverName(hoverable.GetHoverName());
+                        if (!string.IsNullOrEmpty(hoverName))
+                        {
+                            return MapPropDisplayNameToEnglish(hoverName);
+                        }
+                    }
+
+                    Piece piece = prefab.GetComponent<Piece>();
+                    if (piece != null && !string.IsNullOrWhiteSpace(piece.m_name))
+                    {
+                        string pieceName = PropSampler.SanitizeHoverName(piece.m_name);
+                        if (!string.IsNullOrEmpty(pieceName))
+                        {
+                            return MapPropDisplayNameToEnglish(pieceName);
+                        }
+                    }
+                }
+            }
+
+            return FormatPropFallbackDisplayName(fallbackPrefab);
+        }
+
+        private static void UpdateDisguiseStatePill(PropHuntPhase phase, MatchMode mode, Player local, PlayerRole localRole)
+        {
+            if (_disguiseStatePillObj == null || _disguiseStatePillText == null)
+            {
+                return;
+            }
+
+            bool eligible =
+                (phase == PropHuntPhase.PreHide || phase == PropHuntPhase.ActiveHunt) &&
+                mode != MatchMode.GuessWho &&
+                local != null &&
+                localRole == PlayerRole.Hider &&
+                PropHuntState.IsAlive(local) &&
+                !PropHuntState.IsPlayerPetrified(local);
+
+            int disguiseHash = eligible ? PropHuntState.GetDisguiseHash(local) : 0;
+            bool show = eligible && disguiseHash != 0;
+            SetActiveSafe(_disguiseStatePillObj, show);
+            if (!show)
+            {
+                _lastDisguisePillHash = 0;
+                _lastDisguisePillLocked = false;
+                return;
+            }
+
+            bool isLocked = PropHuntState.IsPositionLocked(local);
+            if (_lastDisguisePillHash == disguiseHash &&
+                _lastDisguisePillLocked == isLocked &&
+                !string.IsNullOrEmpty(_disguiseStatePillText.text))
+            {
+                return;
+            }
+
+            _lastDisguisePillHash = disguiseHash;
+            _lastDisguisePillLocked = isLocked;
+
+            string displayName = ResolveDisguiseDisplayName(disguiseHash);
+            string label = FormatDisguisePillLabel(displayName, isLocked);
+            _disguiseStatePillText.text = label;
+            _disguiseStatePillText.color = isLocked ? DefaultTopBarColor : WarmParchmentColor;
+
+            if (_disguiseStatePillBg != null)
+            {
+                _disguiseStatePillBg.color = isLocked ? AbilityPillBgActive : WeatheredDarkOakBgColor;
+            }
+
+            if (_disguiseStatePillOutline != null)
+            {
+                _disguiseStatePillOutline.effectColor = isLocked ? HammeredGoldActiveBorderColor : HammeredGoldBorderColor;
+            }
+
+            if (_disguiseStatePillRect != null)
+            {
+                float pillWidth = Mathf.Clamp(28f + label.Length * 7.6f, 186f, 340f);
+                _disguiseStatePillRect.sizeDelta = new Vector2(pillWidth, DisguisePillHeightPx);
+            }
         }
 
         private static bool IsStormOrWetWeatherActive()
@@ -1748,6 +2203,7 @@ namespace ValheimPropHunt.UI
             SetActiveSafe(_statusPillObj, false);
             SetActiveSafe(_roleCueBannerObj, false);
             SetActiveSafe(_abilityStripObj, false);
+            SetActiveSafe(_disguiseStatePillObj, false);
             SetActiveSafe(_radarLegendObj, false);
             SetActiveSafe(_beehiveVignetteObj, false);
             SetActiveSafe(_lateJoinBannerObj, false);
@@ -1800,6 +2256,8 @@ namespace ValheimPropHunt.UI
                 AbilityPills[i].LastStatusLabel = null;
             }
             _lastAbilityStripSlotCount = -1;
+            _lastDisguisePillHash = 0;
+            _lastDisguisePillLocked = false;
             _lastTopBarCountA = -1;
             _lastTopBarCountB = -1;
             _lastTopBarCountC = -1;
@@ -1845,6 +2303,7 @@ namespace ValheimPropHunt.UI
             _lastBannerVoteLine = null;
             _lastBannerSec = -1;
 
+            _lastPillPhase = (PropHuntPhase)(-1);
             _lastPillWisp = false;
             _lastPillRole = (PlayerRole)(-1);
             _lastPillForsakenMode = -1;
@@ -1903,6 +2362,7 @@ namespace ValheimPropHunt.UI
             Font font = GUIManager.Instance.AveriaSerifBold;
 
             _rootObj = new GameObject("PropHuntHudRoot", typeof(RectTransform));
+            _rootObj.hideFlags = HideFlags.HideAndDontSave;
             _rootObj.transform.SetParent(GUIManager.CustomGUIFront.transform, false);
             StretchFull(_rootObj.GetComponent<RectTransform>());
 
@@ -1930,17 +2390,18 @@ namespace ValheimPropHunt.UI
             _blindfoldText.resizeTextMinSize = 18;
             _blindfoldText.resizeTextMaxSize = 32;
 
-            // Top-center match bar (UI Skin B: fully transparent diegetic header with crisp gold outlined typography)
+            // Top-center match bar (UI Skin B: compact diegetic header, top HUD height <= 80px)
             _topBarObj = CreatePanel(
                 "PropHuntTopBar",
                 _rootObj.transform,
                 new Vector2(0.5f, 1f),
                 new Vector2(0.5f, 1f),
-                new Vector2(-420f, -66f),
-                new Vector2(420f, -10f),
+                new Vector2(-420f, -52f),
+                new Vector2(420f, -6f),
                 new Color(0f, 0f, 0f, 0f));
 
             var modeBadgeGo = new GameObject("TopBarModeBadgeIcon", typeof(RectTransform), typeof(Image));
+            modeBadgeGo.hideFlags = HideFlags.HideAndDontSave;
             modeBadgeGo.transform.SetParent(_topBarObj.transform, false);
             RectTransform badgeRt = modeBadgeGo.GetComponent<RectTransform>();
             badgeRt.anchorMin = new Vector2(0f, 0.5f);
@@ -1952,13 +2413,15 @@ namespace ValheimPropHunt.UI
             _topBarModeBadgeImage.preserveAspect = true;
             _topBarModeBadgeImage.raycastTarget = false;
             _topBarModeBadgeImage.sprite = PropHuntIconAtlas.GetModeSprite(MatchMode.Standard);
-            _topBarModeBadgeImage.enabled = _topBarModeBadgeImage.sprite != null;
+            // Hidden in transparent Skin B top header so it never floats orphaned to the left of centered title text.
+            _topBarModeBadgeImage.enabled = false;
+            modeBadgeGo.SetActive(false);
 
             _topBarText = CreateTextElement(
                 "TopBarText",
                 _topBarObj.transform,
                 font,
-                22,
+                20,
                 DefaultTopBarColor,
                 TextAnchor.MiddleCenter,
                 Vector2.zero,
@@ -1981,58 +2444,60 @@ namespace ValheimPropHunt.UI
             topBarShadow.effectColor = TopBarShadowColor;
             topBarShadow.effectDistance = new Vector2(2f, -2f);
 
-            // Compact top-center twist status pill (Forsaken Surge / Mead Buff / Wisplight Shroud)
+            // Compact single-line top-center objective/status pill (Y = -56..-80px; total top HUD height <= 80px)
             _statusPillObj = CreatePanel(
                 "PropHuntStatusPill",
                 _rootObj.transform,
                 new Vector2(0.5f, 1f),
                 new Vector2(0.5f, 1f),
-                new Vector2(-440f, -98f),
-                new Vector2(440f, -70f),
+                new Vector2(-440f, -80f),
+                new Vector2(440f, -56f),
                 WeatheredDarkOakBgColor);
             AddHammeredGoldOutline(_statusPillObj, new Color(0.784f, 0.608f, 0.235f, 0.72f), new Vector2(1.2f, -1.2f));
             _statusPillText = CreateTextElement(
                 "StatusPillText",
                 _statusPillObj.transform,
                 font,
-                15,
+                14,
                 StatusPillCyanColor,
                 TextAnchor.MiddleCenter,
                 Vector2.zero,
                 Vector2.one,
-                new Vector2(10f, 2f),
-                new Vector2(-10f, -2f));
+                new Vector2(10f, 1f),
+                new Vector2(-10f, -1f));
             _statusPillText.resizeTextForBestFit = true;
             _statusPillText.resizeTextMinSize = 11;
-            _statusPillText.resizeTextMaxSize = 15;
+            _statusPillText.resizeTextMaxSize = 14;
 
-            // Concise top-center round-start newcomer role & objective cue banner (non-overlapping below status pill)
+            // Concise top-center round-start newcomer role & objective cue banner (mutually exclusive
+            // with _statusPillObj in the exact same -56..-80px slot so total top HUD height stays <= 80px)
             _roleCueBannerObj = CreatePanel(
                 "PropHuntRoleObjectiveCueBanner",
                 _rootObj.transform,
                 new Vector2(0.5f, 1f),
                 new Vector2(0.5f, 1f),
-                new Vector2(-460f, -132f),
-                new Vector2(460f, -102f),
+                new Vector2(-440f, -80f),
+                new Vector2(440f, -56f),
                 WeatheredDarkOakBgColor);
             AddHammeredGoldOutline(_roleCueBannerObj, new Color(0.784f, 0.608f, 0.235f, 0.76f), new Vector2(1.2f, -1.2f));
             _roleCueBannerText = CreateTextElement(
                 "RoleObjectiveCueText",
                 _roleCueBannerObj.transform,
                 font,
-                15,
+                14,
                 RoleCueHiderColor,
                 TextAnchor.MiddleCenter,
                 Vector2.zero,
                 Vector2.one,
-                new Vector2(12f, 2f),
-                new Vector2(-12f, -2f));
+                new Vector2(12f, 1f),
+                new Vector2(-12f, -1f));
             _roleCueBannerText.resizeTextForBestFit = true;
             _roleCueBannerText.resizeTextMinSize = 11;
-            _roleCueBannerText.resizeTextMaxSize = 15;
+            _roleCueBannerText.resizeTextMaxSize = 14;
 
             // Amber buzzing screen-edge vignette overlay for Beehive Booby-Decoy distraction
             _beehiveVignetteObj = new GameObject("PropHuntBeehiveVignette", typeof(RectTransform));
+            _beehiveVignetteObj.hideFlags = HideFlags.HideAndDontSave;
             _beehiveVignetteObj.transform.SetParent(_rootObj.transform, false);
             StretchFull(_beehiveVignetteObj.GetComponent<RectTransform>());
 
@@ -2137,8 +2602,9 @@ namespace ValheimPropHunt.UI
             _controlsHintText.resizeTextMinSize = 10;
             _controlsHintText.resizeTextMaxSize = 14;
 
-            // Visual uGUI Ability Pill Strip anchored cleanly at bottom-center
+            // Visual uGUI Ability Pill Strip & Hider "Disguised As" Pill anchored cleanly at bottom-center
             BuildAbilityPillStrip(font);
+            BuildDisguiseStatePill(font);
 
             // Compact Radar Legend Strip anchored directly under the top-right tactical minimap
             BuildRadarLegendStrip(font);
@@ -2226,7 +2692,17 @@ namespace ValheimPropHunt.UI
             {
                 AbilityPills[i] = default;
             }
+            _disguiseStatePillObj = null;
+            _disguiseStatePillRect = null;
+            _disguiseStatePillBg = null;
+            _disguiseStatePillOutline = null;
+            _disguiseStatePillText = null;
+            _lastDisguisePillHash = 0;
+            _lastDisguisePillLocked = false;
             _radarLegendObj = null;
+            _lastRadarLegendTopOffsetY = float.NaN;
+            _lastRadarLegendLeftOffsetX = float.NaN;
+            _lastRadarLegendRightOffsetX = float.NaN;
             for (int i = 0; i < RadarLegendCount; i++)
             {
                 RadarLegendIcons[i] = null;
@@ -2251,6 +2727,7 @@ namespace ValheimPropHunt.UI
         private static void BuildAbilityPillStrip(Font font)
         {
             _abilityStripObj = new GameObject("PropHuntAbilityPillStrip", typeof(RectTransform));
+            _abilityStripObj.hideFlags = HideFlags.HideAndDontSave;
             _abilityStripObj.transform.SetParent(_rootObj.transform, false);
             _abilityStripRect = _abilityStripObj.GetComponent<RectTransform>();
             _abilityStripRect.anchorMin = new Vector2(0.5f, 0f);
@@ -2278,6 +2755,7 @@ namespace ValheimPropHunt.UI
                 pillOutline.effectDistance = new Vector2(1.5f, -1.5f);
 
                 var iconGo = new GameObject("Icon", typeof(RectTransform), typeof(Image));
+                iconGo.hideFlags = HideFlags.HideAndDontSave;
                 iconGo.transform.SetParent(pillGo.transform, false);
                 RectTransform iconRt = iconGo.GetComponent<RectTransform>();
                 iconRt.anchorMin = new Vector2(0f, 0.5f);
@@ -2337,17 +2815,55 @@ namespace ValheimPropHunt.UI
             }
         }
 
+        private static void BuildDisguiseStatePill(Font font)
+        {
+            _disguiseStatePillObj = CreatePanel(
+                "PropHuntDisguiseStatePill",
+                _rootObj.transform,
+                new Vector2(0.5f, 0f),
+                new Vector2(0.5f, 0f),
+                Vector2.zero,
+                Vector2.zero,
+                WeatheredDarkOakBgColor);
+
+            _disguiseStatePillRect = _disguiseStatePillObj.GetComponent<RectTransform>();
+            _disguiseStatePillRect.pivot = new Vector2(0.5f, 0f);
+            _disguiseStatePillRect.anchoredPosition = new Vector2(0f, DisguisePillBottomOffsetY);
+            _disguiseStatePillRect.sizeDelta = new Vector2(220f, DisguisePillHeightPx);
+
+            _disguiseStatePillBg = _disguiseStatePillObj.GetComponent<Image>();
+            _disguiseStatePillOutline = AddHammeredGoldOutline(_disguiseStatePillObj, HammeredGoldBorderColor, new Vector2(1.3f, -1.3f));
+
+            _disguiseStatePillText = CreateTextElement(
+                "DisguiseStateText",
+                _disguiseStatePillObj.transform,
+                font,
+                13,
+                WarmParchmentColor,
+                TextAnchor.MiddleCenter,
+                Vector2.zero,
+                Vector2.one,
+                new Vector2(10f, 1f),
+                new Vector2(-10f, -1f));
+            _disguiseStatePillText.resizeTextForBestFit = true;
+            _disguiseStatePillText.resizeTextMinSize = 10;
+            _disguiseStatePillText.resizeTextMaxSize = 13;
+
+            _disguiseStatePillObj.SetActive(false);
+        }
+
         private static void BuildRadarLegendStrip(Font font)
         {
+            float defaultLeftX = RadarLegendDefaultRightOffsetX - RadarLegendDefaultWidthPx;
             _radarLegendObj = CreatePanel(
                 "PropHuntRadarLegend",
                 _rootObj.transform,
                 new Vector2(1f, 1f),
                 new Vector2(1f, 1f),
-                new Vector2(-248f, -264f),
-                new Vector2(-12f, -218f),
-                WeatheredDarkOakBgColor);
-            AddHammeredGoldOutline(_radarLegendObj, new Color(0.784f, 0.608f, 0.235f, 0.72f), new Vector2(1.2f, -1.2f));
+                new Vector2(defaultLeftX, RadarLegendDefaultTopOffsetY - RadarLegendHeightPx),
+                new Vector2(RadarLegendDefaultRightOffsetX, RadarLegendDefaultTopOffsetY),
+                RadarLegendBgColor);
+            AddHammeredGoldOutline(_radarLegendObj, RadarLegendBronzeBorderColor, new Vector2(1.2f, -1.2f));
 
             PropHuntRadarLegendIcon[] legendIcons =
             {
@@ -2371,22 +2887,28 @@ namespace ValheimPropHunt.UI
                 "Ping"
             };
 
+            // Proportional normalized cell spans so all 7 legend entries stay crisp inside the exact radar square width.
+            float[] cellMinX = { 0.02f, 0.23f, 0.50f, 0.74f, 0.04f, 0.36f, 0.68f };
+            float[] cellMaxX = { 0.23f, 0.50f, 0.74f, 0.99f, 0.36f, 0.68f, 0.98f };
+
             for (int i = 0; i < RadarLegendCount; i++)
             {
                 int row = i < 4 ? 0 : 1;
-                int col = i < 4 ? i : (i - 4);
-                float cellW = row == 0 ? 57f : 74f;
-                float x = 5f + col * cellW;
-                float y = row == 0 ? -12f : -33f;
+                float minX = cellMinX[i];
+                float maxX = cellMaxX[i];
+                float rowMinY = row == 0 ? 0.50f : 0.04f;
+                float rowMaxY = row == 0 ? 0.96f : 0.50f;
+                float rowMidY = (rowMinY + rowMaxY) * 0.5f;
 
                 var iconGo = new GameObject($"RadarLegendIcon_{i}", typeof(RectTransform), typeof(Image));
+                iconGo.hideFlags = HideFlags.HideAndDontSave;
                 iconGo.transform.SetParent(_radarLegendObj.transform, false);
                 RectTransform iconRt = iconGo.GetComponent<RectTransform>();
-                iconRt.anchorMin = new Vector2(0f, 1f);
-                iconRt.anchorMax = new Vector2(0f, 1f);
+                iconRt.anchorMin = new Vector2(minX, rowMidY);
+                iconRt.anchorMax = new Vector2(minX, rowMidY);
                 iconRt.pivot = new Vector2(0f, 0.5f);
-                iconRt.anchoredPosition = new Vector2(x, y);
-                iconRt.sizeDelta = new Vector2(16f, 16f);
+                iconRt.anchoredPosition = new Vector2(2f, 0f);
+                iconRt.sizeDelta = new Vector2(12f, 12f);
 
                 Image img = iconGo.GetComponent<Image>();
                 img.preserveAspect = true;
@@ -2399,17 +2921,63 @@ namespace ValheimPropHunt.UI
                     $"RadarLegendText_{i}",
                     _radarLegendObj.transform,
                     font,
-                    10,
+                    11,
                     RadarLegendTextColor,
                     TextAnchor.MiddleLeft,
-                    new Vector2(0f, 1f),
-                    new Vector2(0f, 1f),
-                    new Vector2(x + 18f, y - 9f),
-                    new Vector2(x + cellW - 2f, y + 9f));
+                    new Vector2(minX, rowMinY),
+                    new Vector2(maxX, rowMaxY),
+                    new Vector2(16f, 0f),
+                    new Vector2(-1f, 0f));
+                lbl.resizeTextForBestFit = true;
+                lbl.resizeTextMinSize = 9;
+                lbl.resizeTextMaxSize = 11;
                 lbl.text = legendLabels[i];
             }
 
             _radarLegendObj.SetActive(false);
+        }
+
+        private static void SyncRadarLegendBelowMinimap()
+        {
+            if (_radarLegendObj == null || _rootObj == null)
+            {
+                return;
+            }
+
+            float targetTopOffsetY = RadarLegendDefaultTopOffsetY;
+            float targetRightOffsetX = RadarLegendDefaultRightOffsetX;
+            float targetLeftOffsetX = RadarLegendDefaultRightOffsetX - RadarLegendDefaultWidthPx;
+
+            RectTransform rootRt = _rootObj.GetComponent<RectTransform>();
+            if (PropHuntTacticalRadar.TryComputeSmallMinimapHudBounds(
+                rootRt,
+                out float mapLeftFromRight,
+                out float mapRightFromRight,
+                out float distBelowTop))
+            {
+                targetTopOffsetY = Mathf.Min(RadarLegendDefaultTopOffsetY, -(distBelowTop + RadarLegendVerticalGapPx));
+                targetLeftOffsetX = mapLeftFromRight;
+                targetRightOffsetX = mapRightFromRight;
+            }
+
+            if (float.IsNaN(_lastRadarLegendTopOffsetY) ||
+                Mathf.Abs(_lastRadarLegendTopOffsetY - targetTopOffsetY) > 0.5f ||
+                float.IsNaN(_lastRadarLegendLeftOffsetX) ||
+                Mathf.Abs(_lastRadarLegendLeftOffsetX - targetLeftOffsetX) > 0.5f ||
+                float.IsNaN(_lastRadarLegendRightOffsetX) ||
+                Mathf.Abs(_lastRadarLegendRightOffsetX - targetRightOffsetX) > 0.5f)
+            {
+                _lastRadarLegendTopOffsetY = targetTopOffsetY;
+                _lastRadarLegendLeftOffsetX = targetLeftOffsetX;
+                _lastRadarLegendRightOffsetX = targetRightOffsetX;
+
+                RectTransform legendRt = _radarLegendObj.GetComponent<RectTransform>();
+                if (legendRt != null)
+                {
+                    legendRt.offsetMax = new Vector2(targetRightOffsetX, targetTopOffsetY);
+                    legendRt.offsetMin = new Vector2(targetLeftOffsetX, targetTopOffsetY - RadarLegendHeightPx);
+                }
+            }
         }
 
         private static void UpdateAbilityPillStrip(int hintKind, PropHuntPhase phase, MatchMode mode, Player local)
@@ -2790,6 +3358,7 @@ namespace ValheimPropHunt.UI
             Color backgroundColor)
         {
             var go = new GameObject(name, typeof(RectTransform), typeof(Image));
+            go.hideFlags = HideFlags.HideAndDontSave;
             go.transform.SetParent(parent, false);
 
             RectTransform rt = go.GetComponent<RectTransform>();
@@ -2835,6 +3404,7 @@ namespace ValheimPropHunt.UI
             Vector2 offsetMax)
         {
             var go = new GameObject(name, typeof(RectTransform), typeof(Text), typeof(Outline));
+            go.hideFlags = HideFlags.HideAndDontSave;
             go.transform.SetParent(parent, false);
 
             RectTransform rt = go.GetComponent<RectTransform>();
@@ -2898,12 +3468,132 @@ namespace ValheimPropHunt.UI
             sb.Append(secs);
         }
 
+        private static string FormatArenaDisplayName(string rawArenaName)
+        {
+            if (string.IsNullOrWhiteSpace(rawArenaName))
+            {
+                return string.Empty;
+            }
+
+            if (string.Equals(_lastFormattedArenaRaw, rawArenaName, StringComparison.Ordinal) &&
+                _lastFormattedArenaDisplay != null)
+            {
+                return _lastFormattedArenaDisplay;
+            }
+
+            string trimmed = rawArenaName.Trim();
+            var sb = new StringBuilder(trimmed.Length + 6);
+            for (int i = 0; i < trimmed.Length; i++)
+            {
+                char ch = trimmed[i];
+                if (ch == '_' || ch == '-')
+                {
+                    if (sb.Length > 0 && sb[sb.Length - 1] != ' ')
+                    {
+                        sb.Append(' ');
+                    }
+
+                    continue;
+                }
+
+                if (ch == ' ')
+                {
+                    if (sb.Length > 0 && sb[sb.Length - 1] != ' ')
+                    {
+                        sb.Append(' ');
+                    }
+
+                    continue;
+                }
+
+                if (i > 0 && char.IsUpper(ch))
+                {
+                    char prev = trimmed[i - 1];
+                    bool prevIsLowerOrDigit = char.IsLower(prev) || char.IsDigit(prev);
+                    bool acronymBoundary = char.IsUpper(prev) && i + 1 < trimmed.Length && char.IsLower(trimmed[i + 1]);
+                    if ((prevIsLowerOrDigit || acronymBoundary) && sb.Length > 0 && sb[sb.Length - 1] != ' ')
+                    {
+                        sb.Append(' ');
+                    }
+                }
+
+                sb.Append(char.ToUpperInvariant(ch));
+            }
+
+            _lastFormattedArenaRaw = rawArenaName;
+            _lastFormattedArenaDisplay = sb.ToString();
+            return _lastFormattedArenaDisplay;
+        }
+
+        internal static string FormatKeyCode(KeyCode key)
+        {
+            switch (key)
+            {
+                case KeyCode.None: return "None";
+                case KeyCode.Semicolon: return ";";
+                case KeyCode.Quote: return "'";
+                case KeyCode.BackQuote: return "`";
+                case KeyCode.Comma: return ",";
+                case KeyCode.Period: return ".";
+                case KeyCode.Slash: return "/";
+                case KeyCode.Backslash: return "\\";
+                case KeyCode.Minus: return "-";
+                case KeyCode.Equals: return "=";
+                case KeyCode.LeftBracket: return "[";
+                case KeyCode.RightBracket: return "]";
+                case KeyCode.Alpha0: return "0";
+                case KeyCode.Alpha1: return "1";
+                case KeyCode.Alpha2: return "2";
+                case KeyCode.Alpha3: return "3";
+                case KeyCode.Alpha4: return "4";
+                case KeyCode.Alpha5: return "5";
+                case KeyCode.Alpha6: return "6";
+                case KeyCode.Alpha7: return "7";
+                case KeyCode.Alpha8: return "8";
+                case KeyCode.Alpha9: return "9";
+                case KeyCode.Keypad0: return "Num0";
+                case KeyCode.Keypad1: return "Num1";
+                case KeyCode.Keypad2: return "Num2";
+                case KeyCode.Keypad3: return "Num3";
+                case KeyCode.Keypad4: return "Num4";
+                case KeyCode.Keypad5: return "Num5";
+                case KeyCode.Keypad6: return "Num6";
+                case KeyCode.Keypad7: return "Num7";
+                case KeyCode.Keypad8: return "Num8";
+                case KeyCode.Keypad9: return "Num9";
+                case KeyCode.LeftControl: return "LCtrl";
+                case KeyCode.RightControl: return "RCtrl";
+                case KeyCode.LeftShift: return "LShift";
+                case KeyCode.RightShift: return "RShift";
+                case KeyCode.LeftAlt: return "LAlt";
+                case KeyCode.RightAlt: return "RAlt";
+                case KeyCode.LeftCommand: return "LCmd";
+                case KeyCode.RightCommand: return "RCmd";
+                case KeyCode.Return: return "Enter";
+                case KeyCode.Escape: return "Esc";
+                case KeyCode.Backspace: return "Bksp";
+                case KeyCode.Delete: return "Del";
+                case KeyCode.Space: return "Space";
+                case KeyCode.Tab: return "Tab";
+                case KeyCode.UpArrow: return "Up";
+                case KeyCode.DownArrow: return "Down";
+                case KeyCode.LeftArrow: return "Left";
+                case KeyCode.RightArrow: return "Right";
+                case KeyCode.Mouse0: return "LMB";
+                case KeyCode.Mouse1: return "RMB";
+                case KeyCode.Mouse2: return "MMB";
+                case KeyCode.Mouse3: return "MB4";
+                case KeyCode.Mouse4: return "MB5";
+                default: return key.ToString();
+            }
+        }
+
         private static string GetCachedKeyLabel(ref KeyCode cachedKey, ref string cachedLabel, KeyCode current)
         {
             if (cachedLabel == null || cachedKey != current)
             {
                 cachedKey = current;
-                cachedLabel = current.ToString();
+                cachedLabel = FormatKeyCode(current);
             }
 
             return cachedLabel;
@@ -3000,6 +3690,32 @@ namespace ValheimPropHunt.UI
             }
 
             return digits;
+        }
+
+        private static bool ShouldSuppressVanillaKeyHints()
+        {
+            return PropHuntState.IsInMatch &&
+                   (PropHuntState.IsLocalParticipant || PropHuntState.IsLocalSpectatingLateJoin) &&
+                   !Menu.IsVisible();
+        }
+
+        [HarmonyPatch(typeof(KeyHints), "UpdateHints")]
+        private static class KeyHintsUpdateHintsPatch
+        {
+            private static bool Prefix(KeyHints __instance)
+            {
+                if (!ShouldSuppressVanillaKeyHints())
+                {
+                    return true;
+                }
+
+                if (__instance != null)
+                {
+                    __instance.DisableAll();
+                }
+
+                return false;
+            }
         }
 
         [HarmonyPatch(typeof(InventoryGui), nameof(InventoryGui.Show), new[] { typeof(Container), typeof(int) })]

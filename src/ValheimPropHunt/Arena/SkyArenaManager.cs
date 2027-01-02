@@ -47,6 +47,19 @@ namespace ValheimPropHunt.Arena
         private const float MirageGhostStaggerSeconds = 0.03f;
         private const float MirageGhostUpwardDissolveMeters = 0.85f;
         public const float IndoorHallExtraGroundClearanceY = 0.45f;
+        public const float GreatHallExteriorTreeClearRadiusMeters = 24f;
+        public const float PreFueledArenaFireplaceFuel = 20f;
+        public const float GreatHallHearthLightIntensity = 1.35f;
+        public const float GreatHallHearthLightRange = 10.5f;
+        public static readonly Color GreatHallHearthLightColor = new Color(0.98f, 0.49f, 0.16f, 1f); // #FA7D29
+        public const float GreatHallChandelierLightIntensity = 1.65f;
+        public const float GreatHallChandelierLightRange = 12.5f;
+        public static readonly Color GreatHallChandelierLightColor = new Color(1.0f, 0.68f, 0.26f, 1f); // #FFAD42 warm orange-gold
+        public const float GreatHallNaveBounceLightIntensity = 0.20f;
+        public const float GreatHallNaveBounceLightRange = 8.5f;
+        public static readonly Color GreatHallNaveBounceLightColor = new Color(0.68f, 0.73f, 0.80f, 1f); // #ADBACC cool slate fill
+        public const float GreatHallVanillaFireplaceLightIntensityScale = 0.42f;
+        public const float GreatHallVanillaFireplaceLightRangeScale = 0.80f;
 
         public sealed class ArenaBuildResult
         {
@@ -170,6 +183,8 @@ namespace ValheimPropHunt.Arena
 
         private static readonly List<GameObject> ActiveRavenVisuals = new List<GameObject>();
         private static Material _glowParticleMaterial;
+        private static Material _chandelierFlameMaterial;
+        private static Texture2D _chandelierFlameTexture;
 
         private static readonly float[] MirageGhostFractions = { 0.25f, 0.55f, 0.85f };
         private static readonly Color[] MirageGhostColors =
@@ -189,6 +204,7 @@ namespace ValheimPropHunt.Arena
         private static GameObject _greatHallDecorRoot;
         private static Vector3 _greatHallDecorOrigin;
         private static bool _greatHallDecorActive;
+        private static float _nextGreatHallHearthIgniteTime;
 
         private const float RunicBoundaryLightRange = 7f;
         private const float RunicBoundaryLightIntensity = 1.4f;
@@ -639,7 +655,7 @@ namespace ValheimPropHunt.Arena
                     _activeGroundedFootprint = footprint;
                     _activeGroundedOrigin = origin;
                     _nextGroundedFoliageSweepTime = Time.unscaledTime + 1.5f;
-                    GroundedArenaLocator.HideOverlappingWorldFoliage(origin, footprint, HiddenWorldFoliage);
+                    HideGroundedArenaFoliage(origin, footprint, arenaName, definition.Name);
                 }
 
                 List<Vector2> floorTileXZ = builtOnGround ? CollectFloorTileXZ(pieces) : null;
@@ -684,7 +700,7 @@ namespace ValheimPropHunt.Arena
                         }
                     }
 
-                    GroundedArenaLocator.HideOverlappingWorldFoliage(origin, footprint, HiddenWorldFoliage);
+                    HideGroundedArenaFoliage(origin, footprint, arenaName, definition.Name);
                 }
 
                 PropHuntState.IsOpenWorldMatch = false;
@@ -793,7 +809,7 @@ namespace ValheimPropHunt.Arena
                     _activeGroundedFootprint = footprint;
                     _activeGroundedOrigin = origin;
                     _nextGroundedFoliageSweepTime = Time.unscaledTime + 1.5f;
-                    GroundedArenaLocator.HideOverlappingWorldFoliage(origin, footprint, HiddenWorldFoliage);
+                    HideGroundedArenaFoliage(origin, footprint, arenaName, definition.Name);
                 }
 
                 List<Vector2> floorTileXZ = builtOnGround ? CollectFloorTileXZ(pieces) : null;
@@ -863,7 +879,7 @@ namespace ValheimPropHunt.Arena
                         }
                     }
 
-                    GroundedArenaLocator.HideOverlappingWorldFoliage(origin, footprint, HiddenWorldFoliage);
+                    HideGroundedArenaFoliage(origin, footprint, arenaName, definition.Name);
                 }
 
                 PropHuntState.IsOpenWorldMatch = false;
@@ -1355,8 +1371,157 @@ namespace ValheimPropHunt.Arena
                 instance.transform.localScale = scale;
             }
 
-            ConfigureSpawnedArenaInstance(instance, arenaInstanceId, isDecoy: false, hasNonUnitScale, scale);
+            ZDO zdo = ConfigureSpawnedArenaInstance(instance, arenaInstanceId, isDecoy: false, hasNonUnitScale, scale);
+            PreFuelArenaFireplace(instance, zdo, piece.Prefab);
             return true;
+        }
+
+        public static bool IsPreFueledArenaFireplacePrefab(string prefabName)
+        {
+            if (string.IsNullOrWhiteSpace(prefabName))
+            {
+                return false;
+            }
+
+            string trimmed = prefabName.Trim();
+            if (trimmed.EndsWith("(Clone)", StringComparison.OrdinalIgnoreCase))
+            {
+                trimmed = trimmed.Substring(0, trimmed.Length - "(Clone)".Length).Trim();
+            }
+
+            return string.Equals(trimmed, "hearth", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(trimmed, "fire_pit", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(trimmed, "piece_brazierceiling01", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(trimmed, "piece_brazierfloor01", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(trimmed, "piece_groundtorch_wood", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static void PreFuelArenaFireplace(GameObject instance, ZDO zdo, string prefabName)
+        {
+            if (instance == null || !IsPreFueledArenaFireplacePrefab(prefabName))
+            {
+                return;
+            }
+
+            if (zdo != null && zdo.IsValid())
+            {
+                zdo.Set(ZDOVars.s_fuel, PreFueledArenaFireplaceFuel);
+                if (ZNet.instance != null)
+                {
+                    zdo.Set(ZDOVars.s_lastTime, ZNet.instance.GetTime().Ticks);
+                }
+            }
+
+            Fireplace[] fireplaces = instance.GetComponentsInChildren<Fireplace>(true);
+            for (int i = 0; i < fireplaces.Length; i++)
+            {
+                Fireplace fp = fireplaces[i];
+                if (fp == null)
+                {
+                    continue;
+                }
+
+                fp.m_startFuel = PreFueledArenaFireplaceFuel;
+                if (fp.m_maxFuel < PreFueledArenaFireplaceFuel)
+                {
+                    fp.m_maxFuel = PreFueledArenaFireplaceFuel;
+                }
+
+                fp.m_infiniteFuel = true;
+                fp.m_disableCoverCheck = true;
+                fp.m_blocked = false;
+                fp.m_wet = false;
+
+                try
+                {
+                    fp.UpdateFireplace();
+                }
+                catch
+                {
+                    // Safe fallback on headless or partial init; ZDO fuel + active flame objects remain set.
+                }
+
+                // Force roaring flames & embers active immediately AFTER UpdateFireplace() so both
+                // central stone hearths visibly roar on frame 1 (no Pre-Hide warm-up delay).
+                fp.m_enabledObject?.SetActive(true);
+                fp.m_enabledObjectHigh?.SetActive(true);
+                fp.m_enabledObjectLow?.SetActive(false);
+                fp.m_fullObject?.SetActive(true);
+                fp.m_emptyObject?.SetActive(false);
+
+                WarmupFireplaceParticles(fp.m_enabledObject);
+                WarmupFireplaceParticles(fp.m_enabledObjectHigh);
+
+                if (IsVikingGreatHallArenaName(PropHuntState.ActiveArenaName))
+                {
+                    ToneDownGreatHallFireplaceVisuals(fp);
+                }
+            }
+        }
+
+        private static void WarmupFireplaceParticles(GameObject flameRoot)
+        {
+            if (flameRoot == null || GUIManager.IsHeadless())
+            {
+                return;
+            }
+
+            ParticleSystem[] systems = flameRoot.GetComponentsInChildren<ParticleSystem>(true);
+            for (int i = 0; i < systems.Length; i++)
+            {
+                ParticleSystem ps = systems[i];
+                if (ps == null)
+                {
+                    continue;
+                }
+
+                if (!ps.gameObject.activeSelf)
+                {
+                    ps.gameObject.SetActive(true);
+                }
+
+                if (!ps.isPlaying || ps.particleCount == 0)
+                {
+                    ps.Simulate(0.45f, withChildren: false, restart: false);
+                    ps.Play(withChildren: false);
+                }
+            }
+        }
+
+        private static FootprintBounds ExpandFoliageClearanceFootprint(
+            FootprintBounds footprint,
+            string arenaName,
+            string definitionName = null)
+        {
+            if (!footprint.Valid)
+            {
+                return footprint;
+            }
+
+            bool isGreatHall = IsVikingGreatHallArenaName(arenaName) ||
+                               IsVikingGreatHallArenaName(definitionName);
+            if (!isGreatHall)
+            {
+                return footprint;
+            }
+
+            float radius = GreatHallExteriorTreeClearRadiusMeters;
+            return new FootprintBounds(
+                Mathf.Min(footprint.MinX, -radius),
+                Mathf.Max(footprint.MaxX, radius),
+                Mathf.Min(footprint.MinZ, -radius),
+                Mathf.Max(footprint.MaxZ, radius),
+                valid: true);
+        }
+
+        private static int HideGroundedArenaFoliage(
+            Vector3 origin,
+            FootprintBounds footprint,
+            string arenaName,
+            string definitionName = null)
+        {
+            FootprintBounds clearBounds = ExpandFoliageClearanceFootprint(footprint, arenaName, definitionName);
+            return GroundedArenaLocator.HideOverlappingWorldFoliage(origin, clearBounds, HiddenWorldFoliage);
         }
 
         private static void FinalizeArenaBuild(
@@ -1397,6 +1562,10 @@ namespace ValheimPropHunt.Arena
             PropHuntState.SeekerSpawnPos = seekerSpawn;
             PropWhitelist.Initialize();
             SyncGreatHallCustomDecorVisual(true, origin, PropHuntState.ActiveArenaName);
+            if (IsVikingGreatHallArenaName(PropHuntState.ActiveArenaName))
+            {
+                IgniteExistingGreatHallFireplaces(origin);
+            }
 
             // Trigger Valheim 1.0 Recast NavMesh tile baking at Y = 5600m (unlocked by SkyArenaPathfindingPatches).
             if (Pathfinding.instance != null)
@@ -1759,6 +1928,16 @@ namespace ValheimPropHunt.Arena
             {
                 UnityEngine.Object.Destroy(_glowParticleMaterial);
                 _glowParticleMaterial = null;
+            }
+            if (_chandelierFlameMaterial != null)
+            {
+                UnityEngine.Object.Destroy(_chandelierFlameMaterial);
+                _chandelierFlameMaterial = null;
+            }
+            if (_chandelierFlameTexture != null)
+            {
+                UnityEngine.Object.Destroy(_chandelierFlameTexture);
+                _chandelierFlameTexture = null;
             }
 
             GroundedArenaLocator.RestoreHiddenWorldFoliage(HiddenWorldFoliage);
@@ -2489,6 +2668,7 @@ namespace ValheimPropHunt.Arena
             }
 
             _gadgetVisualsRoot = new GameObject("PH_ArenaGadgetVisuals");
+            _gadgetVisualsRoot.hideFlags = HideFlags.HideAndDontSave;
 
             bool hasPortalA = IsFiniteVector(portalA) && portalA.sqrMagnitude > 1f;
             bool hasPortalB = IsFiniteVector(portalB) && portalB.sqrMagnitude > 1f;
@@ -2770,6 +2950,7 @@ namespace ValheimPropHunt.Arena
                 if (i == 1)
                 {
                     var lightObj = new GameObject("MirageGhostGlow");
+                    lightObj.hideFlags = HideFlags.HideAndDontSave;
                     lightObj.transform.SetParent(echoRoot.transform, false);
                     lightObj.transform.localPosition = new Vector3(0f, 0.75f, 0f);
                     echoLight = lightObj.AddComponent<Light>();
@@ -3097,6 +3278,34 @@ namespace ValheimPropHunt.Arena
             new Vector3(9f, 7.65f, 0f)
         };
 
+        private static readonly Vector3[] GreatHallHearthLightLocalPositions =
+        {
+            new Vector3(-2f, 1.35f, 0f),
+            new Vector3(4f, 1.35f, 0f)
+        };
+
+        private static readonly Vector3[] GreatHallNaveBounceLightLocalPositions =
+        {
+            new Vector3(-7.5f, 9.6f, 0f),
+            new Vector3(0f, 9.6f, 0f),
+            new Vector3(7.5f, 9.6f, 0f)
+        };
+
+        private static readonly (Vector3 LocalPos, float YawDeg, string PrefabName)[] GreatHallWallShieldPlacements =
+        {
+            // North upper timber wall (between banners at X=-10, -2, 6; facing -Z into nave)
+            (new Vector3(-6f, 5.3f, 10.68f), 180f, "ShieldBanded"),
+            (new Vector3(2f, 5.3f, 10.68f), 180f, "ShieldWood"),
+            (new Vector3(10f, 5.3f, 10.68f), 180f, "ShieldIronBuckler"),
+            // South upper timber wall (between banners at X=-10, -2, 6; facing +Z into nave)
+            (new Vector3(-6f, 5.3f, -10.68f), 0f, "ShieldWood"),
+            (new Vector3(2f, 5.3f, -10.68f), 0f, "ShieldBanded"),
+            (new Vector3(10f, 5.3f, -10.68f), 0f, "ShieldIronBuckler"),
+            // West upper gable wall (flanking nave entry; facing +X into nave)
+            (new Vector3(-14.68f, 5.3f, -3f), 90f, "ShieldBanded"),
+            (new Vector3(-14.68f, 5.3f, 3f), 90f, "ShieldWood")
+        };
+
         private static readonly float[] GreatHallFeastTableLocalXs = { -7f, 0f, 7f };
         private static readonly float[] GreatHallFeastTableLocalZs = { -3.8f, 3.8f };
         private static readonly float[] GreatHallBarrelRackLocalXs = { -11f, -5f, 5f, 11f };
@@ -3105,7 +3314,7 @@ namespace ValheimPropHunt.Arena
         private sealed class GreatHallChandelierFlicker : MonoBehaviour
         {
             public Light TargetLight;
-            public float BaseIntensity = 1.85f;
+            public float BaseIntensity = GreatHallHearthLightIntensity;
             public float PhaseOffset;
 
             private void Update()
@@ -3116,10 +3325,48 @@ namespace ValheimPropHunt.Arena
                 }
 
                 float t = Time.time;
-                float wave = Mathf.Sin(t * 5.7f + PhaseOffset) * 0.11f
-                           + Mathf.Sin(t * 11.3f + PhaseOffset * 1.7f) * 0.06f;
-                TargetLight.intensity = Mathf.Max(1.35f, BaseIntensity + wave);
+                float amp1 = BaseIntensity * 0.07f;
+                float amp2 = BaseIntensity * 0.035f;
+                float wave = Mathf.Sin(t * 6.4f + PhaseOffset) * amp1
+                           + Mathf.Sin(t * 13.1f + PhaseOffset * 1.7f) * amp2;
+                TargetLight.intensity = Mathf.Max(BaseIntensity * 0.86f, BaseIntensity + wave);
             }
+        }
+
+        private sealed class GreatHallLightAttenuator : MonoBehaviour
+        {
+            public Light TargetLight;
+            public float OriginalBaseIntensity;
+            public float IntensityScale = GreatHallVanillaFireplaceLightIntensityScale;
+            public float TargetRange;
+            public Color TargetColor;
+
+            private void LateUpdate()
+            {
+                if (TargetLight == null)
+                {
+                    return;
+                }
+
+                if (TargetRange > 0.1f && TargetLight.range > TargetRange)
+                {
+                    TargetLight.range = TargetRange;
+                }
+
+                // If Valheim's LightFlicker overwrote intensity near OriginalBaseIntensity in Update(),
+                // scale it cleanly without compounding across frames.
+                if (OriginalBaseIntensity > 0.01f &&
+                    TargetLight.intensity > OriginalBaseIntensity * (IntensityScale + 0.15f))
+                {
+                    TargetLight.intensity *= IntensityScale;
+                }
+
+                TargetLight.color = TargetColor;
+            }
+        }
+
+        private sealed class GreatHallParticleTonedMarker : MonoBehaviour
+        {
         }
 
         private static bool IsVikingGreatHallArenaName(string arenaName)
@@ -3158,6 +3405,11 @@ namespace ValheimPropHunt.Arena
                 _greatHallDecorRoot != null &&
                 (_greatHallDecorOrigin - origin).sqrMagnitude <= 0.04f)
             {
+                if (Time.unscaledTime >= _nextGreatHallHearthIgniteTime)
+                {
+                    _nextGreatHallHearthIgniteTime = Time.unscaledTime + 1.0f;
+                    IgniteExistingGreatHallFireplaces(origin);
+                }
                 return;
             }
 
@@ -3169,6 +3421,8 @@ namespace ValheimPropHunt.Arena
             root.transform.rotation = Quaternion.identity;
 
             // 1. Four vaulted wrought-iron ring chandeliers along central nave beams (Y = 7.65m)
+            //    Tune chandelier downward point lights & candle particles inside GreatHall so they provide
+            //    warm pools without additive white-peach bloom washout.
             for (int i = 0; i < GreatHallChandelierLocalPositions.Length; i++)
             {
                 Vector3 worldPos = origin + GreatHallChandelierLocalPositions[i];
@@ -3179,29 +3433,51 @@ namespace ValheimPropHunt.Arena
                     Quaternion.identity,
                     root.transform,
                     addBoxCollider: false);
+                TuneGreatHallChandelierLighting(chandelier, i);
+            }
 
-                if (chandelier == null)
-                {
-                    continue;
-                }
+            // 1b. Twin roaring central hearth warm flickering ember firelights (intensity 1.35f, range 10.5f, #FA7D29)
+            for (int hi = 0; hi < GreatHallHearthLightLocalPositions.Length; hi++)
+            {
+                var hearthLightObj = new GameObject($"PH_GreatHall_HearthLight_{hi}");
+                hearthLightObj.hideFlags = HideFlags.HideAndDontSave;
+                hearthLightObj.transform.SetParent(root.transform, worldPositionStays: false);
+                hearthLightObj.transform.position = origin + GreatHallHearthLightLocalPositions[hi];
+                hearthLightObj.transform.rotation = Quaternion.identity;
 
-                var lightObj = new GameObject("ChandelierWarmLight");
-                lightObj.hideFlags = HideFlags.HideAndDontSave;
-                lightObj.transform.SetParent(chandelier.transform, worldPositionStays: false);
-                lightObj.transform.localPosition = new Vector3(0f, -1.4f, 0f);
-                lightObj.transform.localRotation = Quaternion.identity;
+                Light hearthLight = hearthLightObj.AddComponent<Light>();
+                hearthLight.type = LightType.Point;
+                hearthLight.color = GreatHallHearthLightColor;
+                hearthLight.range = GreatHallHearthLightRange;
+                hearthLight.intensity = GreatHallHearthLightIntensity;
+                hearthLight.shadows = LightShadows.None;
 
-                Light warmLight = lightObj.AddComponent<Light>();
-                warmLight.type = LightType.Point;
-                warmLight.color = new Color(1.0f, 0.62f, 0.25f);
-                warmLight.range = 14f;
-                warmLight.intensity = 1.85f;
-                warmLight.shadows = LightShadows.None;
+                GreatHallChandelierFlicker hearthFlicker = hearthLightObj.AddComponent<GreatHallChandelierFlicker>();
+                hearthFlicker.TargetLight = hearthLight;
+                hearthFlicker.BaseIntensity = GreatHallHearthLightIntensity;
+                hearthFlicker.PhaseOffset = hi * 2.13f;
+            }
 
-                GreatHallChandelierFlicker flicker = lightObj.AddComponent<GreatHallChandelierFlicker>();
-                flicker.TargetLight = warmLight;
-                flicker.BaseIntensity = 1.85f;
-                flicker.PhaseOffset = i * 1.67f;
+            // Ensure any already-spawned hearths/braziers inside VikingGreatHall roar cleanly without whiteout haze.
+            IgniteExistingGreatHallFireplaces(origin);
+            _nextGreatHallHearthIgniteTime = Time.unscaledTime + 0.5f;
+
+            // 1c. Subtle cool Nordic slate bounce fill lights along the nave ridge (#ADBACC, intensity 0.20f, range 8.5f)
+            //     for moody dark walnut timber + cool grey stone chiaroscuro against localized warm firelight pools.
+            for (int bi = 0; bi < GreatHallNaveBounceLightLocalPositions.Length; bi++)
+            {
+                var bounceObj = new GameObject($"PH_GreatHall_NaveBounceLight_{bi}");
+                bounceObj.hideFlags = HideFlags.HideAndDontSave;
+                bounceObj.transform.SetParent(root.transform, worldPositionStays: false);
+                bounceObj.transform.position = origin + GreatHallNaveBounceLightLocalPositions[bi];
+                bounceObj.transform.rotation = Quaternion.identity;
+
+                Light bounceLight = bounceObj.AddComponent<Light>();
+                bounceLight.type = LightType.Point;
+                bounceLight.color = GreatHallNaveBounceLightColor;
+                bounceLight.range = GreatHallNaveBounceLightRange;
+                bounceLight.intensity = GreatHallNaveBounceLightIntensity;
+                bounceLight.shadows = LightShadows.None;
             }
 
             // 2. Six laden oak feast tables symmetrically flanking the central Z=0 hearth aisle (oriented along X)
@@ -3242,9 +3518,79 @@ namespace ValheimPropHunt.Arena
                 }
             }
 
+            // 4. Eight zero-ZDO round Viking wall shields mounted cleanly between banners on the upper timber walls
+            for (int si = 0; si < GreatHallWallShieldPlacements.Length; si++)
+            {
+                var placement = GreatHallWallShieldPlacements[si];
+                MountGreatHallWallShield(
+                    root.transform,
+                    $"PH_GreatHall_WallShield_{si}",
+                    origin + placement.LocalPos,
+                    placement.YawDeg,
+                    placement.PrefabName);
+            }
+
             _greatHallDecorRoot = root;
             _greatHallDecorOrigin = origin;
             _greatHallDecorActive = true;
+        }
+
+        private static void MountGreatHallWallShield(
+            Transform parent,
+            string instanceName,
+            Vector3 worldPos,
+            float yawDeg,
+            string primaryPrefabName)
+        {
+            if (parent == null || ZNetScene.instance == null)
+            {
+                return;
+            }
+
+            GameObject prefab = ZNetScene.instance.GetPrefab(primaryPrefabName)
+                ?? ZNetScene.instance.GetPrefab("ShieldBanded")
+                ?? ZNetScene.instance.GetPrefab("ShieldWood");
+            if (prefab == null)
+            {
+                return;
+            }
+
+            var mount = new GameObject(instanceName);
+            mount.hideFlags = HideFlags.HideAndDontSave;
+            mount.SetActive(false);
+            mount.transform.SetParent(parent, worldPositionStays: false);
+            mount.transform.position = worldPos;
+            mount.transform.rotation = Quaternion.Euler(0f, yawDeg, 0f);
+            mount.transform.localScale = Vector3.one * 1.25f;
+
+            GameObject clone = SpawnZeroZdoVisualClone(prefab, mount.transform);
+            if (clone == null)
+            {
+                UnityEngine.Object.Destroy(mount);
+                return;
+            }
+
+            clone.hideFlags = HideFlags.HideAndDontSave;
+            clone.transform.localPosition = Vector3.zero;
+            clone.transform.localRotation = Quaternion.identity;
+            StripVisualCloneComponents(clone);
+
+            // Prefer the clean flat round shield 'attach' mesh if present; deactivate duplicate drop 'model' child.
+            Transform attach = clone.transform.Find("attach");
+            if (attach != null)
+            {
+                for (int c = 0; c < clone.transform.childCount; c++)
+                {
+                    Transform child = clone.transform.GetChild(c);
+                    child.gameObject.SetActive(child == attach);
+                }
+
+                attach.localPosition = Vector3.zero;
+                attach.localRotation = Quaternion.Euler(0f, 90f, 90f);
+            }
+
+            EnableVisualRenderers(clone);
+            mount.SetActive(true);
         }
 
         public static void ClearGreatHallCustomDecorVisual()
@@ -3257,6 +3603,469 @@ namespace ValheimPropHunt.Arena
 
             _greatHallDecorOrigin = Vector3.zero;
             _greatHallDecorActive = false;
+            _nextGreatHallHearthIgniteTime = 0f;
+        }
+
+        private static void IgniteExistingGreatHallFireplaces(Vector3 origin)
+        {
+            try
+            {
+                Fireplace[] fireplaces = UnityEngine.Object.FindObjectsByType<Fireplace>(FindObjectsSortMode.None);
+                if (fireplaces == null)
+                {
+                    return;
+                }
+
+                for (int i = 0; i < fireplaces.Length; i++)
+                {
+                    Fireplace fp = fireplaces[i];
+                    if (fp == null || !fp.gameObject.activeInHierarchy)
+                    {
+                        continue;
+                    }
+
+                    Vector3 delta = fp.transform.position - origin;
+                    if (Mathf.Abs(delta.x) > 18f || Mathf.Abs(delta.z) > 14f || Mathf.Abs(delta.y) > 8f)
+                    {
+                        continue;
+                    }
+
+                    if (!IsPreFueledArenaFireplacePrefab(fp.gameObject.name))
+                    {
+                        continue;
+                    }
+
+                    ZDO zdo = fp.m_nview != null && fp.m_nview.IsValid() ? fp.m_nview.GetZDO() : null;
+                    PreFuelArenaFireplace(fp.gameObject, zdo, fp.gameObject.name);
+                    ToneDownGreatHallFireplaceVisuals(fp);
+                }
+            }
+            catch
+            {
+                // Ignore if scene fireplaces are mid-teardown.
+            }
+        }
+
+        private static Material GetOrCreateChandelierFlameMaterial()
+        {
+            if (GUIManager.IsHeadless())
+            {
+                return null;
+            }
+
+            if (_chandelierFlameMaterial != null && _chandelierFlameTexture != null)
+            {
+                return _chandelierFlameMaterial;
+            }
+
+            const int size = 32;
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, mipChain: false)
+            {
+                name = "PH_GreatHallChandelierFlameTex",
+                hideFlags = HideFlags.HideAndDontSave,
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear
+            };
+
+            float half = (size - 1) * 0.5f;
+            var pixels = new Color32[size * size];
+            for (int y = 0; y < size; y++)
+            {
+                float dy = (y - half) / half;
+                for (int x = 0; x < size; x++)
+                {
+                    float dx = (x - half) / half;
+                    float dist = Mathf.Sqrt(dx * dx + dy * dy);
+                    float falloff = Mathf.Clamp01(1f - dist);
+                    float alpha = falloff * falloff;
+                    byte a = (byte)Mathf.RoundToInt(alpha * 255f);
+                    pixels[y * size + x] = new Color32(255, 255, 255, a);
+                }
+            }
+
+            tex.SetPixels32(pixels);
+            tex.Apply(false, true);
+            _chandelierFlameTexture = tex;
+
+            Shader shader =
+                Shader.Find("Sprites/Default") ??
+                Shader.Find("Legacy Shaders/Particles/Additive") ??
+                Shader.Find("Particles/Standard Unlit");
+            if (shader == null)
+            {
+                return null;
+            }
+
+            var mat = new Material(shader)
+            {
+                name = "PH_GreatHallChandelierFlameMat",
+                hideFlags = HideFlags.HideAndDontSave,
+                mainTexture = _chandelierFlameTexture
+            };
+            if (mat.HasProperty("_Color"))
+            {
+                mat.SetColor("_Color", Color.white);
+            }
+
+            _chandelierFlameMaterial = mat;
+            return _chandelierFlameMaterial;
+        }
+
+        private static void TuneGreatHallChandelierLighting(GameObject chandelier, int index)
+        {
+            if (chandelier == null || GUIManager.IsHeadless())
+            {
+                return;
+            }
+
+            Light[] lights = chandelier.GetComponentsInChildren<Light>(true);
+            for (int i = 0; i < lights.Length; i++)
+            {
+                Light warmLight = lights[i];
+                if (warmLight == null)
+                {
+                    continue;
+                }
+
+                // Replace PropHuntCustomModelBuilder's private flicker script so Great Hall chandelier
+                // intensity stays pinned to GreatHallChandelierLightIntensity (1.65f, range 12.5f).
+                MonoBehaviour[] behaviours = warmLight.gameObject.GetComponents<MonoBehaviour>();
+                for (int b = 0; b < behaviours.Length; b++)
+                {
+                    if (behaviours[b] != null && !(behaviours[b] is GreatHallChandelierFlicker))
+                    {
+                        UnityEngine.Object.Destroy(behaviours[b]);
+                    }
+                }
+
+                // Position right inside the wrought-iron flame ring so upper timber nave & rafters glow warmly.
+                warmLight.transform.localPosition = new Vector3(0f, -1.10f, 0f);
+                warmLight.color = GreatHallChandelierLightColor;
+                warmLight.range = GreatHallChandelierLightRange;
+                warmLight.intensity = GreatHallChandelierLightIntensity;
+                warmLight.shadows = LightShadows.None;
+
+                GreatHallChandelierFlicker flicker = warmLight.gameObject.GetComponent<GreatHallChandelierFlicker>()
+                    ?? warmLight.gameObject.AddComponent<GreatHallChandelierFlicker>();
+                flicker.TargetLight = warmLight;
+                flicker.BaseIntensity = GreatHallChandelierLightIntensity;
+                flicker.PhaseOffset = index * 1.63f + 0.4f;
+            }
+
+            Material flameMat = GetOrCreateChandelierFlameMaterial();
+            ParticleSystem[] candleSystems = chandelier.GetComponentsInChildren<ParticleSystem>(true);
+            for (int i = 0; i < candleSystems.Length; i++)
+            {
+                ParticleSystem ps = candleSystems[i];
+                if (ps == null || ps.GetComponent<GreatHallParticleTonedMarker>() != null)
+                {
+                    continue;
+                }
+
+                ps.gameObject.AddComponent<GreatHallParticleTonedMarker>();
+                ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+
+                ParticleSystem.MainModule main = ps.main;
+                main.loop = true;
+                main.playOnAwake = true;
+                main.prewarm = true;
+                main.simulationSpace = ParticleSystemSimulationSpace.Local;
+                main.startLifetime = new ParticleSystem.MinMaxCurve(0.55f, 0.95f);
+                main.startSpeed = new ParticleSystem.MinMaxCurve(0.06f, 0.16f);
+                main.startSize = new ParticleSystem.MinMaxCurve(0.22f, 0.36f);
+                main.startColor = new ParticleSystem.MinMaxGradient(new Color(1f, 0.72f, 0.25f, 0.95f));
+                main.maxParticles = 160;
+                main.gravityModifier = -0.14f;
+
+                ParticleSystem.EmissionModule emission = ps.emission;
+                emission.enabled = true;
+                emission.rateOverTime = 96f;
+
+                ParticleSystem.ShapeModule shape = ps.shape;
+                shape.enabled = true;
+                shape.shapeType = ParticleSystemShapeType.Circle;
+                shape.radius = 0.74f;
+                shape.radiusThickness = 0.04f;
+                shape.arc = 360f;
+                shape.arcMode = ParticleSystemShapeMultiModeValue.Loop;
+                shape.arcSpread = 1f / PropHuntCustomModelBuilder.IronChandelierCandleCount;
+                shape.rotation = new Vector3(90f, 0f, 0f);
+
+                ParticleSystem.VelocityOverLifetimeModule vel = ps.velocityOverLifetime;
+                vel.enabled = true;
+                vel.space = ParticleSystemSimulationSpace.Local;
+                vel.x = new ParticleSystem.MinMaxCurve(0f);
+                vel.y = new ParticleSystem.MinMaxCurve(0.22f, 0.48f);
+                vel.z = new ParticleSystem.MinMaxCurve(0f);
+
+                ParticleSystem.ColorOverLifetimeModule col = ps.colorOverLifetime;
+                col.enabled = true;
+                var flameGrad = new Gradient();
+                flameGrad.SetKeys(
+                    new[]
+                    {
+                        new GradientColorKey(new Color(1.0f, 0.88f, 0.45f), 0f),
+                        new GradientColorKey(new Color(1.0f, 0.56f, 0.14f), 0.52f),
+                        new GradientColorKey(new Color(0.92f, 0.26f, 0.04f), 1f)
+                    },
+                    new[]
+                    {
+                        new GradientAlphaKey(0.98f, 0f),
+                        new GradientAlphaKey(0.86f, 0.55f),
+                        new GradientAlphaKey(0.0f, 1f)
+                    });
+                col.color = new ParticleSystem.MinMaxGradient(flameGrad);
+
+                ParticleSystem.SizeOverLifetimeModule sz = ps.sizeOverLifetime;
+                sz.enabled = true;
+                sz.size = new ParticleSystem.MinMaxCurve(
+                    1f,
+                    new AnimationCurve(
+                        new Keyframe(0f, 0.85f),
+                        new Keyframe(0.25f, 1.0f),
+                        new Keyframe(1f, 0.22f)));
+
+                ParticleSystemRenderer psr = ps.GetComponent<ParticleSystemRenderer>();
+                if (psr != null)
+                {
+                    psr.renderMode = ParticleSystemRenderMode.Billboard;
+                    psr.shadowCastingMode = ShadowCastingMode.Off;
+                    psr.receiveShadows = false;
+                    if (flameMat != null)
+                    {
+                        psr.sharedMaterial = flameMat;
+                    }
+                }
+
+                ps.Simulate(0.6f, true, true);
+                ps.Play(true);
+            }
+
+            // Attach subtle rising warm smoke wisps above the ignited brazier ring.
+            if (chandelier.transform.Find("PH_ChandelierWarmSmoke") == null)
+            {
+                var smokeObj = new GameObject("PH_ChandelierWarmSmoke");
+                smokeObj.hideFlags = HideFlags.HideAndDontSave;
+                smokeObj.transform.SetParent(chandelier.transform, worldPositionStays: false);
+                smokeObj.transform.localPosition = new Vector3(0f, -1.08f, 0f);
+                smokeObj.transform.localRotation = Quaternion.identity;
+                smokeObj.AddComponent<GreatHallParticleTonedMarker>();
+
+                ParticleSystem smokePs = smokeObj.AddComponent<ParticleSystem>();
+                smokePs.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+
+                ParticleSystem.MainModule sMain = smokePs.main;
+                sMain.loop = true;
+                sMain.playOnAwake = true;
+                sMain.prewarm = true;
+                sMain.simulationSpace = ParticleSystemSimulationSpace.Local;
+                sMain.startLifetime = new ParticleSystem.MinMaxCurve(1.4f, 2.2f);
+                sMain.startSpeed = new ParticleSystem.MinMaxCurve(0.05f, 0.12f);
+                sMain.startSize = new ParticleSystem.MinMaxCurve(0.28f, 0.52f);
+                sMain.startColor = new ParticleSystem.MinMaxGradient(
+                    new Color(0.56f, 0.42f, 0.28f, 0.22f),
+                    new Color(0.36f, 0.28f, 0.22f, 0.14f));
+                sMain.maxParticles = 32;
+                sMain.gravityModifier = -0.04f;
+
+                ParticleSystem.EmissionModule sEmit = smokePs.emission;
+                sEmit.enabled = true;
+                sEmit.rateOverTime = 10f;
+
+                ParticleSystem.ShapeModule sShape = smokePs.shape;
+                sShape.enabled = true;
+                sShape.shapeType = ParticleSystemShapeType.Circle;
+                sShape.radius = 0.72f;
+                sShape.radiusThickness = 0.12f;
+                sShape.rotation = new Vector3(90f, 0f, 0f);
+
+                ParticleSystem.VelocityOverLifetimeModule sVel = smokePs.velocityOverLifetime;
+                sVel.enabled = true;
+                sVel.space = ParticleSystemSimulationSpace.Local;
+                sVel.x = new ParticleSystem.MinMaxCurve(0f);
+                sVel.y = new ParticleSystem.MinMaxCurve(0.32f, 0.58f);
+                sVel.z = new ParticleSystem.MinMaxCurve(0f);
+
+                ParticleSystem.ColorOverLifetimeModule sCol = smokePs.colorOverLifetime;
+                sCol.enabled = true;
+                var smokeGrad = new Gradient();
+                smokeGrad.SetKeys(
+                    new[]
+                    {
+                        new GradientColorKey(new Color(0.62f, 0.45f, 0.28f), 0f),
+                        new GradientColorKey(new Color(0.36f, 0.30f, 0.26f), 1f)
+                    },
+                    new[]
+                    {
+                        new GradientAlphaKey(0.0f, 0f),
+                        new GradientAlphaKey(0.22f, 0.25f),
+                        new GradientAlphaKey(0.0f, 1f)
+                    });
+                sCol.color = new ParticleSystem.MinMaxGradient(smokeGrad);
+
+                ParticleSystem.SizeOverLifetimeModule sSz = smokePs.sizeOverLifetime;
+                sSz.enabled = true;
+                sSz.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.EaseInOut(0f, 0.6f, 1f, 1.4f));
+
+                ParticleSystemRenderer sPsr = smokeObj.GetComponent<ParticleSystemRenderer>();
+                if (sPsr != null)
+                {
+                    sPsr.renderMode = ParticleSystemRenderMode.Billboard;
+                    sPsr.shadowCastingMode = ShadowCastingMode.Off;
+                    sPsr.receiveShadows = false;
+                    if (flameMat != null)
+                    {
+                        sPsr.sharedMaterial = flameMat;
+                    }
+                }
+
+                smokePs.Simulate(0.6f, true, true);
+                smokePs.Play(true);
+            }
+        }
+
+        private static void ToneDownGreatHallFireplaceVisuals(Fireplace fp)
+        {
+            if (fp == null || GUIManager.IsHeadless())
+            {
+                return;
+            }
+
+            Light[] lights = fp.GetComponentsInChildren<Light>(true);
+            for (int i = 0; i < lights.Length; i++)
+            {
+                Light light = lights[i];
+                if (light == null || light.GetComponent<GreatHallLightAttenuator>() != null)
+                {
+                    continue;
+                }
+
+                float origIntensity = Mathf.Max(0.1f, light.intensity);
+                float targetRange = Mathf.Max(3.5f, light.range * GreatHallVanillaFireplaceLightRangeScale);
+                Color origColor = light.color;
+                Color emberColor = new Color(
+                    Mathf.Min(origColor.r, 0.98f),
+                    Mathf.Min(origColor.g, origColor.r * 0.54f),
+                    Mathf.Min(origColor.b, origColor.r * 0.20f),
+                    1f);
+
+                light.intensity = origIntensity * GreatHallVanillaFireplaceLightIntensityScale;
+                light.range = targetRange;
+                light.color = emberColor;
+
+                GreatHallLightAttenuator attenuator = light.gameObject.AddComponent<GreatHallLightAttenuator>();
+                attenuator.TargetLight = light;
+                attenuator.OriginalBaseIntensity = origIntensity;
+                attenuator.IntensityScale = GreatHallVanillaFireplaceLightIntensityScale;
+                attenuator.TargetRange = targetRange;
+                attenuator.TargetColor = emberColor;
+            }
+
+            ParticleSystem[] systems = fp.GetComponentsInChildren<ParticleSystem>(true);
+            for (int i = 0; i < systems.Length; i++)
+            {
+                ParticleSystem ps = systems[i];
+                if (ps == null || ps.GetComponent<GreatHallParticleTonedMarker>() != null)
+                {
+                    continue;
+                }
+
+                ps.gameObject.AddComponent<GreatHallParticleTonedMarker>();
+                string psName = ps.gameObject.name ?? string.Empty;
+                bool isGlowOrHalo =
+                    psName.IndexOf("glow", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    psName.IndexOf("flare", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    psName.IndexOf("halo", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    psName.IndexOf("bloom", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    psName.IndexOf("light", StringComparison.OrdinalIgnoreCase) >= 0;
+                bool isSmoke =
+                    psName.IndexOf("smoke", StringComparison.OrdinalIgnoreCase) >= 0;
+
+                ParticleSystem.MainModule main = ps.main;
+                ParticleSystem.EmissionModule emission = ps.emission;
+
+                if (isGlowOrHalo)
+                {
+                    main.startSizeMultiplier *= 0.55f;
+                    emission.rateOverTimeMultiplier *= 0.72f;
+                    ScaleParticleStartColorAlpha(ps, 0.36f);
+                }
+                else if (isSmoke)
+                {
+                    emission.rateOverTimeMultiplier *= 0.65f;
+                    ScaleParticleStartColorAlpha(ps, 0.55f);
+                }
+                else
+                {
+                    main.startSizeMultiplier *= 0.88f;
+                    ScaleParticleStartColorAlpha(ps, 0.78f);
+                }
+            }
+        }
+
+        private static void ScaleParticleStartColorAlpha(ParticleSystem ps, float alphaScale)
+        {
+            if (ps == null)
+            {
+                return;
+            }
+
+            ParticleSystem.MainModule main = ps.main;
+            ParticleSystem.MinMaxGradient sc = main.startColor;
+            switch (sc.mode)
+            {
+                case ParticleSystemGradientMode.Color:
+                {
+                    Color c = sc.color;
+                    c.a *= alphaScale;
+                    main.startColor = new ParticleSystem.MinMaxGradient(c);
+                    break;
+                }
+                case ParticleSystemGradientMode.TwoColors:
+                {
+                    Color cMin = sc.colorMin;
+                    Color cMax = sc.colorMax;
+                    cMin.a *= alphaScale;
+                    cMax.a *= alphaScale;
+                    main.startColor = new ParticleSystem.MinMaxGradient(cMin, cMax);
+                    break;
+                }
+                case ParticleSystemGradientMode.Gradient:
+                {
+                    if (sc.gradient != null)
+                    {
+                        main.startColor = new ParticleSystem.MinMaxGradient(ScaleGradientAlpha(sc.gradient, alphaScale));
+                    }
+                    break;
+                }
+                case ParticleSystemGradientMode.TwoGradients:
+                {
+                    if (sc.gradientMin != null && sc.gradientMax != null)
+                    {
+                        main.startColor = new ParticleSystem.MinMaxGradient(
+                            ScaleGradientAlpha(sc.gradientMin, alphaScale),
+                            ScaleGradientAlpha(sc.gradientMax, alphaScale));
+                    }
+                    break;
+                }
+            }
+        }
+
+        private static Gradient ScaleGradientAlpha(Gradient src, float alphaScale)
+        {
+            var copy = new Gradient();
+            GradientAlphaKey[] alphaKeys = src.alphaKeys;
+            if (alphaKeys != null)
+            {
+                for (int i = 0; i < alphaKeys.Length; i++)
+                {
+                    alphaKeys[i].alpha *= alphaScale;
+                }
+            }
+
+            copy.SetKeys(src.colorKeys, alphaKeys);
+            copy.mode = src.mode;
+            return copy;
         }
 
         /// <summary>
@@ -5045,7 +5854,11 @@ namespace ValheimPropHunt.Arena
             _nextGroundedFoliageSweepTime = Time.unscaledTime + 1.5f;
             if (_activeGroundedFootprint.Valid)
             {
-                GroundedArenaLocator.HideOverlappingWorldFoliage(origin, _activeGroundedFootprint, HiddenWorldFoliage);
+                HideGroundedArenaFoliage(
+                    origin,
+                    _activeGroundedFootprint,
+                    arenaName,
+                    _activeBlueprintDefinition != null ? _activeBlueprintDefinition.Name : null);
             }
         }
 

@@ -78,10 +78,51 @@ namespace ValheimPropHunt.Disguise
             }
         }
 
+        // Authentic weathered Valheim Norse cape guard: strictly prohibits neon CapeLinen variants (1/blue, 2/yellow, 3/lime).
+        public static bool IsAllowedAuthenticNorseCape(string capeItem, int variant)
+        {
+            if (string.IsNullOrWhiteSpace(capeItem))
+            {
+                return true;
+            }
+
+            if (string.Equals(capeItem, "CapeDeerHide", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(capeItem, "CapeWolf", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(capeItem, "CapeTrollHide", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(capeItem, "CapeLox", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (string.Equals(capeItem, "CapeLinen", StringComparison.OrdinalIgnoreCase))
+            {
+                return variant == 0 || variant == 4;
+            }
+
+            return false;
+        }
+
+        public static IReadOnlyList<(string CapeItem, int Variant)> GetAllConfiguredPresetCapes()
+        {
+            var capes = new List<(string, int)>(VillagerPresets.Length + SeekerPresets.Length);
+            for (int i = 0; i < VillagerPresets.Length; i++)
+            {
+                capes.Add((VillagerPresets[i].ShoulderItem, VillagerPresets[i].ShoulderVariant));
+            }
+
+            for (int i = 0; i < SeekerPresets.Length; i++)
+            {
+                capes.Add((SeekerPresets[i].ShoulderItem, SeekerPresets[i].ShoulderVariant));
+            }
+
+            return capes;
+        }
+
         // 6 distinct Guess Who Viking villager tunic/cloak/helm/beard outfits (Variants 0..5).
+        // Strictly weathered authentic Norse capes ONLY (CapeDeerHide, CapeWolf, CapeTrollHide, CapeLox, CapeLinen 0/oxblood & 4/charcoal).
         private static readonly VikingOutfitPreset[] VillagerPresets =
         {
-            // 0: Crimson Cloak Villager
+            // 0: Oxblood Cloak Villager (CapeLinen variant 0 — deep weathered red)
             new VikingOutfitPreset(
                 0,
                 new Vector3(1.00f, 0.85f, 0.72f),
@@ -97,7 +138,7 @@ namespace ValheimPropHunt.Disguise
                 string.Empty,
                 0),
 
-            // 1: Cobalt Cloak Villager
+            // 1: Weathered Deer-Hide Scout Villager
             new VikingOutfitPreset(
                 1,
                 new Vector3(0.96f, 0.81f, 0.69f),
@@ -105,15 +146,15 @@ namespace ValheimPropHunt.Disguise
                 "ArmorRagsChest",
                 "ArmorLeatherLegs",
                 "HelmetLeather",
-                "CapeLinen",
-                1,
+                "CapeDeerHide",
+                0,
                 string.Empty,
                 "Hair2",
                 string.Empty,
                 string.Empty,
                 0),
 
-            // 2: Emerald Forest Villager
+            // 2: Dark Slate Troll-Hide Woodsman Villager
             new VikingOutfitPreset(
                 0,
                 new Vector3(0.93f, 0.77f, 0.64f),
@@ -121,15 +162,15 @@ namespace ValheimPropHunt.Disguise
                 "ArmorTrollLeatherChest",
                 "ArmorLeatherLegs",
                 "HelmetTrollLeather",
-                "CapeLinen",
-                3,
+                "CapeTrollHide",
+                0,
                 "Beard3",
                 "Hair3",
                 string.Empty,
                 string.Empty,
                 0),
 
-            // 3: Amber Gold Villager
+            // 3: Mountain Wolf-Pelt Huskarl Villager
             new VikingOutfitPreset(
                 0,
                 new Vector3(1.00f, 0.87f, 0.75f),
@@ -137,15 +178,15 @@ namespace ValheimPropHunt.Disguise
                 "ArmorLeatherChest",
                 "ArmorRagsLegs",
                 "HelmetBronze",
-                "CapeLinen",
-                2,
+                "CapeWolf",
+                0,
                 "Beard4",
                 "Hair4",
                 string.Empty,
                 string.Empty,
                 0),
 
-            // 4: Royal Dark-Cloak Villager
+            // 4: Charcoal Hearth-Keeper Villager (CapeLinen variant 4 — dark charcoal/black)
             new VikingOutfitPreset(
                 1,
                 new Vector3(0.90f, 0.74f, 0.62f),
@@ -161,7 +202,7 @@ namespace ValheimPropHunt.Disguise
                 string.Empty,
                 0),
 
-            // 5: Nordic Hunter Villager
+            // 5: Heavy Lox-Fur Plains Trader Villager
             new VikingOutfitPreset(
                 0,
                 new Vector3(0.95f, 0.82f, 0.70f),
@@ -169,7 +210,7 @@ namespace ValheimPropHunt.Disguise
                 "ArmorLeatherChest",
                 "ArmorLeatherLegs",
                 "HelmetLeather",
-                "CapeDeerHide",
+                "CapeLox",
                 0,
                 "Beard6",
                 "Hair2",
@@ -197,7 +238,7 @@ namespace ValheimPropHunt.Disguise
                 "ShieldBanded",
                 0),
 
-            // 1: Iron Vanguard Hunter
+            // 1: Iron Vanguard Hunter (CapeLinen variant 0 — deep weathered oxblood red)
             new VikingOutfitPreset(
                 1,
                 new Vector3(0.94f, 0.79f, 0.67f),
@@ -229,7 +270,7 @@ namespace ValheimPropHunt.Disguise
                 "ShieldBanded",
                 1),
 
-            // 3: Bronze Warden Hunter
+            // 3: Bronze Warden Hunter (CapeLinen variant 4 — dark charcoal/black)
             new VikingOutfitPreset(
                 1,
                 new Vector3(0.97f, 0.83f, 0.71f),
@@ -238,7 +279,7 @@ namespace ValheimPropHunt.Disguise
                 "ArmorBronzeLegs",
                 "HelmetBronze",
                 "CapeLinen",
-                1,
+                4,
                 string.Empty,
                 "Hair5",
                 "AtgeirIron",

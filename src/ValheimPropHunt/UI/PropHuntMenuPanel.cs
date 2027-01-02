@@ -4783,7 +4783,7 @@ namespace ValheimPropHunt.UI
             if (_cachedMenuKeyLabel == null || _cachedMenuKey != current)
             {
                 _cachedMenuKey = current;
-                _cachedMenuKeyLabel = current.ToString();
+                _cachedMenuKeyLabel = PropHuntHud.FormatKeyCode(current);
             }
 
             return _cachedMenuKeyLabel;

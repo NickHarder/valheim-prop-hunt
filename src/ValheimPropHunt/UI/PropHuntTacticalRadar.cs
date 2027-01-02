@@ -73,6 +73,9 @@ namespace ValheimPropHunt.UI
         private static readonly RadarPing[] ActivePings = new RadarPing[MaxPings];
 
         private static readonly Rect FullUvRect = new Rect(0f, 0f, 1f, 1f);
+        private static readonly Vector3[] ScratchMinimapBoundsCorners = new Vector3[4];
+        public const float MinLegendWidthPx = 120f;
+        public const float MaxLegendWidthPx = 320f;
 
         private static Texture2D _radarTex;
         private static Texture _originalSmallMapTex;
@@ -99,6 +102,89 @@ namespace ValheimPropHunt.UI
         private static int _nextPingSlot;
 
         public static bool IsRadarActive => _isSwapped;
+
+        /// <summary>
+        /// Computes HUD legend horizontal offsets anchored to the top-right corner so the legend strip
+        /// never overhangs wider than the tactical radar square itself.
+        /// </summary>
+        public static void ComputeClampedLegendHorizontalOffsets(
+            float mapLeftLocalX,
+            float mapRightLocalX,
+            float rootRightLocalX,
+            float minWidthPx,
+            float maxWidthPx,
+            out float leftOffsetFromRight,
+            out float rightOffsetFromRight)
+        {
+            float radarWidth = mapRightLocalX - mapLeftLocalX;
+            float clampedRight = Mathf.Min(-4f, mapRightLocalX - rootRightLocalX);
+            float safeMin = minWidthPx > 1f ? minWidthPx : MinLegendWidthPx;
+            float safeMax = maxWidthPx > safeMin ? maxWidthPx : MaxLegendWidthPx;
+            float clampedWidth = Mathf.Clamp(radarWidth, safeMin, safeMax);
+            // Guarantee legend width never exceeds the actual radar square width.
+            if (radarWidth > 1f && clampedWidth > radarWidth)
+            {
+                clampedWidth = radarWidth;
+            }
+
+            rightOffsetFromRight = clampedRight;
+            leftOffsetFromRight = clampedRight - clampedWidth;
+        }
+
+        /// <summary>
+        /// Projects Valheim's active <see cref="Minimap.m_mapImageSmall"/> square into the HUD root's
+        /// local coordinate space so the radar legend matches the radar square width without overhang.
+        /// </summary>
+        public static bool TryComputeSmallMinimapHudBounds(
+            RectTransform rootRt,
+            out float leftOffsetFromRight,
+            out float rightOffsetFromRight,
+            out float bottomDistFromTop)
+        {
+            leftOffsetFromRight = 0f;
+            rightOffsetFromRight = 0f;
+            bottomDistFromTop = 0f;
+
+            if (GUIManager.IsHeadless() ||
+                rootRt == null ||
+                Minimap.instance == null ||
+                Minimap.instance.m_mapImageSmall == null)
+            {
+                return false;
+            }
+
+            RectTransform mapRt = Minimap.instance.m_mapImageSmall.rectTransform;
+            if (mapRt == null)
+            {
+                return false;
+            }
+
+            mapRt.GetWorldCorners(ScratchMinimapBoundsCorners);
+            // World corners: 0=bottom-left, 1=top-left, 2=top-right, 3=bottom-right.
+            Vector3 mapBottomLeft = rootRt.InverseTransformPoint(ScratchMinimapBoundsCorners[0]);
+            Vector3 mapBottomRight = rootRt.InverseTransformPoint(ScratchMinimapBoundsCorners[3]);
+
+            float distBelowTop = rootRt.rect.yMax - mapBottomLeft.y;
+            float mapWidth = mapBottomRight.x - mapBottomLeft.x;
+            if (float.IsNaN(distBelowTop) || float.IsInfinity(distBelowTop) ||
+                distBelowTop <= 60f || distBelowTop >= 540f ||
+                float.IsNaN(mapWidth) || float.IsInfinity(mapWidth) ||
+                mapWidth < 80f || mapWidth > 420f)
+            {
+                return false;
+            }
+
+            ComputeClampedLegendHorizontalOffsets(
+                mapBottomLeft.x,
+                mapBottomRight.x,
+                rootRt.rect.xMax,
+                MinLegendWidthPx,
+                MaxLegendWidthPx,
+                out leftOffsetFromRight,
+                out rightOffsetFromRight);
+            bottomDistFromTop = distBelowTop;
+            return true;
+        }
 
         public static void SetArenaLandmarks(
             Vector3 portalA,

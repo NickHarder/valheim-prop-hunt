@@ -878,19 +878,24 @@ namespace ValheimPropHunt.Tests
             Assert.Contains(gableWalls, p => string.Equals(p.Prefab, "wood_wall_roof_top", StringComparison.OrdinalIgnoreCase) && Math.Abs(p.Position.X - 15f) < 0.1f);
             Assert.DoesNotContain(gableWalls, p => string.Equals(p.Prefab, "woodwall", StringComparison.OrdinalIgnoreCase) && (Math.Abs(p.Position.Y - 9f) < 0.1f || Math.Abs(p.Position.Y - 11f) < 0.1f));
 
-            // 2. Cross-braced carved darkwood upper loft balustrade railings (zero rustic wood_fence stick rails)
+            // 2. Clean timber X-braced upper loft balustrade railings (zero rustic wood_fence stick rails, zero dangling post stumps below Y=3.0)
             var legacyWoodFence = def.Pieces.Where(p => string.Equals(p.Prefab, "wood_fence", StringComparison.OrdinalIgnoreCase)).ToList();
             Assert.Empty(legacyWoodFence);
 
-            var darkwoodRails = def.Pieces.Where(p =>
-                string.Equals(p.Prefab, "darkwood_beam", StringComparison.OrdinalIgnoreCase) &&
-                p.Position.Y >= 3.05f && p.Position.Y <= 4.0f).ToList();
-            Assert.True(darkwoodRails.Count >= 48, $"Expected >= 48 carved darkwood_beam bottom/top loft balustrade rails, found {darkwoodRails.Count}.");
+            var timberRails = def.Pieces.Where(p =>
+                string.Equals(p.Prefab, "wood_beam", StringComparison.OrdinalIgnoreCase) &&
+                p.Position.Y >= 3.0f && p.Position.Y <= 4.0f).ToList();
+            Assert.True(timberRails.Count >= 48, $"Expected >= 48 clean wood_beam bottom/top loft balustrade rails, found {timberRails.Count}.");
 
             var crossBraces = def.Pieces.Where(p =>
                 string.Equals(p.Prefab, "wood_beam_26", StringComparison.OrdinalIgnoreCase) &&
                 p.Position.Y >= 3.05f && p.Position.Y <= 4.0f).ToList();
-            Assert.True(crossBraces.Count >= 24, $"Expected >= 24 wood_beam_26 loft balustrade cross-braces, found {crossBraces.Count}.");
+            Assert.True(crossBraces.Count >= 48, $"Expected >= 48 paired wood_beam_26 loft balustrade X-braces, found {crossBraces.Count}.");
+
+            var danglingLoftPosts = def.Pieces.Where(p =>
+                string.Equals(p.Prefab, "darkwood_pole", StringComparison.OrdinalIgnoreCase) &&
+                p.Position.Y > 2.0f && p.Position.Y < 3.0f).ToList();
+            Assert.Empty(danglingLoftPosts);
 
             // 3. Low vanilla piece_brazierceiling01 entries removed (replaced by 4 high vaulted custom 3D ph_iron_chandelier models in SkyArenaManager)
             var vanillaCeilingBraziers = def.Pieces.Where(p => string.Equals(p.Prefab, "piece_brazierceiling01", StringComparison.OrdinalIgnoreCase)).ToList();
