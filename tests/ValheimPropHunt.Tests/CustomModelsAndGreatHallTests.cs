@@ -275,7 +275,7 @@ namespace ValheimPropHunt.Tests
             FieldDefinition? naveBounceIntensityField = skyArenaType.Fields.FirstOrDefault(f =>
                 string.Equals(f.Name, "GreatHallNaveBounceLightIntensity", StringComparison.Ordinal) && f.HasConstant);
             Assert.NotNull(naveBounceIntensityField);
-            Assert.Equal(0.20f, Convert.ToSingle(naveBounceIntensityField!.Constant), precision: 2);
+            Assert.Equal(0.28f, Convert.ToSingle(naveBounceIntensityField!.Constant), precision: 2);
 
             MethodDefinition? spawnPieceMethod = skyArenaType.Methods.FirstOrDefault(m => m.Name == "SpawnSingleArenaPiece" && m.HasBody);
             MethodDefinition? preFuelMethod = skyArenaType.Methods.FirstOrDefault(m => m.Name == "PreFuelArenaFireplace" && m.HasBody);
@@ -389,11 +389,27 @@ namespace ValheimPropHunt.Tests
             Assert.NotNull(syncLegendMethod);
             Assert.True(CallsMethod(syncLegendMethod!, "PropHuntTacticalRadar", "TryComputeSmallMinimapHudBounds"));
 
-            // 6. R7: Hider Practice cue eliminates duplicate [E], Disguised As pill & Radar legend clamp invariants
+            // 6. R7/R9: Hider Practice cue eliminates duplicate [E] & redundant prefix, Disguised As pill, TopBar charred-oak frame & HotkeyBar prop-morph suppression
             MethodDefinition? formatHudCueMethod = hudType.Methods.FirstOrDefault(m => m.Name == "FormatRoleObjectiveCueForHud" && m.HasBody);
             Assert.NotNull(formatHudCueMethod);
             var formatCueStrings = CollectStringLiterals(formatHudCueMethod!);
             Assert.Contains("press [G] to disguise", formatCueStrings);
+            Assert.Contains("HIDER PRACTICE — ", formatCueStrings);
+
+            Assert.True(CallsMethod(hudUpdateMethod!, "PropHuntHud", "UpdateVanillaHotkeyBarVisibility"));
+
+            MethodDefinition? hudDisposeMethod = hudType.Methods.FirstOrDefault(m => m.Name == "Dispose" && m.HasBody);
+            Assert.NotNull(hudDisposeMethod);
+            Assert.True(CallsMethod(hudDisposeMethod!, "PropHuntHud", "RestoreVanillaHotkeyBar"));
+
+            MethodDefinition? hideAllMethod = hudType.Methods.FirstOrDefault(m => m.Name == "HideAllPanels" && m.HasBody);
+            Assert.NotNull(hideAllMethod);
+            Assert.True(CallsMethod(hideAllMethod!, "PropHuntHud", "RestoreVanillaHotkeyBar"));
+
+            MethodDefinition? buildGuiMethod = hudType.Methods.FirstOrDefault(m => m.Name == "BuildGui" && m.HasBody);
+            Assert.NotNull(buildGuiMethod);
+            Assert.True(ReferencesField(buildGuiMethod!, "PropHuntHud", "TopBarCharredOakBgColor"), "PropHuntTopBar must be framed with TopBarCharredOakBgColor.");
+            Assert.True(ReferencesField(buildGuiMethod!, "PropHuntHud", "TopBarWarmBronzeBorderColor"), "PropHuntTopBar must be outlined with TopBarWarmBronzeBorderColor.");
 
             MethodDefinition? formatDisguiseMethod = hudType.Methods.FirstOrDefault(m => m.Name == "FormatDisguisePillLabel" && m.HasBody);
             Assert.NotNull(formatDisguiseMethod);
@@ -412,10 +428,38 @@ namespace ValheimPropHunt.Tests
             Assert.Contains("Mead Barrel", hudCctorStrings);
             Assert.Contains("Workbench", hudCctorStrings);
 
+            // 7. R9 Circular Norse Hammered-Bronze Tactical Radar (Bilinear, m_windMarker hide/restore, m_mapSmall backdrop Image disable/restore, hall footprint)
             TypeDefinition? radarType = modAssembly.MainModule.GetType("ValheimPropHunt.UI.PropHuntTacticalRadar");
             Assert.NotNull(radarType);
             Assert.NotNull(radarType!.Methods.FirstOrDefault(m => m.Name == "ComputeClampedLegendHorizontalOffsets" && m.HasBody));
             Assert.NotNull(radarType.Methods.FirstOrDefault(m => m.Name == "TryComputeSmallMinimapHudBounds" && m.HasBody));
+
+            MethodDefinition? ensureSwapMethod = radarType.Methods.FirstOrDefault(m => m.Name == "EnsureRadarTextureAndSwap" && m.HasBody);
+            Assert.NotNull(ensureSwapMethod);
+            bool setsBilinear = false;
+            var swapInstrs = ensureSwapMethod!.Body.Instructions;
+            for (int i = 1; i < swapInstrs.Count; i++)
+            {
+                if (swapInstrs[i].Operand is MethodReference mr &&
+                    string.Equals(mr.Name, "set_filterMode", StringComparison.Ordinal) &&
+                    TryReadIntConstant(swapInstrs[i - 1], out int fm) &&
+                    fm == 1) // FilterMode.Bilinear == 1
+                {
+                    setsBilinear = true;
+                    break;
+                }
+            }
+            Assert.True(setsBilinear, "PropHuntTacticalRadar must set _radarTex.filterMode = FilterMode.Bilinear (1).");
+
+            MethodDefinition? suppressWindMethod = radarType.Methods.FirstOrDefault(m => m.Name == "SuppressVanillaWindMarker" && m.HasBody);
+            MethodDefinition? restoreMapMethod = radarType.Methods.FirstOrDefault(m => m.Name == "RestoreOriginalMap" && m.HasBody);
+            MethodDefinition? suppressBackdropMethod = radarType.Methods.FirstOrDefault(m => m.Name == "SuppressVanillaSmallMapBackdropImages" && m.HasBody);
+            Assert.NotNull(suppressWindMethod);
+            Assert.NotNull(restoreMapMethod);
+            Assert.NotNull(suppressBackdropMethod);
+            Assert.True(ReferencesField(suppressWindMethod!, "Minimap", "m_windMarker"), "SuppressVanillaWindMarker must hide Minimap.m_windMarker.");
+            Assert.True(ReferencesField(restoreMapMethod!, "Minimap", "m_windMarker"), "RestoreOriginalMap must restore Minimap.m_windMarker.");
+            Assert.True(ReferencesField(suppressBackdropMethod!, "Minimap", "m_mapSmall"), "SuppressVanillaSmallMapBackdropImages must scan Minimap.m_mapSmall.");
         }
 
         [Fact]

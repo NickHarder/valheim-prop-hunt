@@ -878,19 +878,58 @@ namespace ValheimPropHunt.Tests
             Assert.Contains(gableWalls, p => string.Equals(p.Prefab, "wood_wall_roof_top", StringComparison.OrdinalIgnoreCase) && Math.Abs(p.Position.X - 15f) < 0.1f);
             Assert.DoesNotContain(gableWalls, p => string.Equals(p.Prefab, "woodwall", StringComparison.OrdinalIgnoreCase) && (Math.Abs(p.Position.Y - 9f) < 0.1f || Math.Abs(p.Position.Y - 11f) < 0.1f));
 
-            // 2. Clean timber X-braced upper loft balustrade railings (zero rustic wood_fence stick rails, zero dangling post stumps below Y=3.0)
+            // 2. R9 Full stone_floor_2x2 Viking flagstone ground floor (zero ground wood_floor, upstairs Y=3.0 mezzanine wood_floor intact)
+            var groundWoodFloor = def.Pieces.Where(p =>
+                string.Equals(p.Prefab, "wood_floor", StringComparison.OrdinalIgnoreCase) &&
+                Math.Abs(p.Position.Y) < 0.05f).ToList();
+            Assert.Empty(groundWoodFloor);
+
+            var groundStoneFloor = def.Pieces.Where(p =>
+                string.Equals(p.Prefab, "stone_floor_2x2", StringComparison.OrdinalIgnoreCase) &&
+                Math.Abs(p.Position.Y) < 0.05f).ToList();
+            Assert.Equal(165, groundStoneFloor.Count);
+
+            var mezzanineWoodFloor = def.Pieces.Where(p =>
+                string.Equals(p.Prefab, "wood_floor", StringComparison.OrdinalIgnoreCase) &&
+                Math.Abs(p.Position.Y - 3.0f) < 0.05f).ToList();
+            Assert.Equal(66, mezzanineWoodFloor.Count);
+
+            // Zero < 0.1m co-located duplicate stone_floor_2x2 rows
+            for (int i = 0; i < groundStoneFloor.Count; i++)
+            {
+                for (int j = i + 1; j < groundStoneFloor.Count; j++)
+                {
+                    float d = Distance3D(groundStoneFloor[i].Position, groundStoneFloor[j].Position);
+                    Assert.True(d >= 0.1f, $"Co-located duplicate stone_floor_2x2 at ({groundStoneFloor[i].Position.X}, {groundStoneFloor[i].Position.Y}, {groundStoneFloor[i].Position.Z}) [d={d:F3}m].");
+                }
+            }
+
+            // 2b. R9 Sleek Norse framed gallery balustrades (continuous darkwood_beam handrails Y=3.08/3.98, wood_pole balusters, spaced wood_beam_45 X-braces, zero legacy wood_fence/wood_beam_26 clutter)
             var legacyWoodFence = def.Pieces.Where(p => string.Equals(p.Prefab, "wood_fence", StringComparison.OrdinalIgnoreCase)).ToList();
             Assert.Empty(legacyWoodFence);
 
-            var timberRails = def.Pieces.Where(p =>
-                string.Equals(p.Prefab, "wood_beam", StringComparison.OrdinalIgnoreCase) &&
-                p.Position.Y >= 3.0f && p.Position.Y <= 4.0f).ToList();
-            Assert.True(timberRails.Count >= 48, $"Expected >= 48 clean wood_beam bottom/top loft balustrade rails, found {timberRails.Count}.");
+            var legacyPacked26 = def.Pieces.Where(p => string.Equals(p.Prefab, "wood_beam_26", StringComparison.OrdinalIgnoreCase)).ToList();
+            Assert.Empty(legacyPacked26);
 
-            var crossBraces = def.Pieces.Where(p =>
-                string.Equals(p.Prefab, "wood_beam_26", StringComparison.OrdinalIgnoreCase) &&
-                p.Position.Y >= 3.05f && p.Position.Y <= 4.0f).ToList();
-            Assert.True(crossBraces.Count >= 48, $"Expected >= 48 paired wood_beam_26 loft balustrade X-braces, found {crossBraces.Count}.");
+            var darkwoodLowerRails = def.Pieces.Where(p =>
+                string.Equals(p.Prefab, "darkwood_beam", StringComparison.OrdinalIgnoreCase) &&
+                Math.Abs(p.Position.Y - 3.08f) < 0.03f).ToList();
+            Assert.True(darkwoodLowerRails.Count >= 28, $"Expected >= 28 continuous darkwood_beam lower handrails at Y=3.08, found {darkwoodLowerRails.Count}.");
+
+            var darkwoodUpperRails = def.Pieces.Where(p =>
+                string.Equals(p.Prefab, "darkwood_beam", StringComparison.OrdinalIgnoreCase) &&
+                Math.Abs(p.Position.Y - 3.98f) < 0.03f).ToList();
+            Assert.True(darkwoodUpperRails.Count >= 28, $"Expected >= 28 continuous darkwood_beam upper handrails at Y=3.98, found {darkwoodUpperRails.Count}.");
+
+            var slenderBalusters = def.Pieces.Where(p =>
+                string.Equals(p.Prefab, "wood_pole", StringComparison.OrdinalIgnoreCase) &&
+                Math.Abs(p.Position.Y - 3.5f) < 0.05f).ToList();
+            Assert.True(slenderBalusters.Count >= 28, $"Expected >= 28 slender wood_pole vertical balusters at Y=3.5, found {slenderBalusters.Count}.");
+
+            var spacedCrossBraces = def.Pieces.Where(p =>
+                string.Equals(p.Prefab, "wood_beam_45", StringComparison.OrdinalIgnoreCase) &&
+                p.Position.Y >= 2.8f && p.Position.Y <= 3.6f).ToList();
+            Assert.True(spacedCrossBraces.Count >= 18 && spacedCrossBraces.Count <= 32, $"Expected clean spaced wood_beam_45 X-braces (18..32 pieces), found {spacedCrossBraces.Count}.");
 
             var danglingLoftPosts = def.Pieces.Where(p =>
                 string.Equals(p.Prefab, "darkwood_pole", StringComparison.OrdinalIgnoreCase) &&

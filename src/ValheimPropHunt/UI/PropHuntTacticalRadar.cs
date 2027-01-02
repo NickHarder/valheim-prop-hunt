@@ -25,16 +25,28 @@ namespace ValheimPropHunt.UI
         private const float UpdateIntervalSec = 0.25f; // 4 Hz
         private const float RadarCenterCoord = 63.5f;
         private const float RadarUsableRadiusPx = 58f;
-        private const float RadarOuterRadiusSq = 62.5f * 62.5f;
+        private const float RadarInnerBezelRadius = 58.0f;
+        private const float RadarOuterBezelRadius = 63.5f;
+        private const float RadarOuterAaSpanPx = 1.5f;
+        private const float RadarInnerClipRadiusSq = 57.5f * 57.5f;
         private const int MaxFermenters = 8;
         private const int MaxPings = 16;
 
-        private static readonly Color32 OuterCornerObsidianOakColor = new Color32(14, 10, 7, 252);
-        private static readonly Color32 BezelColor = new Color32(166, 124, 55, 250);
-        private static readonly Color32 BackgroundColor = new Color32(14, 20, 28, 228);
-        private static readonly Color32 RangeRingColor = new Color32(30, 44, 58, 228);
-        private static readonly Color32 CrosshairColor = new Color32(24, 34, 46, 228);
-        private static readonly Color32 NorthTickColor = new Color32(236, 212, 134, 255);
+        private static readonly Color32 OuterCornerObsidianOakColor = new Color32(0, 0, 0, 0);
+        private static readonly Color32 BezelDarkBronzeColor = new Color32(0x6E, 0x4E, 0x1E, 255);
+        private static readonly Color32 BezelMidBronzeColor = new Color32(0xC8, 0x9B, 0x4C, 255);
+        private static readonly Color32 BezelHighlightGoldColor = new Color32(0xFF, 0xE0, 0x82, 255);
+        private static readonly Color32 DiscCenterForestSlateColor = new Color32(22, 34, 36, 232);
+        private static readonly Color32 DiscEdgeMidnightSlateColor = new Color32(11, 18, 24, 244);
+        private static readonly Color32 RangeRingColor = new Color32(34, 52, 62, 236);
+        private static readonly Color32 CrosshairColor = new Color32(26, 40, 48, 236);
+        private static readonly Color32 NorthTickColor = new Color32(0xFF, 0xEC, 0xA2, 255);
+        private static readonly Color32 CardinalTickGoldColor = new Color32(0xF0, 0xCE, 0x72, 255);
+        private static readonly Color32 HallFootprintFillColor = new Color32(32, 42, 48, 236);
+        private static readonly Color32 HallFootprintOutlineColor = new Color32(168, 134, 76, 240);
+        private static readonly Color32 HallHearthSpineColor = new Color32(204, 132, 56, 230);
+        private static readonly Color32 VillageSettlementFillColor = new Color32(26, 40, 36, 234);
+        private static readonly Color32 VillageSettlementOutlineColor = new Color32(106, 134, 114, 224);
         private static readonly Color32 ArenaBoundaryColor = new Color32(92, 136, 174, 230);
         private static readonly Color32 StormSafeCyanColor = new Color32(64, 226, 255, 245);
         private static readonly Color32 StormDangerRedColor = new Color32(255, 68, 56, 250);
@@ -67,10 +79,18 @@ namespace ValheimPropHunt.UI
             public float ExpireTime;
         }
 
+        private struct SavedSmallMapImage
+        {
+            public Image Image;
+            public bool PrevEnabled;
+        }
+
         private static readonly Color32[] PixelBuffer = new Color32[RadarTextureSize * RadarTextureSize];
         private static readonly Color32[] BackgroundTemplate = BuildBackgroundTemplate();
         private static readonly Vector3[] FermenterPositions = new Vector3[MaxFermenters];
         private static readonly RadarPing[] ActivePings = new RadarPing[MaxPings];
+        private static readonly List<SavedSmallMapImage> SuppressedSmallMapImages = new List<SavedSmallMapImage>(16);
+        private static readonly List<Image> ScratchSmallMapImages = new List<Image>(16);
 
         private static readonly Rect FullUvRect = new Rect(0f, 0f, 1f, 1f);
         private static readonly Vector3[] ScratchMinimapBoundsCorners = new Vector3[4];
@@ -87,9 +107,14 @@ namespace ValheimPropHunt.UI
         private static bool _pinRootSmallHidden;
         private static bool _originalPinNameRootSmallActive = true;
         private static bool _pinNameRootSmallHidden;
+        private static bool _originalWindMarkerActive = true;
+        private static bool _windMarkerHidden;
+        private static bool _smallMapImagesSuppressed;
         private static bool _isSwapped;
         private static bool _echoEventHooked;
         private static float _accumSec;
+        private static string _cachedFootprintArenaName;
+        private static bool _cachedIsVikingGreatHall;
 
         private static float _arenaRadiusMeters = DefaultArenaRadiusMeters;
         private static bool _hasPortalA;
@@ -394,12 +419,37 @@ namespace ValheimPropHunt.UI
                 Minimap.instance.m_pinNameRootSmall.gameObject.SetActive(_originalPinNameRootSmallActive);
             }
 
+            if (!GUIManager.IsHeadless() &&
+                _windMarkerHidden &&
+                Minimap.instance != null &&
+                Minimap.instance.m_windMarker != null)
+            {
+                Minimap.instance.m_windMarker.gameObject.SetActive(_originalWindMarkerActive);
+            }
+
+            if (!GUIManager.IsHeadless() && _smallMapImagesSuppressed)
+            {
+                for (int i = 0; i < SuppressedSmallMapImages.Count; i++)
+                {
+                    SavedSmallMapImage entry = SuppressedSmallMapImages[i];
+                    if (entry.Image != null)
+                    {
+                        entry.Image.enabled = entry.PrevEnabled;
+                    }
+                }
+            }
+
+            SuppressedSmallMapImages.Clear();
+            ScratchSmallMapImages.Clear();
+            _smallMapImagesSuppressed = false;
             _biomeNameSmallHidden = false;
             _originalBiomeNameSmallActive = true;
             _pinRootSmallHidden = false;
             _originalPinRootSmallActive = true;
             _pinNameRootSmallHidden = false;
             _originalPinNameRootSmallActive = true;
+            _windMarkerHidden = false;
+            _originalWindMarkerActive = true;
             _isSwapped = false;
             _originalSmallMapTex = null;
             _originalSmallMapMat = null;
@@ -447,7 +497,7 @@ namespace ValheimPropHunt.UI
                 _radarTex = new Texture2D(RadarTextureSize, RadarTextureSize, TextureFormat.RGBA32, false)
                 {
                     name = "PropHuntTacticalRadarTex",
-                    filterMode = FilterMode.Point,
+                    filterMode = FilterMode.Bilinear,
                     wrapMode = TextureWrapMode.Clamp
                 };
             }
@@ -465,8 +515,7 @@ namespace ValheimPropHunt.UI
                 smallMapImage.texture = _radarTex;
                 smallMapImage.material = null;
                 smallMapImage.uvRect = FullUvRect;
-                SuppressVanillaBiomeLabel(Minimap.instance);
-                SuppressVanillaSmallPins(Minimap.instance);
+                SuppressVanillaMinimapOverlays(Minimap.instance, smallMapImage);
                 _isSwapped = true;
                 // Force immediate first paint on swap.
                 _accumSec = UpdateIntervalSec;
@@ -493,9 +542,138 @@ namespace ValheimPropHunt.UI
                     smallMapImage.uvRect = FullUvRect;
                 }
 
-                SuppressVanillaBiomeLabel(Minimap.instance);
-                SuppressVanillaSmallPins(Minimap.instance);
+                SuppressVanillaMinimapOverlays(Minimap.instance, smallMapImage);
             }
+        }
+
+        private static void SuppressVanillaMinimapOverlays(Minimap minimap, RawImage smallMapImage)
+        {
+            SuppressVanillaBiomeLabel(minimap);
+            SuppressVanillaSmallPins(minimap);
+            SuppressVanillaWindMarker(minimap);
+            SuppressVanillaSmallMapBackdropImages(minimap, smallMapImage);
+        }
+
+        private static void SuppressVanillaWindMarker(Minimap minimap)
+        {
+            if (minimap == null || minimap.m_windMarker == null)
+            {
+                return;
+            }
+
+            GameObject windMarkerGo = minimap.m_windMarker.gameObject;
+            if (!_windMarkerHidden)
+            {
+                _originalWindMarkerActive = windMarkerGo.activeSelf;
+                _windMarkerHidden = true;
+            }
+
+            if (windMarkerGo.activeSelf)
+            {
+                windMarkerGo.SetActive(false);
+            }
+        }
+
+        private static void SuppressVanillaSmallMapBackdropImages(Minimap minimap, RawImage smallMapImage)
+        {
+            if (minimap == null || smallMapImage == null)
+            {
+                return;
+            }
+
+            if (!_smallMapImagesSuppressed)
+            {
+                SuppressedSmallMapImages.Clear();
+                CollectBackdropImagesUnder(minimap.m_mapSmall, minimap, smallMapImage);
+                if (minimap.m_smallRoot != null && minimap.m_smallRoot != minimap.m_mapSmall)
+                {
+                    CollectBackdropImagesUnder(minimap.m_smallRoot, minimap, smallMapImage);
+                }
+
+                _smallMapImagesSuppressed = true;
+                return;
+            }
+
+            for (int i = 0; i < SuppressedSmallMapImages.Count; i++)
+            {
+                Image img = SuppressedSmallMapImages[i].Image;
+                if (img != null && img.enabled)
+                {
+                    img.enabled = false;
+                }
+            }
+        }
+
+        private static void CollectBackdropImagesUnder(GameObject container, Minimap minimap, RawImage smallMapImage)
+        {
+            if (container == null)
+            {
+                return;
+            }
+
+            ScratchSmallMapImages.Clear();
+            container.GetComponentsInChildren<Image>(true, ScratchSmallMapImages);
+            for (int i = 0; i < ScratchSmallMapImages.Count; i++)
+            {
+                Image img = ScratchSmallMapImages[i];
+                if (img == null || img.gameObject == smallMapImage.gameObject)
+                {
+                    continue;
+                }
+
+                if (img.GetComponent<Mask>() != null || img.GetComponent<RectMask2D>() != null)
+                {
+                    continue;
+                }
+
+                Transform tr = img.transform;
+                if (IsTransformInside(tr, minimap.m_pinRootSmall) ||
+                    IsTransformInside(tr, minimap.m_pinNameRootSmall) ||
+                    IsTransformInside(tr, minimap.m_windMarker) ||
+                    IsTransformInside(tr, minimap.m_smallMarker) ||
+                    IsTransformInside(tr, minimap.m_smallShipMarker))
+                {
+                    continue;
+                }
+
+                bool alreadyTracked = false;
+                for (int j = 0; j < SuppressedSmallMapImages.Count; j++)
+                {
+                    if (SuppressedSmallMapImages[j].Image == img)
+                    {
+                        alreadyTracked = true;
+                        break;
+                    }
+                }
+
+                if (alreadyTracked)
+                {
+                    continue;
+                }
+
+                SuppressedSmallMapImages.Add(new SavedSmallMapImage
+                {
+                    Image = img,
+                    PrevEnabled = img.enabled
+                });
+
+                if (img.enabled)
+                {
+                    img.enabled = false;
+                }
+            }
+
+            ScratchSmallMapImages.Clear();
+        }
+
+        private static bool IsTransformInside(Transform candidate, Transform ancestor)
+        {
+            if (candidate == null || ancestor == null)
+            {
+                return false;
+            }
+
+            return candidate == ancestor || candidate.IsChildOf(ancestor);
         }
 
         private static void SuppressVanillaSmallPins(Minimap minimap)
@@ -573,11 +751,31 @@ namespace ValheimPropHunt.UI
             PlayerRole localRole = PropHuntState.GetRole(localPlayer);
             float now = Time.unscaledTime;
 
-            // 1. Arena boundary circle
+            // 1. Arena boundary circle & architectural footprint (Great Hall 30x22m floorplan or village settlement circle)
             int arenaRadiusPx = Mathf.Clamp(
                 Mathf.RoundToInt((_arenaRadiusMeters / halfSpanMeters) * RadarUsableRadiusPx),
                 6,
-                58);
+                56);
+
+            if (IsActiveArenaVikingGreatHall())
+            {
+                WorldToPixel(new Vector3(centerPos.x - 15f, centerPos.y, centerPos.z - 11f), centerPos, halfSpanMeters, out int hx0, out int hy0);
+                WorldToPixel(new Vector3(centerPos.x + 15f, centerPos.y, centerPos.z + 11f), centerPos, halfSpanMeters, out int hx1, out int hy1);
+                DrawFilledRect(hx0, hy0, hx1, hy1, HallFootprintFillColor);
+                DrawRectOutline(hx0, hy0, hx1, hy1, HallFootprintOutlineColor);
+
+                // Subtle central nave hearth spine inside the Great Hall floorplan
+                WorldToPixel(new Vector3(centerPos.x - 7f, centerPos.y, centerPos.z), centerPos, halfSpanMeters, out int sx0, out int sy0);
+                WorldToPixel(new Vector3(centerPos.x + 7f, centerPos.y, centerPos.z), centerPos, halfSpanMeters, out int sx1, out int sy1);
+                DrawLine(sx0, sy0, sx1, sy1, HallHearthSpineColor);
+            }
+            else
+            {
+                int settlementRadiusPx = Mathf.Clamp(Mathf.RoundToInt(arenaRadiusPx * 0.56f), 6, 34);
+                DrawDisc(64, 64, settlementRadiusPx, VillageSettlementFillColor);
+                DrawRing(64, 64, settlementRadiusPx, VillageSettlementOutlineColor);
+            }
+
             DrawRing(64, 64, arenaRadiusPx, ArenaBoundaryColor);
 
             // 2. Odin's Storm Ring safe circle (cyan when inside, red when outside or tight danger)
@@ -763,43 +961,216 @@ namespace ValheimPropHunt.UI
                 for (int x = 0; x < RadarTextureSize; x++)
                 {
                     float dx = x - RadarCenterCoord;
-                    float distSq = dx * dx + dy * dy;
+                    float dist = Mathf.Sqrt(dx * dx + dy * dy);
                     int idx = y * RadarTextureSize + x;
 
-                    if (distSq > RadarOuterRadiusSq)
+                    if (dist >= RadarOuterBezelRadius)
                     {
                         buf[idx] = OuterCornerObsidianOakColor;
                         continue;
                     }
 
-                    float dist = Mathf.Sqrt(distSq);
-                    if (dist >= 60.2f)
+                    if (dist >= RadarInnerBezelRadius - 0.5f)
                     {
-                        buf[idx] = BezelColor;
+                        // Multi-ring hammered-bronze bezel (r = 58..63px: #6E4E1E -> #C89B4C -> #FFE082)
+                        // with subtle top-left directional metallic highlight and smooth 1.5px outer anti-aliasing.
+                        Color32 bezelCol;
+                        if (dist < 59.2f)
+                        {
+                            float t = Mathf.Clamp01((dist - (RadarInnerBezelRadius - 0.5f)) / 1.7f);
+                            bezelCol = LerpColor32(BezelDarkBronzeColor, BezelMidBronzeColor, t);
+                        }
+                        else if (dist < 60.6f)
+                        {
+                            float t = Mathf.Clamp01((dist - 59.2f) / 1.4f);
+                            bezelCol = LerpColor32(BezelMidBronzeColor, BezelHighlightGoldColor, t);
+                        }
+                        else if (dist < 62.0f)
+                        {
+                            float t = Mathf.Clamp01((dist - 60.6f) / 1.4f);
+                            bezelCol = LerpColor32(BezelHighlightGoldColor, BezelMidBronzeColor, t);
+                        }
+                        else
+                        {
+                            float t = Mathf.Clamp01((dist - 62.0f) / 1.0f);
+                            bezelCol = LerpColor32(BezelMidBronzeColor, BezelDarkBronzeColor, t);
+                        }
+
+                        // Subtle directional specular sheen across the hammered bronze ring
+                        float dirSheen = ((-dx + dy) / (dist + 0.001f)) * 0.09f;
+                        bezelCol = AdjustBrightness(bezelCol, 1f + dirSheen);
+
+                        // Smooth 1.5px outer anti-aliasing into full transparency
+                        float outerAlpha01 = Mathf.Clamp01((RadarOuterBezelRadius - dist) / RadarOuterAaSpanPx);
+                        bezelCol.a = (byte)Mathf.RoundToInt(255f * outerAlpha01);
+
+                        // Smooth inner edge transition from forested-slate disc into bronze bezel
+                        if (dist < RadarInnerBezelRadius + 0.5f)
+                        {
+                            float innerT = Mathf.Clamp01(dist - (RadarInnerBezelRadius - 0.5f));
+                            bezelCol = LerpColor32(DiscEdgeMidnightSlateColor, bezelCol, innerT);
+                        }
+
+                        buf[idx] = bezelCol;
+                        continue;
                     }
-                    else if (Mathf.Abs(dist - 20f) <= 0.65f || Mathf.Abs(dist - 40f) <= 0.65f)
+
+                    // Forested-slate radial gradient disc inside the compass bezel
+                    float radialT = Mathf.Clamp01(dist / RadarInnerBezelRadius);
+                    Color32 baseCol = LerpColor32(DiscCenterForestSlateColor, DiscEdgeMidnightSlateColor, radialT * radialT * 0.75f + radialT * 0.25f);
+
+                    if (Mathf.Abs(dist - 20f) <= 0.65f || Mathf.Abs(dist - 40f) <= 0.65f)
                     {
-                        buf[idx] = RangeRingColor;
+                        float ringStrength = 1f - Mathf.Min(Mathf.Abs(dist - 20f), Mathf.Abs(dist - 40f)) / 0.65f;
+                        buf[idx] = LerpColor32(baseCol, RangeRingColor, ringStrength * 0.85f);
                     }
-                    else if (x == 64 || y == 64)
+                    else if (x == 63 || x == 64 || y == 63 || y == 64)
                     {
-                        buf[idx] = CrosshairColor;
+                        buf[idx] = LerpColor32(baseCol, CrosshairColor, 0.65f);
                     }
                     else
                     {
-                        buf[idx] = BackgroundColor;
+                        buf[idx] = baseCol;
                     }
                 }
             }
 
-            // Cardinal north marker tick at top of bezel
-            for (int y = 120; y <= 125; y++)
+            // Cardinal gold compass ticks (N/E/S/W) around the hammered-bronze bezel
+            // North (prominent gold chevron/tick at top)
+            for (int y = 119; y <= 125; y++)
             {
                 buf[y * RadarTextureSize + 63] = NorthTickColor;
                 buf[y * RadarTextureSize + 64] = NorthTickColor;
             }
+            for (int y = 121; y <= 124; y++)
+            {
+                buf[y * RadarTextureSize + 62] = CardinalTickGoldColor;
+                buf[y * RadarTextureSize + 65] = CardinalTickGoldColor;
+            }
+
+            // South tick (bottom)
+            for (int y = 2; y <= 7; y++)
+            {
+                buf[y * RadarTextureSize + 63] = CardinalTickGoldColor;
+                buf[y * RadarTextureSize + 64] = CardinalTickGoldColor;
+            }
+
+            // East tick (right)
+            for (int x = 120; x <= 125; x++)
+            {
+                buf[63 * RadarTextureSize + x] = CardinalTickGoldColor;
+                buf[64 * RadarTextureSize + x] = CardinalTickGoldColor;
+            }
+
+            // West tick (left)
+            for (int x = 2; x <= 7; x++)
+            {
+                buf[63 * RadarTextureSize + x] = CardinalTickGoldColor;
+                buf[64 * RadarTextureSize + x] = CardinalTickGoldColor;
+            }
+
+            // Subtle intercardinal (NE/NW/SE/SW) bronze compass pips
+            const float diag = 0.70710678f;
+            for (int r = 58; r <= 61; r++)
+            {
+                int off = Mathf.RoundToInt(r * diag);
+                SetTemplatePixelSafe(buf, 64 + off, 64 + off, CardinalTickGoldColor);
+                SetTemplatePixelSafe(buf, 63 - off, 64 + off, CardinalTickGoldColor);
+                SetTemplatePixelSafe(buf, 64 + off, 63 - off, CardinalTickGoldColor);
+                SetTemplatePixelSafe(buf, 63 - off, 63 - off, CardinalTickGoldColor);
+            }
 
             return buf;
+        }
+
+        private static void SetTemplatePixelSafe(Color32[] buf, int x, int y, Color32 color)
+        {
+            if (x >= 0 && x < RadarTextureSize && y >= 0 && y < RadarTextureSize)
+            {
+                buf[y * RadarTextureSize + x] = color;
+            }
+        }
+
+        private static Color32 LerpColor32(Color32 a, Color32 b, float t)
+        {
+            float clamped = Mathf.Clamp01(t);
+            return new Color32(
+                (byte)Mathf.RoundToInt(a.r + (b.r - a.r) * clamped),
+                (byte)Mathf.RoundToInt(a.g + (b.g - a.g) * clamped),
+                (byte)Mathf.RoundToInt(a.b + (b.b - a.b) * clamped),
+                (byte)Mathf.RoundToInt(a.a + (b.a - a.a) * clamped));
+        }
+
+        private static Color32 AdjustBrightness(Color32 c, float factor)
+        {
+            return new Color32(
+                (byte)Mathf.Clamp(Mathf.RoundToInt(c.r * factor), 0, 255),
+                (byte)Mathf.Clamp(Mathf.RoundToInt(c.g * factor), 0, 255),
+                (byte)Mathf.Clamp(Mathf.RoundToInt(c.b * factor), 0, 255),
+                c.a);
+        }
+
+        private static bool IsActiveArenaVikingGreatHall()
+        {
+            string arenaName = PropHuntState.ActiveArenaName;
+            if (ReferenceEquals(arenaName, _cachedFootprintArenaName))
+            {
+                return _cachedIsVikingGreatHall;
+            }
+
+            _cachedFootprintArenaName = arenaName;
+            if (string.IsNullOrEmpty(arenaName))
+            {
+                _cachedIsVikingGreatHall = false;
+                return false;
+            }
+
+            _cachedIsVikingGreatHall =
+                string.Equals(arenaName, "VikingGreatHall", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(arenaName, "Viking Great Hall", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(arenaName, "viking_great_hall", StringComparison.OrdinalIgnoreCase);
+            return _cachedIsVikingGreatHall;
+        }
+
+        private static void DrawFilledRect(int x0, int y0, int x1, int y1, Color32 color)
+        {
+            int minX = x0 < x1 ? x0 : x1;
+            int maxX = x0 > x1 ? x0 : x1;
+            int minY = y0 < y1 ? y0 : y1;
+            int maxY = y0 > y1 ? y0 : y1;
+
+            for (int y = minY; y <= maxY; y++)
+            {
+                if (y < 0 || y >= RadarTextureSize)
+                {
+                    continue;
+                }
+
+                for (int x = minX; x <= maxX; x++)
+                {
+                    SetPixelMasked(x, y, color);
+                }
+            }
+        }
+
+        private static void DrawRectOutline(int x0, int y0, int x1, int y1, Color32 color)
+        {
+            int minX = x0 < x1 ? x0 : x1;
+            int maxX = x0 > x1 ? x0 : x1;
+            int minY = y0 < y1 ? y0 : y1;
+            int maxY = y0 > y1 ? y0 : y1;
+
+            for (int x = minX; x <= maxX; x++)
+            {
+                SetPixelMasked(x, minY, color);
+                SetPixelMasked(x, maxY, color);
+            }
+
+            for (int y = minY; y <= maxY; y++)
+            {
+                SetPixelMasked(minX, y, color);
+                SetPixelMasked(maxX, y, color);
+            }
         }
 
         private static void DrawLocalPlayerArrow(int cx, int cy, float yawDeg)
@@ -934,7 +1305,7 @@ namespace ValheimPropHunt.UI
 
             float dx = x - RadarCenterCoord;
             float dy = y - RadarCenterCoord;
-            if (dx * dx + dy * dy > 60.0f * 60.0f)
+            if (dx * dx + dy * dy > RadarInnerClipRadiusSq)
             {
                 return;
             }
@@ -974,8 +1345,7 @@ namespace ValheimPropHunt.UI
                 {
                     __instance.m_mapImageSmall.material = null;
                     __instance.m_mapImageSmall.uvRect = FullUvRect;
-                    SuppressVanillaBiomeLabel(__instance);
-                    SuppressVanillaSmallPins(__instance);
+                    SuppressVanillaMinimapOverlays(__instance, __instance.m_mapImageSmall);
                 }
             }
         }

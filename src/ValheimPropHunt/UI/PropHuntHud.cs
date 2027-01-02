@@ -44,19 +44,24 @@ namespace ValheimPropHunt.UI
         private static readonly Color AbilityPillBgCooldown = new Color(0.09f, 0.06f, 0.04f, 0.72f);
         private static readonly Color AbilityCooldownTextColor = new Color(0.72f, 0.66f, 0.56f, 0.82f);
         private static readonly Color AbilityCooldownKeyColor = new Color(0.78f, 0.70f, 0.52f, 0.78f);
-        private static readonly Color RadarLegendBgColor = new Color(0.118f, 0.082f, 0.055f, 0.92f);
-        private static readonly Color RadarLegendBronzeBorderColor = new Color(0.682f, 0.498f, 0.227f, 0.88f);
-        private static readonly Color RadarLegendTextColor = new Color(0.949f, 0.894f, 0.776f, 0.96f);
+        private static readonly Color TopBarCharredOakBgColor = new Color(0.094f, 0.063f, 0.041f, 0.82f);
+        private static readonly Color TopBarWarmBronzeBorderColor = new Color(0.710f, 0.525f, 0.235f, 0.84f);
+        private static readonly Color RadarLegendBgColor = new Color(0.086f, 0.058f, 0.039f, 0.94f);
+        private static readonly Color RadarLegendBronzeBorderColor = new Color(0.725f, 0.545f, 0.245f, 0.90f);
+        private static readonly Color RadarLegendTextColor = new Color(0.976f, 0.945f, 0.863f, 1.0f);
         private static readonly Color RoleCueHiderColor = new Color(0.62f, 0.96f, 0.72f, 1f);
         private static readonly Color RoleCueSeekerColor = new Color(1.0f, 0.76f, 0.42f, 1f);
 
         private const int MaxAbilityPillSlots = 8;
         private const int RadarLegendCount = 7;
         public const float RadarLegendVerticalGapPx = 6f;
-        private const float RadarLegendHeightPx = 44f;
+        private const float RadarLegendHeightPx = 48f;
         private const float RadarLegendDefaultTopOffsetY = -234f;
         private const float RadarLegendDefaultRightOffsetX = -12f;
-        private const float RadarLegendDefaultWidthPx = 196f;
+        private const float RadarLegendDefaultWidthPx = 224f;
+        private const float RadarLegendExtraWidthPx = 24f;
+        private const float RadarLegendMinExpandedWidthPx = 216f;
+        private const float RadarLegendMaxExpandedWidthPx = 256f;
         private const float DisguisePillBottomOffsetY = 128f;
         private const float DisguisePillHeightPx = 26f;
         private const float RoleCueDisplayDurationSec = 9.0f;
@@ -83,6 +88,9 @@ namespace ValheimPropHunt.UI
         private static bool _isHudHidden;
         private static bool _decoyEventHooked;
         private static bool _localDecoyCloneActive;
+        private static HotkeyBar _cachedHotkeyBar;
+        private static bool _hotkeyBarHidden;
+        private static bool _originalHotkeyBarActive = true;
         private static GameObject _rootObj;
         private static GameObject _blindfoldObj;
         private static Text _blindfoldText;
@@ -299,6 +307,8 @@ namespace ValheimPropHunt.UI
         public static void Dispose()
         {
             PropHuntMenuPanel.Dispose();
+            RestoreVanillaHotkeyBar();
+            _cachedHotkeyBar = null;
             _onboardingToastShown = false;
             _lobbyPlayerSpawnTime = -1f;
             _lastObservedLocalPlayer = null;
@@ -432,6 +442,7 @@ namespace ValheimPropHunt.UI
                 PropHuntState.IsLocalParticipant || PropHuntState.IsLocalSpectatingLateJoin;
             if (!isLocalParticipantOrSpectating)
             {
+                RestoreVanillaHotkeyBar();
                 SetActiveSafe(_blindfoldObj, false);
                 SetActiveSafe(_topBarObj, false);
                 SetActiveSafe(_statusPillObj, false);
@@ -1111,9 +1122,10 @@ namespace ValheimPropHunt.UI
                 }
             }
 
-            // 3b. Visual uGUI Ability Pill Strip, Hider "Disguised As" Pill & Tactical Radar Legend Strip
+            // 3b. Visual uGUI Ability Pill Strip, Hider "Disguised As" Pill, Vanilla HotkeyBar Suppression & Tactical Radar Legend Strip
             UpdateAbilityPillStrip(hintKind, phase, mode, local);
             UpdateDisguiseStatePill(phase, mode, local, localRole);
+            UpdateVanillaHotkeyBarVisibility(phase, mode, local, localRole);
             bool showRadarLegend = PropHuntState.IsRoundActive &&
                                    PropHuntConfig.EffectiveTacticalRadarEnabled &&
                                    PropHuntTacticalRadar.IsRadarActive;
@@ -1721,6 +1733,12 @@ namespace ValheimPropHunt.UI
                 cue = cue.Replace("press [E]/[G] to disguise", "press [G] to disguise")
                          .Replace("with [E]/[G]", "with [G]")
                          .Replace("[E]/[G] disguise", "[G] disguise");
+
+                // Strip redundant "HIDER PRACTICE — " prefix from Line 3 when Line 1 already displays HIDER PRACTICE.
+                if (cue.StartsWith("HIDER PRACTICE — ", StringComparison.Ordinal))
+                {
+                    cue = cue.Substring("HIDER PRACTICE — ".Length);
+                }
             }
 
             return cue;
@@ -2196,8 +2214,112 @@ namespace ValheimPropHunt.UI
             sb.Append('s');
         }
 
+        internal static bool ShouldHideVanillaHotkeyBar(
+            PropHuntPhase phase,
+            MatchMode mode,
+            PlayerRole localRole,
+            bool localAlive,
+            int disguiseHash)
+        {
+            bool isRoundActive = phase == PropHuntPhase.PreHide || phase == PropHuntPhase.ActiveHunt;
+            return isRoundActive &&
+                   mode != MatchMode.GuessWho &&
+                   localRole == PlayerRole.Hider &&
+                   localAlive &&
+                   disguiseHash != 0;
+        }
+
+        private static HotkeyBar ResolveVanillaHotkeyBar()
+        {
+            if (GUIManager.IsHeadless())
+            {
+                return null;
+            }
+
+            if (_cachedHotkeyBar != null)
+            {
+                return _cachedHotkeyBar;
+            }
+
+            Hud hud = Hud.instance;
+            if (hud == null)
+            {
+                return null;
+            }
+
+            if (hud.m_rootObject != null)
+            {
+                _cachedHotkeyBar = hud.m_rootObject.GetComponentInChildren<HotkeyBar>(true);
+            }
+
+            if (_cachedHotkeyBar == null)
+            {
+                _cachedHotkeyBar = hud.GetComponentInChildren<HotkeyBar>(true);
+            }
+
+            return _cachedHotkeyBar;
+        }
+
+        private static void UpdateVanillaHotkeyBarVisibility(PropHuntPhase phase, MatchMode mode, Player local, PlayerRole localRole)
+        {
+            if (GUIManager.IsHeadless())
+            {
+                return;
+            }
+
+            bool localAlive = local != null && PropHuntState.IsAlive(local);
+            int disguiseHash = local != null ? PropHuntState.GetDisguiseHash(local) : 0;
+            bool shouldHide = ShouldHideVanillaHotkeyBar(phase, mode, localRole, localAlive, disguiseHash);
+
+            if (shouldHide)
+            {
+                HotkeyBar bar = ResolveVanillaHotkeyBar();
+                if (bar == null)
+                {
+                    return;
+                }
+
+                GameObject barGo = bar.gameObject;
+                if (!_hotkeyBarHidden)
+                {
+                    _originalHotkeyBarActive = barGo.activeSelf;
+                    _hotkeyBarHidden = true;
+                }
+
+                if (barGo.activeSelf)
+                {
+                    barGo.SetActive(false);
+                }
+            }
+            else
+            {
+                RestoreVanillaHotkeyBar();
+            }
+        }
+
+        private static void RestoreVanillaHotkeyBar()
+        {
+            if (!_hotkeyBarHidden)
+            {
+                return;
+            }
+
+            _hotkeyBarHidden = false;
+            if (!GUIManager.IsHeadless())
+            {
+                HotkeyBar bar = ResolveVanillaHotkeyBar();
+                if (bar != null && bar.gameObject != null)
+                {
+                    bar.gameObject.SetActive(_originalHotkeyBarActive);
+                }
+            }
+
+            _originalHotkeyBarActive = true;
+        }
+
         private static void HideAllPanels()
         {
+            RestoreVanillaHotkeyBar();
             SetActiveSafe(_blindfoldObj, false);
             SetActiveSafe(_topBarObj, false);
             SetActiveSafe(_statusPillObj, false);
@@ -2390,7 +2512,7 @@ namespace ValheimPropHunt.UI
             _blindfoldText.resizeTextMinSize = 18;
             _blindfoldText.resizeTextMaxSize = 32;
 
-            // Top-center match bar (UI Skin B: compact diegetic header, top HUD height <= 80px)
+            // Top-center match bar (translucent dark charred-oak & thin warm-bronze header panel matching Flood/Deathrun, top HUD height <= 80px)
             _topBarObj = CreatePanel(
                 "PropHuntTopBar",
                 _rootObj.transform,
@@ -2398,7 +2520,8 @@ namespace ValheimPropHunt.UI
                 new Vector2(0.5f, 1f),
                 new Vector2(-420f, -52f),
                 new Vector2(420f, -6f),
-                new Color(0f, 0f, 0f, 0f));
+                TopBarCharredOakBgColor);
+            AddHammeredGoldOutline(_topBarObj, TopBarWarmBronzeBorderColor, new Vector2(1.2f, -1.2f));
 
             var modeBadgeGo = new GameObject("TopBarModeBadgeIcon", typeof(RectTransform), typeof(Image));
             modeBadgeGo.hideFlags = HideFlags.HideAndDontSave;
@@ -2413,7 +2536,7 @@ namespace ValheimPropHunt.UI
             _topBarModeBadgeImage.preserveAspect = true;
             _topBarModeBadgeImage.raycastTarget = false;
             _topBarModeBadgeImage.sprite = PropHuntIconAtlas.GetModeSprite(MatchMode.Standard);
-            // Hidden in transparent Skin B top header so it never floats orphaned to the left of centered title text.
+            // Keep floating badge hidden inside framed charred-oak header so centered Lines 1-2 stay symmetrical.
             _topBarModeBadgeImage.enabled = false;
             modeBadgeGo.SetActive(false);
 
@@ -2421,13 +2544,13 @@ namespace ValheimPropHunt.UI
                 "TopBarText",
                 _topBarObj.transform,
                 font,
-                20,
+                19,
                 DefaultTopBarColor,
                 TextAnchor.MiddleCenter,
                 Vector2.zero,
                 Vector2.one,
-                new Vector2(42f, 0f),
-                new Vector2(-42f, 0f));
+                new Vector2(16f, 2f),
+                new Vector2(-16f, -2f));
             _topBarText.supportRichText = true;
             _topBarText.resizeTextForBestFit = false;
             _topBarText.horizontalOverflow = HorizontalWrapMode.Overflow;
@@ -2669,6 +2792,9 @@ namespace ValheimPropHunt.UI
 
         private static void DestroyGui()
         {
+            RestoreVanillaHotkeyBar();
+            _cachedHotkeyBar = null;
+
             if (_rootObj != null)
             {
                 UnityEngine.Object.Destroy(_rootObj);
@@ -2887,17 +3013,18 @@ namespace ValheimPropHunt.UI
                 "Ping"
             };
 
-            // Proportional normalized cell spans so all 7 legend entries stay crisp inside the exact radar square width.
-            float[] cellMinX = { 0.02f, 0.23f, 0.50f, 0.74f, 0.04f, 0.36f, 0.68f };
-            float[] cellMaxX = { 0.23f, 0.50f, 0.74f, 0.99f, 0.36f, 0.68f, 0.98f };
+            // Generously spaced 2-row (4+3) normalized cell spans with explicit inter-pair breathing gaps
+            // so Ally / Seeker / Storm / Portal and Mead / Bell / Ping stay crisp and uncramped.
+            float[] cellMinX = { 0.030f, 0.240f, 0.510f, 0.750f, 0.080f, 0.380f, 0.670f };
+            float[] cellMaxX = { 0.215f, 0.485f, 0.725f, 0.975f, 0.340f, 0.630f, 0.930f };
 
             for (int i = 0; i < RadarLegendCount; i++)
             {
                 int row = i < 4 ? 0 : 1;
                 float minX = cellMinX[i];
                 float maxX = cellMaxX[i];
-                float rowMinY = row == 0 ? 0.50f : 0.04f;
-                float rowMaxY = row == 0 ? 0.96f : 0.50f;
+                float rowMinY = row == 0 ? 0.51f : 0.05f;
+                float rowMaxY = row == 0 ? 0.95f : 0.49f;
                 float rowMidY = (rowMinY + rowMaxY) * 0.5f;
 
                 var iconGo = new GameObject($"RadarLegendIcon_{i}", typeof(RectTransform), typeof(Image));
@@ -2907,8 +3034,8 @@ namespace ValheimPropHunt.UI
                 iconRt.anchorMin = new Vector2(minX, rowMidY);
                 iconRt.anchorMax = new Vector2(minX, rowMidY);
                 iconRt.pivot = new Vector2(0f, 0.5f);
-                iconRt.anchoredPosition = new Vector2(2f, 0f);
-                iconRt.sizeDelta = new Vector2(12f, 12f);
+                iconRt.anchoredPosition = new Vector2(1f, 0f);
+                iconRt.sizeDelta = new Vector2(11f, 11f);
 
                 Image img = iconGo.GetComponent<Image>();
                 img.preserveAspect = true;
@@ -2921,16 +3048,17 @@ namespace ValheimPropHunt.UI
                     $"RadarLegendText_{i}",
                     _radarLegendObj.transform,
                     font,
-                    11,
+                    10,
                     RadarLegendTextColor,
                     TextAnchor.MiddleLeft,
                     new Vector2(minX, rowMinY),
                     new Vector2(maxX, rowMaxY),
-                    new Vector2(16f, 0f),
+                    new Vector2(14f, 0f),
                     new Vector2(-1f, 0f));
                 lbl.resizeTextForBestFit = true;
                 lbl.resizeTextMinSize = 9;
-                lbl.resizeTextMaxSize = 11;
+                lbl.resizeTextMaxSize = 10;
+                lbl.horizontalOverflow = HorizontalWrapMode.Overflow;
                 lbl.text = legendLabels[i];
             }
 
@@ -2956,8 +3084,13 @@ namespace ValheimPropHunt.UI
                 out float distBelowTop))
             {
                 targetTopOffsetY = Mathf.Min(RadarLegendDefaultTopOffsetY, -(distBelowTop + RadarLegendVerticalGapPx));
-                targetLeftOffsetX = mapLeftFromRight;
+                float radarWidth = mapRightFromRight - mapLeftFromRight;
+                float expandedWidth = Mathf.Clamp(
+                    radarWidth + RadarLegendExtraWidthPx,
+                    RadarLegendMinExpandedWidthPx,
+                    RadarLegendMaxExpandedWidthPx);
                 targetRightOffsetX = mapRightFromRight;
+                targetLeftOffsetX = targetRightOffsetX - expandedWidth;
             }
 
             if (float.IsNaN(_lastRadarLegendTopOffsetY) ||

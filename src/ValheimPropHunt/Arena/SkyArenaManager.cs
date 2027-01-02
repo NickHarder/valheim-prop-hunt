@@ -55,9 +55,9 @@ namespace ValheimPropHunt.Arena
         public const float GreatHallChandelierLightIntensity = 1.65f;
         public const float GreatHallChandelierLightRange = 12.5f;
         public static readonly Color GreatHallChandelierLightColor = new Color(1.0f, 0.68f, 0.26f, 1f); // #FFAD42 warm orange-gold
-        public const float GreatHallNaveBounceLightIntensity = 0.20f;
+        public const float GreatHallNaveBounceLightIntensity = 0.28f;
         public const float GreatHallNaveBounceLightRange = 8.5f;
-        public static readonly Color GreatHallNaveBounceLightColor = new Color(0.68f, 0.73f, 0.80f, 1f); // #ADBACC cool slate fill
+        public static readonly Color GreatHallNaveBounceLightColor = new Color(0.92f, 0.75f, 0.54f, 1f); // #EBBF8A warm torchlit parchment-amber fill
         public const float GreatHallVanillaFireplaceLightIntensityScale = 0.42f;
         public const float GreatHallVanillaFireplaceLightRangeScale = 0.80f;
 
